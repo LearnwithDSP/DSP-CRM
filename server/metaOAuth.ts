@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
-import type { Express, Request, Response, NextFunction } from 'express';
+import type { Express, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../src/types/dspSmart.ts';
 import { storeMetaAccessToken } from './metaVault.ts';
 
-type AuthMiddleware = (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
-type OrgAuthorizer = (req: Request, res: Response, orgId: string, permission?: string) => Promise<boolean>;
+type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
+type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string) => Promise<boolean>;
 
 interface MetaOAuthOptions {
   serviceDb: SupabaseClient | null;
@@ -175,7 +175,7 @@ export function registerMetaOAuthRoutes(
         access_token?: string; token_type?: string; expires_in?: number; error?: { message?: string };
       };
       if (!tokenResponse.ok || !tokenPayload.access_token || !Number.isFinite(tokenPayload.expires_in)) {
-        console.error('Meta authorization-code exchange failed:', tokenPayload.error?.message || tokenResponse.status);
+        console.error('Meta authorization-code exchange failed; HTTP status:', tokenResponse.status);
         return finish('error', 'token_exchange_failed');
       }
 
@@ -188,7 +188,7 @@ export function registerMetaOAuthRoutes(
       const longResponse = await fetch(longUrl, { method: 'GET', signal: AbortSignal.timeout(15000) });
       const longPayload = await longResponse.json() as { access_token?: string; expires_in?: number; error?: { message?: string } };
       if (!longResponse.ok || !longPayload.access_token || !Number.isFinite(longPayload.expires_in)) {
-        console.error('Meta long-lived token exchange failed:', longPayload.error?.message || longResponse.status);
+        console.error('Meta long-lived token exchange failed; HTTP status:', longResponse.status);
         return finish('error', 'token_lifecycle_exchange_failed');
       }
 
@@ -205,7 +205,7 @@ export function registerMetaOAuthRoutes(
         .filter((item) => item.status === 'granted' && typeof item.permission === 'string')
         .map((item) => item.permission as string);
       if (!permissionsResponse.ok || REQUIRED_SCOPES.some((scope) => !grantedScopes.includes(scope))) {
-        console.error('Meta permissions validation failed:', permissionsPayload.error?.message || 'required scopes missing');
+        console.error('Meta permissions validation failed; HTTP status:', permissionsResponse.status);
         return finish('error', 'required_permissions_not_granted');
       }
 
@@ -216,7 +216,7 @@ export function registerMetaOAuthRoutes(
       const meResponse = await fetch(meUrl, { signal: AbortSignal.timeout(15000) });
       const me = await meResponse.json() as { id?: string; name?: string; error?: { message?: string } };
       if (!meResponse.ok || !me.id) {
-        console.error('Meta identity verification failed:', me.error?.message || meResponse.status);
+        console.error('Meta identity verification failed; HTTP status:', meResponse.status);
         return finish('error', 'identity_verification_failed');
       }
 
@@ -254,7 +254,7 @@ export function registerMetaOAuthRoutes(
 
       return finish('connected');
     } catch (error) {
-      console.error('Meta OAuth callback failed:', error instanceof Error ? error.message : 'unknown');
+      console.error('Meta OAuth callback failed; error type:', error instanceof Error ? error.name : 'unknown');
       return finish('error', 'callback_failed');
     }
   });
