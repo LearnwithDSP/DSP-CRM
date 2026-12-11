@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
+import { PublicHomepage } from './modules/marketing/PublicHomepage';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { CommandCentreModule } from './modules/dashboard/CommandCentreModule';
@@ -37,22 +38,43 @@ const DspSmartShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [quickActionOpen, setQuickActionOpen] = useState(false);
+  const [publicView, setPublicView] = useState<'home' | 'login' | 'register'>('home');
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f5f8f6] flex items-center justify-center">
+      <div className="min-h-screen bg-[#031009] flex items-center justify-center">
         <div className="text-center">
-          <div className="w-10 h-10 rounded-[11px] bg-[#16834b] text-white font-black text-lg flex items-center justify-center mx-auto mb-3">
+          <div className="w-10 h-10 rounded-[11px] bg-[#9ff63a] text-[#06160a] font-black text-lg flex items-center justify-center mx-auto mb-3">
             D
           </div>
-          <p className="text-xs font-semibold text-[#52635a]">Initializing DSP SMART...</p>
+          <p className="text-xs font-semibold text-[#9eb7a6]">Initializing DSP SMART...</p>
         </div>
       </div>
     );
   }
 
   if (!user) {
-    return <AuthScreen />;
+    if (publicView === 'home') {
+      return (
+        <PublicHomepage
+          onLogin={() => {
+            window.scrollTo({ top: 0 });
+            setPublicView('login');
+          }}
+          onStartTrial={() => {
+            window.scrollTo({ top: 0 });
+            setPublicView('register');
+          }}
+        />
+      );
+    }
+    return (
+      <AuthScreen
+        key={publicView}
+        initialMode={publicView === 'register' ? 'register' : 'login'}
+        onBackToHome={() => setPublicView('home')}
+      />
+    );
   }
 
   const renderSection = () => {

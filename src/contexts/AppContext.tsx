@@ -90,13 +90,16 @@ interface AppContextValue {
   showToast: (msg: string) => void;
   claimAdmin: (fullName: string, password: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
-  registerSaas: (payload: {
-    fullName: string;
-    email: string;
-    password: string;
-    organizationName: string;
-    industry: string;
-  }) => Promise<void>;
+  registerSaas: (
+    payload: {
+      fullName: string;
+      email: string;
+      password: string;
+      organizationName: string;
+      industry: string;
+    },
+    onBeforeHydrate?: () => Promise<void>
+  ) => Promise<void>;
   logout: () => void;
 }
 
@@ -188,13 +191,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`Signed in as ${res.user.fullName}.`);
   };
 
-  const registerSaas = async (payload: {
-    fullName: string;
-    email: string;
-    password: string;
-    organizationName: string;
-    industry: string;
-  }) => {
+  const registerSaas = async (
+    payload: {
+      fullName: string;
+      email: string;
+      password: string;
+      organizationName: string;
+      industry: string;
+    },
+    onBeforeHydrate?: () => Promise<void>
+  ) => {
     const res = await apiRequest<{ token: string; user: UserProfile; defaultOrgId: string }>(
       '/api/auth/register',
       {
@@ -202,6 +208,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(payload),
       }
     );
+    if (onBeforeHydrate) {
+      await onBeforeHydrate();
+    }
     await hydrateAfterAuth(res.token, res.defaultOrgId);
     await loadAuthStatus();
     showToast(`Workspace "${payload.organizationName}" created.`);
