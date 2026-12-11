@@ -1,11 +1,11 @@
 import React from 'react';
-import { BarChart3, Target, TrendingUp, CheckCircle2, Download } from 'lucide-react';
+import { BarChart3, Target, TrendingUp, CheckCircle2, Download, Sparkles } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 
 export const ReportsModule: React.FC = () => {
-  const { workspace, activeOrganization, activeOrgId, showToast } = useApp();
+  const { workspace, activeOrganization, activeOrgId, openUpgradePrompt, showToast } = useApp();
 
   const opportunities = workspace?.opportunities || [];
   const ads = workspace?.adCampaigns || [];
@@ -55,6 +55,23 @@ export const ReportsModule: React.FC = () => {
     showToast('Workspace pipeline report exported as CSV.');
   };
 
+  const handleScheduledReportClick = () => {
+    const isTrialOrRestricted =
+      workspace?.billingSummary &&
+      (workspace.billingSummary.lifecycleState !== 'active' ||
+        workspace.billingSummary.isReadOnly);
+    if (isTrialOrRestricted) {
+      openUpgradePrompt({
+        title: 'Scheduled multi-touch attribution reporting',
+        message:
+          'Automated weekly PDF executive briefings and cross-channel attribution exports are included when upgrading to an active paid plan.',
+        trigger: 'advanced_reporting',
+      });
+      return;
+    }
+    showToast('Weekly executive attribution briefing scheduled.');
+  };
+
   return (
     <div>
       <PageHeader
@@ -64,13 +81,22 @@ export const ReportsModule: React.FC = () => {
         title="Reports & analytics"
         subtitle="Measure lead-to-customer conversion, acquisition cost, channel attribution, and verified revenue."
         actions={
-          <button
-            onClick={handleExportCsv}
-            className="px-3.5 py-2 rounded-lg bg-white border border-[#e6ece8] hover:bg-[#f5f8f6] text-[#33453a] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
-          </button>
+          <>
+            <button
+              onClick={handleScheduledReportClick}
+              className="px-3.5 py-2 rounded-lg bg-[#eaf5ee] hover:bg-[#d7eee0] text-[#17683c] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Schedule executive report
+            </button>
+            <button
+              onClick={handleExportCsv}
+              className="px-3.5 py-2 rounded-lg bg-white border border-[#e6ece8] hover:bg-[#f5f8f6] text-[#33453a] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+          </>
         }
       />
 

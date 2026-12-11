@@ -32,6 +32,9 @@ import type {
   PublisherProperty,
   PublisherPlacement,
   SupplyPartner,
+  OrgBillingSummary,
+  AdminWorkspaceAccessLog,
+  PlatformTeamRole,
 } from '../types/dspSmart';
 
 export interface AiAgentMeta {
@@ -44,6 +47,8 @@ export interface AiAgentMeta {
 export interface WorkspaceSnapshot {
   activeOrganizationId: string;
   permissions: string[];
+  billingSummary?: OrgBillingSummary | null;
+  auditedAccessSession?: AdminWorkspaceAccessLog | null;
   organizations: Organization[];
   contacts: CrmContact[];
   opportunities: OpportunityRecord[];
@@ -76,9 +81,17 @@ interface AuthStatusInfo {
   demoUsers: { email: string; fullName: string; isPlatformSuperAdmin: boolean }[];
 }
 
+export interface UpgradePromptContext {
+  title: string;
+  message: string;
+  trigger: string;
+}
+
 interface AppContextValue {
   authStatus: AuthStatusInfo | null;
   user: UserProfile | null;
+  platformRole: PlatformTeamRole | null;
+  isPlatformAdmin: boolean;
   organizations: Organization[];
   activeOrgId: string;
   activeOrganization: Organization | null;
@@ -88,9 +101,11 @@ interface AppContextValue {
   currentSection: NavSectionKey;
   loading: boolean;
   toastMessage: string | null;
+  upgradePrompt: UpgradePromptContext | null;
   supabaseRecoveryMode: boolean;
   supabaseConfigError: string | null;
   setCurrentSection: (section: NavSectionKey) => void;
+  openUpgradePrompt: (prompt: UpgradePromptContext | null) => void;
   switchOrganization: (orgId: string) => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   hasPermission: (perm: string) => boolean;
@@ -115,18 +130,53 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+function resolveInitialSectionFromPath(): NavSectionKey {
+  if (typeof window === 'undefined') return 'dashboard';
+  const path = window.location.pathname.toLowerCase();
+  if (path.startsWith('/platform-admin')) return 'platform_admin';
+  if (path.startsWith('/upgrade')) return 'upgrade';
+  return 'dashboard';
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authStatus, setAuthStatus] = useState<AuthStatusInfo | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [platformRole, setPlatformRole] = useState<PlatformTeamRole | null>(null);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState<boolean>(false);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string>('org-dsp');
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
   const [agents, setAgents] = useState<AiAgentMeta[]>([]);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
-  const [currentSection, setCurrentSection] = useState<NavSectionKey>('dashboard');
+  const [currentSection, setCurrentSectionState] = useState<NavSectionKey>(resolveInitialSectionFromPath);
   const [loading, setLoading] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptContext | null>(null);
   const [supabaseRecoveryMode, setSupabaseRecoveryMode] = useState<boolean>(false);
+
+  const setCurrentSection = useCallback((section: NavSectionKey) => {
+    setCurrentSectionState(section);
+    if (typeof window !== 'undefined') {
+      const targetPath =
+        section === 'platform_admin'
+          ? '/platform-admin'
+          : section === 'upgrade'
+          ? '/upgrade'
+          : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      setCurrentSectionState(resolveInitialSectionFromPath());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -163,12 +213,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setApiToken(token);
       const me = await apiRequest<{
         user: UserProfile;
+        platformRole: PlatformTeamRole | null;
+        isPlatformAdmin: boolean;
         organizations: Organization[];
         agents: AiAgentMeta[];
         plans: SubscriptionPlan[];
       }>('/api/auth/me');
 
       setUser(me.user);
+      setPlatformRole(me.platformRole || null);
+      setIsPlatformAdmin(Boolean(me.isPlatformAdmin || me.user.isPlatformSuperAdmin));
       setOrganizations(me.organizations);
       setAgents(me.agents);
       setPlans(me.plans);
@@ -362,9 +416,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void supabase?.auth.signOut();
     setApiToken(null);
     setUser(null);
+    setPlatformRole(null);
+    setIsPlatformAdmin(false);
     setWorkspace(null);
     setOrganizations([]);
     setSupabaseRecoveryMode(false);
+    setUpgradePrompt(null);
     setCurrentSection('dashboard');
     showToast('Signed out safely.');
   };
@@ -399,6 +456,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         authStatus,
         user,
+        platformRole,
+        isPlatformAdmin,
         organizations,
         activeOrgId,
         activeOrganization,
@@ -408,9 +467,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentSection,
         loading,
         toastMessage,
+        upgradePrompt,
         supabaseRecoveryMode,
         supabaseConfigError: getSupabaseConfigurationError(),
         setCurrentSection,
+        openUpgradePrompt: setUpgradePrompt,
         switchOrganization,
         refreshWorkspace,
         hasPermission,

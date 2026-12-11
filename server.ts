@@ -14,6 +14,17 @@ import {
   ROLE_PERMISSIONS,
 } from './server/dataStore';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator';
+import {
+  isPlatformAdminUser,
+  isDspInternalTeamMember,
+  buildOrgBillingSummary,
+  checkMutationAllowedAndQuota,
+  incrementUsageCounter,
+  activateTrialForOrganization,
+  upgradeOrChangeSubscription,
+  evaluateSubscriptionLifecycle,
+  getOrCreateUsageCounter,
+} from './server/trialEngine';
 import type {
   UserProfile,
   PipelineStageName,
@@ -22,6 +33,8 @@ import type {
   SupplyRoute,
   BiddingStrategy,
   AdFormatKey,
+  PlatformTeamRole,
+  ExpirationBehavior,
 } from './src/types/dspSmart';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -173,7 +186,7 @@ function assertOrgAccess(req: AuthedRequest, res: Response, orgId: string, requi
     return false;
   }
   if (orgId === 'all') {
-    if (!user.isPlatformSuperAdmin) {
+    if (!isPlatformAdminUser(user.id, user.isPlatformSuperAdmin)) {
       res.status(403).json({ error: 'Agency-wide cross-tenant view requires platform administrator privileges.' });
       return false;
     }
@@ -191,6 +204,24 @@ function assertOrgAccess(req: AuthedRequest, res: Response, orgId: string, requi
     }
   }
   return true;
+}
+
+function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.user || !isPlatformAdminUser(req.user.id, req.user.isPlatformSuperAdmin)) {
+    return res.status(403).json({
+      error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
+    });
+  }
+  next();
+}
+
+function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.user || !isDspInternalTeamMember(req.user.id, req.user.isPlatformSuperAdmin)) {
+    return res.status(403).json({
+      error: 'Access restricted: authorized DSP Academy internal platform personnel required.',
+    });
+  }
+  next();
 }
 
 // Strict SSRF validation for Supabase-to-Supabase source connector
@@ -362,6 +393,10 @@ export function createApiApp(): express.Express {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '');
 
+    const defaultModules = dbStore.platformSettings.trialDefaultModules.length > 0
+      ? [...dbStore.platformSettings.trialDefaultModules]
+      : ['crm', 'marketing', 'content', 'ai', 'reports'];
+
     dbStore.organizations.push({
       id: orgId,
       name: organizationName.trim(),
@@ -373,9 +408,9 @@ export function createApiApp(): express.Express {
       timezone: 'Africa/Lagos',
       currency: 'NGN',
       monthlyValueMinor: 0,
-      healthNote: 'Self-service trial workspace',
+      healthNote: 'Self-service workspace',
       healthState: 'Trial',
-      entitledModules: ['crm', 'marketing', 'content', 'ai', 'reports'],
+      entitledModules: defaultModules,
       autonomyMode: 'draft_and_approve',
       createdAt: new Date().toISOString(),
     });
@@ -390,10 +425,29 @@ export function createApiApp(): express.Express {
       status: 'active',
     });
 
+    const trialActivation = activateTrialForOrganization({
+      orgId,
+      actorName: fullName.trim(),
+      requestorEmail: normalizedEmail,
+    });
+
     const { passwordHash: _, ...safeUser } = newUser;
     const token = signSessionToken(safeUser);
-    logAudit(orgId, safeUser.fullName, 'SAAS_SIGNUP', 'organizations', `Self-service workspace "${organizationName}" registered.`, orgId);
-    return res.status(201).json({ token, user: safeUser, defaultOrgId: orgId });
+    logAudit(
+      orgId,
+      safeUser.fullName,
+      'SAAS_SIGNUP',
+      'organizations',
+      `Self-service workspace "${organizationName}" registered (${trialActivation.ok ? 'trial activated' : trialActivation.error}).`,
+      orgId
+    );
+    return res.status(201).json({
+      token,
+      user: safeUser,
+      defaultOrgId: orgId,
+      trialActivated: trialActivation.ok,
+      trialNotice: trialActivation.ok ? undefined : trialActivation.error,
+    });
   });
 
   // ---------------------------------------------------------------------------
@@ -404,13 +458,18 @@ export function createApiApp(): express.Express {
     const accessibleOrgs = getAccessibleOrganizationsForUser(user);
     const memberships = dbStore.memberships.filter((m) => m.userId === user.id);
     const assignments = dbStore.agencyAssignments.filter((a) => a.staffUserId === user.id && a.status === 'active');
+    const platformMember = dbStore.platformTeamMembers.find(
+      (p) => p.userId === user.id && p.isActive
+    );
     res.json({
       user,
+      platformRole: platformMember?.platformRole || (user.isPlatformSuperAdmin ? 'super_admin' : null),
+      isPlatformAdmin: isPlatformAdminUser(user.id, user.isPlatformSuperAdmin),
       organizations: accessibleOrgs,
       memberships,
       assignments,
       agents: AI_AGENTS,
-      plans: dbStore.subscriptionPlans,
+      plans: dbStore.subscriptionPlans.filter((p) => p.isActive),
     });
   });
 
@@ -428,10 +487,22 @@ export function createApiApp(): express.Express {
       : getUserPermissionsForOrganization(user, orgId);
 
     const canReadFinance = permissions.includes('*') || permissions.includes('finance.read');
+    const billingOrgId = isAll ? 'org-dsp' : orgId;
+    const activeAuditedSession = !isAll
+      ? dbStore.adminWorkspaceAccessLogs.find(
+          (l) =>
+            l.adminUserId === user.id &&
+            l.targetOrganizationId === orgId &&
+            !l.revokedAt &&
+            Date.parse(l.expiresAt) > Date.now()
+        ) || null
+      : null;
 
     res.json({
       activeOrganizationId: orgId,
       permissions,
+      billingSummary: buildOrgBillingSummary(billingOrgId),
+      auditedAccessSession: activeAuditedSession,
       organizations: getAccessibleOrganizationsForUser(user),
       contacts: filterByOrg(dbStore.contacts),
       opportunities: filterByOrg(dbStore.opportunities),
@@ -535,6 +606,14 @@ export function createApiApp(): express.Express {
       return res.status(400).json({ error: 'Select a specific workspace before creating a CRM record.' });
     }
     if (!assertOrgAccess(req, res, orgId, 'crm.write')) return;
+    const gate = checkMutationAllowedAndQuota(orgId, 'crm_contacts', 1);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({
+        error: gate.reason,
+        upgradeRequired: true,
+        upgradePrompt: gate.upgradePrompt,
+      });
+    }
 
     const { firstName, lastName, email, phone, company, leadSource, interestedProduct, estimatedValueNaira, nextAction, notes } = req.body || {};
     if (!firstName || (!email && !phone)) {
@@ -612,6 +691,7 @@ export function createApiApp(): express.Express {
     });
 
     logAudit(orgId, req.user!.fullName, 'OPPORTUNITY_CREATED', 'opportunities', `Created lead for ${opportunity.contactName}`, oppId);
+    incrementUsageCounter(orgId, { crmContacts: 1 });
     res.status(201).json({ contact, opportunity });
   });
 
@@ -619,6 +699,10 @@ export function createApiApp(): express.Express {
     const opp = dbStore.opportunities.find((o) => o.id === req.params.id);
     if (!opp) return res.status(404).json({ error: 'Opportunity not found.' });
     if (!assertOrgAccess(req, res, opp.organizationId, 'crm.write')) return;
+    const gate = checkMutationAllowedAndQuota(opp.organizationId);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
 
     const { stageName, nextAction } = req.body || {};
     const validStages: PipelineStageName[] = [
@@ -681,6 +765,10 @@ export function createApiApp(): express.Express {
     const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
     if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
     if (!assertOrgAccess(req, res, orgId, 'marketing.write')) return;
+    const gate = checkMutationAllowedAndQuota(orgId, 'campaigns', 1);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
 
     const { name, channel, audienceSegment, subjectOrTemplate, bodyContent } = req.body || {};
     if (!name || !channel) return res.status(400).json({ error: 'Campaign name and channel are required.' });
@@ -718,6 +806,7 @@ export function createApiApp(): express.Express {
     });
 
     logAudit(orgId, req.user!.fullName, 'CAMPAIGN_DRAFTED', 'marketing_campaigns', campaign.name, campaign.id);
+    incrementUsageCounter(orgId, { campaigns: 1 });
     res.status(201).json(campaign);
   });
 
@@ -726,6 +815,10 @@ export function createApiApp(): express.Express {
     const thread = dbStore.inboxThreads.find((t) => t.id === req.params.id);
     if (!thread) return res.status(404).json({ error: 'Conversation thread not found.' });
     if (!assertOrgAccess(req, res, thread.organizationId, 'inbox.write')) return;
+    const gate = checkMutationAllowedAndQuota(thread.organizationId);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
 
     const { body } = req.body || {};
     if (typeof body !== 'string' || !body.trim()) {
@@ -759,6 +852,10 @@ export function createApiApp(): express.Express {
     const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
     if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
     if (!assertOrgAccess(req, res, orgId, 'content.write')) return;
+    const gate = checkMutationAllowedAndQuota(orgId);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
 
     const { platform, format, title, caption, dayLabel } = req.body || {};
     if (!title || !platform) return res.status(400).json({ error: 'Title and platform are required.' });
@@ -786,6 +883,10 @@ export function createApiApp(): express.Express {
     const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
     if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
     if (!assertOrgAccess(req, res, orgId, 'ads.write')) return;
+    const gate = checkMutationAllowedAndQuota(orgId, 'campaigns', 1);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
 
     const { platform, campaignName, objective, dailyBudgetNaira } = req.body || {};
     if (!campaignName || !platform) return res.status(400).json({ error: 'Campaign name and platform are required.' });
@@ -822,6 +923,7 @@ export function createApiApp(): express.Express {
     });
 
     logAudit(orgId, req.user!.fullName, 'AD_PROPOSAL_CREATED', 'ad_campaigns', ad.campaignName, ad.id);
+    incrementUsageCounter(orgId, { campaigns: 1 });
     res.status(201).json(ad);
   });
 
@@ -840,6 +942,10 @@ export function createApiApp(): express.Express {
     const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
     const targetOrgId = orgId === 'all' ? 'org-dsp' : orgId;
     if (!targetOrgId || !assertOrgAccess(req, res, targetOrgId, 'ai.use')) return;
+    const gate = checkMutationAllowedAndQuota(targetOrgId, 'ai_requests', 1);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
 
     const org = dbStore.organizations.find((o) => o.id === targetOrgId);
     if (!org) return res.status(404).json({ error: 'Workspace not found.' });
@@ -856,6 +962,7 @@ export function createApiApp(): express.Express {
         agentKey: String(agentKey || 'orchestrator'),
         prompt: prompt.trim(),
       });
+      incrementUsageCounter(targetOrgId, { aiRequests: 1, aiTokens: 1200 });
       res.json(execution);
     } catch (err: any) {
       res.status(503).json({ error: err?.message || 'AI execution failed.' });
@@ -867,6 +974,14 @@ export function createApiApp(): express.Express {
     const wf = dbStore.workflows.find((w) => w.id === req.params.id);
     if (!wf) return res.status(404).json({ error: 'Workflow not found.' });
     if (!assertOrgAccess(req, res, wf.organizationId)) return;
+    const gate = checkMutationAllowedAndQuota(
+      wf.organizationId,
+      !wf.isActive ? 'workflows' : undefined,
+      !wf.isActive ? 1 : 0
+    );
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
     wf.isActive = !wf.isActive;
     wf.status = wf.isActive ? 'Active' : 'Paused';
     logAudit(wf.organizationId, req.user!.fullName, 'WORKFLOW_TOGGLED', 'workflows', `${wf.name} -> ${wf.status}`, wf.id);
@@ -880,6 +995,10 @@ export function createApiApp(): express.Express {
     const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
     if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific advertiser workspace.' });
     if (!assertOrgAccess(req, res, orgId, 'ads.write')) return;
+    const gate = checkMutationAllowedAndQuota(orgId, 'campaigns', 1);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+    }
 
     const {
       name,
@@ -1175,6 +1294,14 @@ export function createApiApp(): express.Express {
     if (!Array.isArray(rows) || rows.length === 0) {
       return res.status(400).json({ error: 'No import rows provided.' });
     }
+    const gate = checkMutationAllowedAndQuota(destinationOrgId, 'crm_contacts', rows.length);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({
+        error: gate.reason,
+        upgradeRequired: true,
+        upgradePrompt: gate.upgradePrompt,
+      });
+    }
 
     const jobId = `imp-${Date.now()}`;
     let inserted = 0;
@@ -1248,6 +1375,9 @@ export function createApiApp(): express.Express {
       createdAt: new Date().toISOString(),
     };
     dbStore.importJobs.unshift(job);
+    if (inserted > 0) {
+      incrementUsageCounter(destinationOrgId, { crmContacts: inserted });
+    }
     logAudit(destinationOrgId, req.user!.fullName, 'DATA_IMPORT_COMPLETED', 'data_import_jobs', `Imported ${inserted}/${rows.length} rows (${skippedDuplicates} duplicates skipped).`, jobId);
     res.status(201).json(job);
   });
@@ -1393,6 +1523,757 @@ export function createApiApp(): express.Express {
     }
     logAudit(orgId, req.user!.fullName, 'WORKSPACE_SETTINGS_UPDATED', 'organizations', `Updated settings for ${org.name}`, orgId);
     res.json(org);
+  });
+
+  // Team Seat Invitation (enforces configurable seat quota & trial read-only lock)
+  app.post('/api/team/invite', requireAuth, (req: AuthedRequest, res) => {
+    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
+    if (!assertOrgAccess(req, res, orgId, 'team.manage')) return;
+
+    const gate = checkMutationAllowedAndQuota(orgId, 'seats', 1);
+    if (!gate.allowed) {
+      return res.status(gate.statusCode).json({
+        error: gate.reason,
+        upgradeRequired: true,
+        upgradePrompt: gate.upgradePrompt,
+      });
+    }
+
+    const { fullName, email, roleKey } = req.body || {};
+    if (!fullName || !email) {
+      return res.status(400).json({ error: 'Full name and email are required.' });
+    }
+    const cleanEmail = String(email).trim().toLowerCase();
+    if (
+      dbStore.memberships.some((m) => {
+        if (m.organizationId !== orgId) return false;
+        const u = dbStore.users.find((usr) => usr.id === m.userId);
+        return u?.email.toLowerCase() === cleanEmail;
+      })
+    ) {
+      return res.status(409).json({ error: 'This user is already a member of the workspace.' });
+    }
+
+    let targetUser = dbStore.users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!targetUser) {
+      targetUser = {
+        id: `usr-${Date.now()}`,
+        fullName: String(fullName).trim(),
+        email: cleanEmail,
+        avatarInitials: String(fullName).trim().slice(0, 2).toUpperCase() || 'TM',
+        isPlatformSuperAdmin: false, // NEVER grant platform admin via org invite
+        passwordHash: '',
+      };
+      dbStore.users.push(targetUser);
+    }
+
+    const safeRoleKey =
+      roleKey && roleKey in ROLE_PERMISSIONS && roleKey !== 'super_admin' && roleKey !== 'platform_admin'
+        ? (roleKey as keyof typeof ROLE_PERMISSIONS)
+        : 'client_viewer';
+
+    const membership = {
+      id: `mem-${Date.now()}`,
+      organizationId: orgId,
+      userId: targetUser.id,
+      roleKey: safeRoleKey,
+      roleLabel: safeRoleKey.replace(/_/g, ' '),
+      permissions: ROLE_PERMISSIONS[safeRoleKey],
+      status: 'active' as const,
+    };
+    dbStore.memberships.push(membership);
+    incrementUsageCounter(orgId, { seats: 1 });
+    logAudit(orgId, req.user!.fullName, 'TEAM_MEMBER_ADDED', 'organization_members', `Added ${cleanEmail} as ${safeRoleKey}`, membership.id);
+    res.status(201).json(membership);
+  });
+
+  // ---------------------------------------------------------------------------
+  // WORKSPACE BILLING, CONFIGURABLE TRIALS & PRODUCT-LED UPGRADE ROUTES
+  // ---------------------------------------------------------------------------
+  app.get('/api/billing/summary/:orgId', requireAuth, (req: AuthedRequest, res) => {
+    const orgId = String(req.params.orgId);
+    if (!assertOrgAccess(req, res, orgId)) return;
+    const summary = buildOrgBillingSummary(orgId === 'all' ? 'org-dsp' : orgId);
+    res.json(summary);
+  });
+
+  app.post('/api/billing/trial/activate', requireAuth, (req: AuthedRequest, res) => {
+    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific client organization.' });
+    if (!assertOrgAccess(req, res, orgId, 'org.manage')) return;
+
+    const { planKey } = req.body || {};
+    const result = activateTrialForOrganization({
+      orgId,
+      actorName: req.user!.fullName,
+      planKey: typeof planKey === 'string' ? planKey : undefined,
+      requestorEmail: req.user!.email,
+    });
+    if (!result.ok) {
+      return res.status(422).json({ error: result.error });
+    }
+    res.status(201).json({
+      subscription: result.subscription,
+      billingSummary: buildOrgBillingSummary(orgId),
+    });
+  });
+
+  app.post('/api/billing/upgrade', requireAuth, (req: AuthedRequest, res) => {
+    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
+    if (!assertOrgAccess(req, res, orgId)) return;
+    const perms = getUserPermissionsForOrganization(req.user!, orgId);
+    if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
+      return res.status(403).json({ error: 'Organization owner or billing permissions required to upgrade.' });
+    }
+
+    const { planKey, billingCycle, paymentMethod } = req.body || {};
+    if (!planKey) return res.status(400).json({ error: 'Target subscription plan is required.' });
+
+    const result = upgradeOrChangeSubscription({
+      orgId,
+      planKey: String(planKey),
+      billingCycle: billingCycle === 'annual' ? 'annual' : 'monthly',
+      actorName: req.user!.fullName,
+      paymentMethod: typeof paymentMethod === 'string' ? paymentMethod : undefined,
+    });
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error });
+    }
+    res.json({
+      subscription: result.subscription,
+      invoice: result.invoice,
+      payment: result.payment,
+      billingSummary: buildOrgBillingSummary(orgId),
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // SUPER ADMIN CONTROL CENTRE (/platform-admin) — STRICT PLATFORM ADMIN GUARD
+  // ---------------------------------------------------------------------------
+  app.get('/api/platform-admin/bootstrap', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const isAdmin = isPlatformAdminUser(user.id, user.isPlatformSuperAdmin);
+
+    const orgSummaries = dbStore.organizations.map((org) => {
+      const summary = buildOrgBillingSummary(org.id);
+      const membersCount = dbStore.memberships.filter(
+        (m) => m.organizationId === org.id && m.status === 'active'
+      ).length;
+      const leadsCount = dbStore.opportunities.filter((o) => o.organizationId === org.id).length;
+      const campaignsCount =
+        dbStore.campaigns.filter((c) => c.organizationId === org.id).length +
+        dbStore.adCampaigns.filter((a) => a.organizationId === org.id).length +
+        dbStore.programmaticCampaigns.filter((p) => p.organizationId === org.id).length;
+      const connectedIntegrations = dbStore.integrations.filter(
+        (i) => i.organizationId === org.id && i.status === 'connected'
+      ).length;
+
+      return {
+        ...org,
+        membersCount,
+        leadsCount,
+        campaignsCount,
+        connectedIntegrations,
+        billingSummary: summary,
+      };
+    });
+
+    const totalPaidRevenueMinor = dbStore.paymentTransactions
+      .filter((p) => p.status === 'succeeded')
+      .reduce((s, p) => s + p.amountMinor, 0);
+    const openInvoicesMinor = dbStore.invoices
+      .filter((i) => i.status === 'open')
+      .reduce((s, i) => s + (i.totalMinor - i.amountPaidMinor), 0);
+    const activeSubsCount = orgSummaries.filter(
+      (o) => o.billingSummary.lifecycleState === 'active'
+    ).length;
+    const activeTrialsCount = orgSummaries.filter((o) =>
+      ['active_trial', 'trial_ending_soon', 'grace_period'].includes(o.billingSummary.lifecycleState)
+    ).length;
+    const readOnlyTrialsCount = orgSummaries.filter(
+      (o) => o.billingSummary.lifecycleState === 'read_only'
+    ).length;
+
+    const unifiedCampaigns = [
+      ...dbStore.adCampaigns.map((c) => ({
+        id: c.id,
+        kind: 'paid_ad' as const,
+        organizationId: c.organizationId,
+        organizationName: c.organizationName,
+        name: c.campaignName,
+        channel: c.platform,
+        status: c.status,
+        spendMinor: c.reportedSpendMinor,
+        budgetMinor: c.dailyBudgetMinor,
+        currency: c.currency,
+        conversions: c.trackedConversions,
+      })),
+      ...dbStore.programmaticCampaigns.map((p) => ({
+        id: p.id,
+        kind: 'programmatic' as const,
+        organizationId: p.organizationId,
+        organizationName: p.organizationName,
+        name: p.name,
+        channel: p.supplyRoute,
+        status: p.status,
+        spendMinor: p.spentMinor,
+        budgetMinor: p.budgetCeilingMinor,
+        currency: p.currency,
+        conversions: p.trackedConversions,
+      })),
+      ...dbStore.campaigns.map((m) => ({
+        id: m.id,
+        kind: 'lifecycle' as const,
+        organizationId: m.organizationId,
+        organizationName:
+          dbStore.organizations.find((o) => o.id === m.organizationId)?.name || 'Workspace',
+        name: m.name,
+        channel: m.channel,
+        status: m.status,
+        spendMinor: 0,
+        budgetMinor: 0,
+        currency: 'NGN' as const,
+        conversions: m.clicksOrReplies,
+      })),
+    ];
+
+    const aiUsageByOrg = dbStore.organizations.map((org) => {
+      const counter = getOrCreateUsageCounter(org.id);
+      const summary = buildOrgBillingSummary(org.id);
+      const aiMeter = summary.meters.find((m) => m.metric === 'ai_requests');
+      return {
+        organizationId: org.id,
+        organizationName: org.name,
+        requestsUsed: counter.aiRequestsUsed,
+        tokensUsed: counter.aiTokensUsed,
+        requestLimit: aiMeter?.limit || 0,
+        warningTier: aiMeter?.warningTier || 0,
+      };
+    });
+
+    res.json({
+      isPlatformAdmin: isAdmin,
+      overview: {
+        totalOrganizations: dbStore.organizations.length,
+        clientOrganizations: dbStore.organizations.filter((o) => o.organizationType === 'client').length,
+        activeSubscriptions: activeSubsCount,
+        activeTrials: activeTrialsCount,
+        readOnlyExpiredTrials: readOnlyTrialsCount,
+        totalUsers: dbStore.users.length,
+        totalProjects: dbStore.dspProjects.length,
+        activeProjects: dbStore.dspProjects.filter((p) => p.status === 'active' || p.status === 'in_review').length,
+        totalPaidRevenueMinor,
+        openInvoicesMinor,
+        totalCampaigns: unifiedCampaigns.length,
+        totalAiExecutions: dbStore.aiExecutions.length,
+        auditedAccessSessions: dbStore.adminWorkspaceAccessLogs.length,
+      },
+      organizations: orgSummaries,
+      users: dbStore.users.map(({ passwordHash: _, ...u }) => ({
+        ...u,
+        memberships: dbStore.memberships
+          .filter((m) => m.userId === u.id)
+          .map((m) => ({
+            ...m,
+            organizationName:
+              dbStore.organizations.find((o) => o.id === m.organizationId)?.name || m.organizationId,
+          })),
+        platformMember: dbStore.platformTeamMembers.find((p) => p.userId === u.id) || null,
+      })),
+      projects: dbStore.dspProjects,
+      plans: dbStore.subscriptionPlans,
+      subscriptions: dbStore.subscriptions,
+      subscriptionEvents: dbStore.subscriptionEvents.slice(0, 60),
+      invoices: dbStore.invoices,
+      paymentTransactions: dbStore.paymentTransactions,
+      campaigns: unifiedCampaigns,
+      aiExecutions: dbStore.aiExecutions.slice(0, 40),
+      aiUsageByOrg,
+      integrations: dbStore.integrations.map((i) => ({
+        ...i,
+        organizationName:
+          dbStore.organizations.find((o) => o.id === i.organizationId)?.name || i.organizationId,
+      })),
+      platformTeam: dbStore.platformTeamMembers,
+      auditLogs: dbStore.auditLogs.slice(0, 100),
+      adminWorkspaceAccessLogs: dbStore.adminWorkspaceAccessLogs,
+      settings: dbStore.platformSettings,
+    });
+  });
+
+  app.patch('/api/platform-admin/organizations/:orgId/status', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const org = dbStore.organizations.find((o) => o.id === req.params.orgId);
+    if (!org) return res.status(404).json({ error: 'Organization not found.' });
+    if (org.organizationType === 'internal') {
+      return res.status(400).json({ error: 'Cannot suspend internal DSP Academy organization.' });
+    }
+    const { status, reason } = req.body || {};
+    if (!['active', 'trial', 'suspended'].includes(status)) {
+      return res.status(400).json({ error: 'Status must be active, trial, or suspended.' });
+    }
+    const prev = org.status;
+    org.status = status;
+    org.healthState = status === 'suspended' ? 'Attention' : status === 'trial' ? 'Trial' : 'Active';
+    org.healthNote = reason ? String(reason).trim() : `Status changed to ${status} by Super Admin`;
+
+    logAudit(
+      org.id,
+      req.user!.fullName,
+      status === 'suspended' ? 'ORG_SUSPENDED' : 'ORG_REACTIVATED',
+      'organizations',
+      `${org.name}: ${prev} -> ${status}. Reason: ${org.healthNote}`,
+      org.id
+    );
+    res.json(org);
+  });
+
+  // Audited Administrative Workspace Access (no silent impersonation)
+  app.post('/api/platform-admin/organizations/:orgId/workspace-access', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
+    const org = dbStore.organizations.find((o) => o.id === req.params.orgId);
+    if (!org) return res.status(404).json({ error: 'Target organization not found.' });
+    const { reason, accessMode, projectId } = req.body || {};
+    if (typeof reason !== 'string' || reason.trim().length < 5) {
+      return res.status(400).json({
+        error: 'Provide an explicit audit reason (at least 5 characters) before opening a client workspace.',
+      });
+    }
+    const now = new Date();
+    const session = {
+      id: `awa-${Date.now()}`,
+      adminUserId: req.user!.id,
+      adminName: req.user!.fullName,
+      targetOrganizationId: org.id,
+      targetOrganizationName: org.name,
+      projectId: typeof projectId === 'string' ? projectId : null,
+      accessMode: (['support_review', 'project_delivery', 'compliance_audit'].includes(accessMode)
+        ? accessMode
+        : 'support_review') as 'support_review' | 'project_delivery' | 'compliance_audit',
+      reason: reason.trim(),
+      startedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 2 * 3600000).toISOString(),
+      revokedAt: null,
+    };
+    dbStore.adminWorkspaceAccessLogs.unshift(session);
+    logAudit(
+      org.id,
+      req.user!.fullName,
+      'AUDITED_WORKSPACE_ACCESS_STARTED',
+      'admin_workspace_access_logs',
+      `Opened audited ${session.accessMode} session on ${org.name}: "${session.reason}"`,
+      session.id
+    );
+    res.status(201).json(session);
+  });
+
+  // DSP Projects CRUD & Tasks
+  app.post('/api/platform-admin/projects', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
+    const { name, organizationId, projectType, projectManagerUserId, servicesDelivered, budgetNaira, targetEndDate, notes } = req.body || {};
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Project name is required.' });
+    }
+    const org = organizationId ? dbStore.organizations.find((o) => o.id === organizationId) : null;
+    const pm = dbStore.users.find((u) => u.id === projectManagerUserId) || req.user!;
+
+    const project = {
+      id: `prj-${Date.now()}`,
+      organizationId: org?.id || null,
+      organizationName: org?.name || 'Internal DSP Academy',
+      projectCode: `DSP-${Math.floor(300 + Math.random() * 699)}`,
+      name: name.trim(),
+      projectType: (['internal_academy', 'client_managed', 'hybrid_retainer', 'programmatic_launch'].includes(projectType)
+        ? projectType
+        : org?.organizationType === 'internal'
+        ? 'internal_academy'
+        : 'client_managed') as any,
+      status: 'active' as const,
+      projectManagerUserId: pm.id,
+      projectManagerName: pm.fullName,
+      assignedTeam: [{ userId: pm.id, fullName: pm.fullName, roleInProject: 'Project Manager' }],
+      servicesDelivered: Array.isArray(servicesDelivered)
+        ? servicesDelivered.map(String).filter(Boolean)
+        : ['Strategy & Campaign Delivery'],
+      linkedCampaignCount: 0,
+      currency: org?.currency || ('NGN' as const),
+      budgetMinor: Math.max(0, Math.round(Number(budgetNaira || 0) * 100)),
+      expenditureMinor: 0,
+      startDate: new Date().toISOString().slice(0, 10),
+      targetEndDate: String(targetEndDate || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)),
+      performanceSummary: {
+        leadsGenerated: 0,
+        roiLabel: 'Tracking initialized',
+        deliverablesCompleted: 0,
+        deliverablesTotal: 1,
+      },
+      notes: String(notes || ''),
+      tasks: [],
+      createdAt: new Date().toISOString(),
+    };
+    dbStore.dspProjects.unshift(project);
+    logAudit(project.organizationId, req.user!.fullName, 'DSP_PROJECT_CREATED', 'dsp_projects', `${project.projectCode}: ${project.name}`, project.id);
+    res.status(201).json(project);
+  });
+
+  app.patch('/api/platform-admin/projects/:id', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
+    const project = dbStore.dspProjects.find((p) => p.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+    const { status, expenditureNaira, budgetNaira, notes } = req.body || {};
+    if (['planning', 'active', 'in_review', 'paused', 'completed', 'archived'].includes(status)) {
+      project.status = status;
+    }
+    if (expenditureNaira !== undefined) {
+      project.expenditureMinor = Math.max(0, Math.round(Number(expenditureNaira) * 100));
+    }
+    if (budgetNaira !== undefined) {
+      project.budgetMinor = Math.max(0, Math.round(Number(budgetNaira) * 100));
+    }
+    if (typeof notes === 'string') project.notes = notes;
+    logAudit(project.organizationId, req.user!.fullName, 'DSP_PROJECT_UPDATED', 'dsp_projects', `Updated ${project.projectCode} (${project.status})`, project.id);
+    res.json(project);
+  });
+
+  app.post('/api/platform-admin/projects/:id/tasks', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
+    const project = dbStore.dspProjects.find((p) => p.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+    const { title, milestoneName, assigneeName, dueDate, priority, isMilestone } = req.body || {};
+    if (!title) return res.status(400).json({ error: 'Task title is required.' });
+    const task = {
+      id: `ptsk-${Date.now()}`,
+      projectId: project.id,
+      title: String(title).trim(),
+      milestoneName: milestoneName ? String(milestoneName).trim() : undefined,
+      description: '',
+      assigneeName: String(assigneeName || project.projectManagerName),
+      dueDate: String(dueDate || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)),
+      priority: (['low', 'medium', 'high', 'urgent'].includes(priority) ? priority : 'medium') as any,
+      status: 'todo' as const,
+      isMilestone: Boolean(isMilestone),
+      createdAt: new Date().toISOString(),
+    };
+    project.tasks.push(task);
+    project.performanceSummary.deliverablesTotal = project.tasks.length;
+    logAudit(project.organizationId, req.user!.fullName, 'PROJECT_TASK_ADDED', 'dsp_project_tasks', `${project.projectCode}: ${task.title}`, task.id);
+    res.status(201).json(task);
+  });
+
+  app.patch('/api/platform-admin/projects/:id/tasks/:taskId', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
+    const project = dbStore.dspProjects.find((p) => p.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+    const task = project.tasks.find((t) => t.id === req.params.taskId);
+    if (!task) return res.status(404).json({ error: 'Project task not found.' });
+    const { status } = req.body || {};
+    if (['todo', 'in_progress', 'review', 'completed', 'blocked'].includes(status)) {
+      task.status = status;
+    }
+    project.performanceSummary.deliverablesCompleted = project.tasks.filter((t) => t.status === 'completed').length;
+    project.performanceSummary.deliverablesTotal = project.tasks.length;
+    res.json(task);
+  });
+
+  // Configurable Subscription Plans (Create & Update)
+  app.post('/api/platform-admin/plans', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const { planKey, name, monthlyPriceNaira, annualPriceNaira, summary, trialEnabled, trialDaysDefault, limits, entitledModules } = req.body || {};
+    if (!planKey || !name) return res.status(400).json({ error: 'Plan key and name are required.' });
+    const cleanKey = String(planKey).trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+    if (dbStore.subscriptionPlans.some((p) => p.planKey === cleanKey)) {
+      return res.status(409).json({ error: 'A plan with this key already exists.' });
+    }
+    const monthlyPriceMinor = Math.max(0, Math.round(Number(monthlyPriceNaira || 0) * 100));
+    const annualPriceMinor = Math.max(0, Math.round(Number(annualPriceNaira || monthlyPriceNaira * 10 || 0) * 100));
+    const plan = {
+      id: `plan-${Date.now()}`,
+      planKey: cleanKey,
+      name: String(name).trim(),
+      monthlyPriceMinor,
+      annualPriceMinor,
+      currency: 'NGN' as const,
+      summary: String(summary || 'Configurable DSP SMART subscription tier'),
+      trialEnabled: Boolean(trialEnabled),
+      isTrialDefaultEligible: false,
+      trialDaysDefault: Math.max(0, Number(trialDaysDefault ?? dbStore.platformSettings.defaultTrialDays)),
+      gracePeriodDays: dbStore.platformSettings.defaultGracePeriodDays,
+      expirationBehavior: dbStore.platformSettings.defaultExpirationBehavior,
+      isPublic: true,
+      isActive: true,
+      limits: {
+        users: Number(limits?.users || 5),
+        contacts: Number(limits?.contacts || 2500),
+        aiRequests: Number(limits?.aiRequests || 250),
+        aiTokens: Number(limits?.aiTokens || 250000),
+        workflows: Number(limits?.workflows || 5),
+        adAccounts: Number(limits?.adAccounts || 2),
+        campaigns: Number(limits?.campaigns || 10),
+        storageMb: Number(limits?.storageMb || 1000),
+      },
+      entitledModules: Array.isArray(entitledModules) ? entitledModules.map(String) : ['crm', 'marketing', 'ai', 'reports'],
+    };
+    dbStore.subscriptionPlans.push(plan);
+    logAudit(null, req.user!.fullName, 'SUBSCRIPTION_PLAN_CREATED', 'subscription_plans', `Created plan "${plan.name}"`, plan.id);
+    res.status(201).json(plan);
+  });
+
+  app.patch('/api/platform-admin/plans/:planKey', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const plan = dbStore.subscriptionPlans.find((p) => p.planKey === req.params.planKey);
+    if (!plan) return res.status(404).json({ error: 'Subscription plan not found.' });
+    const {
+      name,
+      monthlyPriceNaira,
+      annualPriceNaira,
+      summary,
+      trialEnabled,
+      isTrialDefaultEligible,
+      trialDaysDefault,
+      gracePeriodDays,
+      expirationBehavior,
+      isActive,
+      limits,
+    } = req.body || {};
+
+    if (typeof name === 'string' && name.trim()) plan.name = name.trim();
+    if (monthlyPriceNaira !== undefined) plan.monthlyPriceMinor = Math.max(0, Math.round(Number(monthlyPriceNaira) * 100));
+    if (annualPriceNaira !== undefined) plan.annualPriceMinor = Math.max(0, Math.round(Number(annualPriceNaira) * 100));
+    if (typeof summary === 'string') plan.summary = summary.trim();
+    if (typeof trialEnabled === 'boolean') plan.trialEnabled = trialEnabled;
+    if (typeof isTrialDefaultEligible === 'boolean') {
+      if (isTrialDefaultEligible) {
+        dbStore.subscriptionPlans.forEach((p) => (p.isTrialDefaultEligible = false));
+        dbStore.platformSettings.defaultTrialPlanKey = plan.planKey;
+      }
+      plan.isTrialDefaultEligible = isTrialDefaultEligible;
+    }
+    if (trialDaysDefault !== undefined) plan.trialDaysDefault = Math.max(0, Number(trialDaysDefault));
+    if (gracePeriodDays !== undefined) plan.gracePeriodDays = Math.max(0, Number(gracePeriodDays));
+    if (['read_only', 'grace_period', 'suspended'].includes(expirationBehavior)) {
+      plan.expirationBehavior = expirationBehavior as ExpirationBehavior;
+    }
+    if (typeof isActive === 'boolean') plan.isActive = isActive;
+    if (limits && typeof limits === 'object') {
+      plan.limits = { ...plan.limits, ...limits };
+    }
+    logAudit(null, req.user!.fullName, 'SUBSCRIPTION_PLAN_UPDATED', 'subscription_plans', `Updated plan ${plan.name} configuration`, plan.id);
+    res.json(plan);
+  });
+
+  // Super Admin Subscription & Trial Controls
+  app.post('/api/platform-admin/trials/:orgId/activate', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const orgId = String(req.params.orgId);
+    const { planKey, overrideDays } = req.body || {};
+    const result = activateTrialForOrganization({
+      orgId,
+      actorName: req.user!.fullName,
+      planKey: typeof planKey === 'string' ? planKey : undefined,
+      overrideDays: overrideDays !== undefined ? Number(overrideDays) : undefined,
+      bypassAbuseCheck: true,
+    });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json(buildOrgBillingSummary(orgId));
+  });
+
+  app.post('/api/platform-admin/trials/:orgId/simulate-lifecycle', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const orgId = String(req.params.orgId);
+    const { targetState } = req.body || {};
+    const sub = dbStore.subscriptions.find((s) => s.organizationId === orgId);
+    if (!sub) return res.status(404).json({ error: 'No subscription record exists for this organization.' });
+
+    const now = Date.now();
+    if (targetState === 'trial_ending_soon') {
+      sub.status = 'trial';
+      sub.trialStartsAt = new Date(now - 12 * 86400000).toISOString();
+      sub.trialEndsAt = new Date(now + 2 * 86400000).toISOString();
+      sub.trialGraceEndsAt = new Date(now + 5 * 86400000).toISOString();
+      sub.readOnlyLockedAt = null;
+    } else if (targetState === 'grace_period') {
+      sub.status = 'trial';
+      sub.trialStartsAt = new Date(now - 15 * 86400000).toISOString();
+      sub.trialEndsAt = new Date(now - 1 * 86400000).toISOString();
+      sub.trialGraceEndsAt = new Date(now + 2 * 86400000).toISOString();
+      sub.readOnlyLockedAt = null;
+    } else if (targetState === 'read_only') {
+      sub.status = 'trial';
+      sub.trialStartsAt = new Date(now - 20 * 86400000).toISOString();
+      sub.trialEndsAt = new Date(now - 5 * 86400000).toISOString();
+      sub.trialGraceEndsAt = new Date(now - 1 * 86400000).toISOString();
+    } else if (targetState === 'active_trial') {
+      sub.status = 'trial';
+      sub.trialStartsAt = new Date(now).toISOString();
+      sub.trialEndsAt = new Date(now + dbStore.platformSettings.defaultTrialDays * 86400000).toISOString();
+      sub.trialGraceEndsAt = new Date(
+        now + (dbStore.platformSettings.defaultTrialDays + dbStore.platformSettings.defaultGracePeriodDays) * 86400000
+      ).toISOString();
+      sub.readOnlyLockedAt = null;
+    } else {
+      return res.status(400).json({ error: 'Unsupported target lifecycle state.' });
+    }
+
+    evaluateSubscriptionLifecycle(orgId);
+    logAudit(orgId, req.user!.fullName, 'TRIAL_LIFECYCLE_UPDATED', 'organization_subscriptions', `Transitioned trial state to ${targetState}`, sub.id);
+    res.json(buildOrgBillingSummary(orgId));
+  });
+
+  app.patch('/api/platform-admin/subscriptions/:orgId', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const orgId = String(req.params.orgId);
+    const { action, planKey, billingCycle, extendDays } = req.body || {};
+    if (action === 'upgrade' && planKey) {
+      const result = upgradeOrChangeSubscription({
+        orgId,
+        planKey: String(planKey),
+        billingCycle: billingCycle === 'annual' ? 'annual' : 'monthly',
+        actorName: req.user!.fullName,
+        isAdminOverride: true,
+      });
+      if (!result.ok) return res.status(400).json({ error: result.error });
+      return res.json(buildOrgBillingSummary(orgId));
+    }
+
+    const sub = dbStore.subscriptions.find((s) => s.organizationId === orgId);
+    if (!sub) return res.status(404).json({ error: 'Subscription not found for this organization.' });
+
+    if (action === 'extend_trial') {
+      const days = Math.max(1, Number(extendDays || 7));
+      const baseMs = Math.max(Date.now(), sub.trialEndsAt ? Date.parse(sub.trialEndsAt) : Date.now());
+      const nextEnd = new Date(baseMs + days * 86400000);
+      sub.status = 'trial';
+      sub.trialEndsAt = nextEnd.toISOString();
+      sub.trialGraceEndsAt = new Date(
+        nextEnd.getTime() + dbStore.platformSettings.defaultGracePeriodDays * 86400000
+      ).toISOString();
+      sub.readOnlyLockedAt = null;
+      evaluateSubscriptionLifecycle(orgId);
+      dbStore.subscriptionEvents.unshift({
+        id: `sevt-${Date.now()}`,
+        organizationId: orgId,
+        subscriptionId: sub.id,
+        eventType: 'trial_extended',
+        actorName: req.user!.fullName,
+        newStatus: sub.lifecycleState,
+        planKey: sub.planKey,
+        details: `Extended trial by ${days} day(s) until ${nextEnd.toISOString().slice(0, 10)}.`,
+        createdAt: new Date().toISOString(),
+      });
+      logAudit(orgId, req.user!.fullName, 'TRIAL_EXTENDED', 'organization_subscriptions', `Extended trial by ${days} days`, sub.id);
+      return res.json(buildOrgBillingSummary(orgId));
+    }
+
+    if (action === 'cancel') {
+      sub.status = 'cancelled';
+      sub.lifecycleState = 'cancelled';
+      sub.updatedAt = new Date().toISOString();
+      logAudit(orgId, req.user!.fullName, 'SUBSCRIPTION_CANCELLED', 'organization_subscriptions', 'Cancelled by Super Admin', sub.id);
+      return res.json(buildOrgBillingSummary(orgId));
+    }
+
+    return res.status(400).json({ error: 'Invalid subscription update action.' });
+  });
+
+  // Global Platform & Trial Settings (Super Admin only)
+  app.patch('/api/platform-admin/settings', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const body = req.body || {};
+    const s = dbStore.platformSettings;
+    if (body.defaultTrialDays !== undefined) s.defaultTrialDays = Math.max(0, Number(body.defaultTrialDays));
+    if (typeof body.defaultTrialPlanKey === 'string') s.defaultTrialPlanKey = body.defaultTrialPlanKey;
+    if (body.trialEndingSoonThresholdDays !== undefined) {
+      s.trialEndingSoonThresholdDays = Math.max(1, Number(body.trialEndingSoonThresholdDays));
+    }
+    if (body.defaultGracePeriodDays !== undefined) {
+      s.defaultGracePeriodDays = Math.max(0, Number(body.defaultGracePeriodDays));
+    }
+    if (['read_only', 'grace_period', 'suspended'].includes(body.defaultExpirationBehavior)) {
+      s.defaultExpirationBehavior = body.defaultExpirationBehavior;
+    }
+    if (body.trialDefaultLimits && typeof body.trialDefaultLimits === 'object') {
+      s.trialDefaultLimits = { ...s.trialDefaultLimits, ...body.trialDefaultLimits };
+    }
+    if (Array.isArray(body.trialDefaultModules)) {
+      s.trialDefaultModules = body.trialDefaultModules.map(String);
+    }
+    if (body.trialAbuseControls && typeof body.trialAbuseControls === 'object') {
+      s.trialAbuseControls = { ...s.trialAbuseControls, ...body.trialAbuseControls };
+    }
+    if (typeof body.liveAdSpendNotice === 'string' && body.liveAdSpendNotice.trim()) {
+      s.liveAdSpendNotice = body.liveAdSpendNotice.trim();
+    }
+    s.updatedAt = new Date().toISOString();
+    s.updatedBy = req.user!.fullName;
+    logAudit(null, req.user!.fullName, 'PLATFORM_SETTINGS_UPDATED', 'platform_settings', `Updated global trial policy (${s.defaultTrialDays}d, default plan ${s.defaultTrialPlanKey})`, 'global');
+    res.json(s);
+  });
+
+  // Platform Team & Permissions Governance (Super Admin only)
+  app.post('/api/platform-admin/team', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const { email, fullName, platformRole, department } = req.body || {};
+    if (!email || !platformRole) {
+      return res.status(400).json({ error: 'Email and platform role are required.' });
+    }
+    const validRoles: PlatformTeamRole[] = [
+      'super_admin',
+      'platform_admin',
+      'dsp_operations',
+      'dsp_account_lead',
+      'dsp_support',
+      'dsp_finance',
+    ];
+    if (!validRoles.includes(platformRole)) {
+      return res.status(400).json({ error: 'Invalid platform role.' });
+    }
+    const cleanEmail = String(email).trim().toLowerCase();
+    let user = dbStore.users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!user) {
+      const nameStr = String(fullName || cleanEmail.split('@')[0]).trim();
+      user = {
+        id: `usr-${Date.now()}`,
+        fullName: nameStr,
+        email: cleanEmail,
+        avatarInitials: nameStr.slice(0, 2).toUpperCase(),
+        isPlatformSuperAdmin: platformRole === 'super_admin' || platformRole === 'platform_admin',
+        passwordHash: '',
+      };
+      dbStore.users.push(user);
+    } else if (platformRole === 'super_admin' || platformRole === 'platform_admin') {
+      user.isPlatformSuperAdmin = true;
+    }
+
+    const existing = dbStore.platformTeamMembers.find((m) => m.userId === user!.id);
+    if (existing) {
+      existing.platformRole = platformRole;
+      existing.department = String(department || existing.department);
+      existing.isActive = true;
+      logAudit(null, req.user!.fullName, 'PLATFORM_TEAM_UPDATED', 'platform_team_members', `${cleanEmail} -> ${platformRole}`, existing.id);
+      return res.json(existing);
+    }
+
+    const record = {
+      id: `ptm-${Date.now()}`,
+      userId: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      avatarInitials: user.avatarInitials,
+      platformRole,
+      department: String(department || 'DSP Academy Platform Team'),
+      isActive: true,
+      grantedBy: req.user!.fullName,
+      grantedAt: new Date().toISOString(),
+    };
+    dbStore.platformTeamMembers.push(record);
+    logAudit(null, req.user!.fullName, 'PLATFORM_TEAM_GRANTED', 'platform_team_members', `Granted ${platformRole} to ${user.email}`, record.id);
+    res.status(201).json(record);
+  });
+
+  app.patch('/api/platform-admin/team/:id', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
+    const member = dbStore.platformTeamMembers.find((m) => m.id === req.params.id);
+    if (!member) return res.status(404).json({ error: 'Platform team member not found.' });
+    if (member.userId === req.user!.id && req.body?.isActive === false) {
+      return res.status(400).json({ error: 'You cannot deactivate your own active Super Admin session.' });
+    }
+    if (typeof req.body?.isActive === 'boolean') member.isActive = req.body.isActive;
+    if (req.body?.platformRole) member.platformRole = req.body.platformRole;
+    const usr = dbStore.users.find((u) => u.id === member.userId);
+    if (usr) {
+      usr.isPlatformSuperAdmin =
+        member.isActive && (member.platformRole === 'super_admin' || member.platformRole === 'platform_admin');
+    }
+    logAudit(null, req.user!.fullName, 'PLATFORM_TEAM_STATUS', 'platform_team_members', `${member.email}: active=${member.isActive}, role=${member.platformRole}`, member.id);
+    res.json(member);
   });
 
   return app;

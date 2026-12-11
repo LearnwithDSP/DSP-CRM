@@ -22,6 +22,7 @@ import {
   Layers,
   ArrowLeftRight,
   Wallet,
+  ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import type { NavSectionKey } from '../../types/dspSmart';
@@ -51,13 +52,17 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   imports: 'Data import & sync',
   team: 'Team & approvals',
   billing: 'Plans & billing',
+  upgrade: 'Upgrade & trial',
   reports: 'Reports & analytics',
   settings: 'Settings',
+  platform_admin: 'Platform Control Centre',
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const {
     user,
+    platformRole,
+    isPlatformAdmin,
     organizations,
     activeOrgId,
     activeOrganization,
@@ -70,6 +75,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
 
   const openInboxCount = workspace?.inboxThreads.filter((t) => t.status === 'open').length || 0;
   const pendingApprovals = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
+  const billingSummary = workspace?.billingSummary;
+  const showPlatformAdminLink = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
 
   const isEntitled = (moduleKey: string) => {
     if (activeOrgId === 'all') return true;
@@ -144,10 +151,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Business management',
       items: [
+        {
+          key: 'upgrade',
+          label: billingSummary?.isReadOnly
+            ? 'Restore workspace'
+            : billingSummary?.daysRemaining !== null && billingSummary?.daysRemaining !== undefined
+            ? `Upgrade (${billingSummary.daysRemaining}d left)`
+            : 'Upgrade plan',
+          icon: <CreditCard className="w-4 h-4" />,
+          visible:
+            Boolean(
+              billingSummary &&
+                (billingSummary.isReadOnly ||
+                  billingSummary.lifecycleState === 'active_trial' ||
+                  billingSummary.lifecycleState === 'trial_ending_soon' ||
+                  billingSummary.lifecycleState === 'grace_period')
+            ),
+        },
         { key: 'billing', label: 'Plans & billing', icon: <CreditCard className="w-4 h-4" /> },
         { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: isEntitled('finance') },
         { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: isEntitled('reports') },
         { key: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
+      ],
+    },
+    {
+      title: 'Platform governance',
+      items: [
+        {
+          key: 'platform_admin',
+          label: 'Platform Control Centre',
+          icon: <ShieldCheck className="w-4 h-4" />,
+          visible: showPlatformAdminLink,
+        },
       ],
     },
   ];

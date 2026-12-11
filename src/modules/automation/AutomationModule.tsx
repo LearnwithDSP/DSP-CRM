@@ -3,9 +3,10 @@ import { RefreshCw, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel, EmptyState } from '../../components/ui/DataPrimitives';
+import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
 
 export const AutomationModule: React.FC = () => {
-  const { workspace, refreshWorkspace, showToast } = useApp();
+  const { workspace, openUpgradePrompt, refreshWorkspace, showToast } = useApp();
 
   const workflows = workspace?.workflows || [];
   const activeCount = workflows.filter((w) => w.isActive).length;
@@ -21,7 +22,15 @@ export const AutomationModule: React.FC = () => {
       await refreshWorkspace();
       showToast(`${updated.name} is now ${updated.status}.`);
     } catch (err: any) {
-      showToast(err?.message || 'Unable to update workflow state.');
+      const msg = err?.message || 'Unable to update workflow state.';
+      showToast(msg);
+      if (err?.upgradeRequired) {
+        openUpgradePrompt({
+          title: 'Automation workflow limit reached',
+          message: msg,
+          trigger: err?.upgradePrompt?.trigger || 'workflows',
+        });
+      }
     }
   };
 
@@ -32,6 +41,8 @@ export const AutomationModule: React.FC = () => {
         title="Automation builder"
         subtitle="Manage event-driven workflows across CRM lead capture, follow-ups, onboarding, and client reporting."
       />
+
+      <InlineQuotaNotice metric="workflows" featureName="automation workflows" />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard

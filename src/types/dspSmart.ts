@@ -377,20 +377,297 @@ export interface StudentEnrollment {
   amountPaidMinor: number;
 }
 
+export type TrialLifecycleState =
+  | 'active_trial'
+  | 'trial_ending_soon'
+  | 'trial_expired'
+  | 'grace_period'
+  | 'read_only'
+  | 'active'
+  | 'past_due'
+  | 'cancelled'
+  | 'no_subscription';
+
+export type ExpirationBehavior = 'read_only' | 'grace_period' | 'suspended';
+
 export interface SubscriptionPlan {
   id: string;
   planKey: string;
   name: string;
   monthlyPriceMinor: number;
+  annualPriceMinor: number;
   currency: CurrencyCode;
   summary: string;
+  trialEnabled: boolean;
+  isTrialDefaultEligible: boolean;
+  trialDaysDefault: number;
+  gracePeriodDays: number;
+  expirationBehavior: ExpirationBehavior;
+  isPublic: boolean;
+  isActive: boolean;
   limits: {
     users: number;
     contacts: number;
+    aiRequests: number;
     aiTokens: number;
     workflows: number;
+    adAccounts: number;
+    campaigns: number;
+    storageMb: number;
   };
   entitledModules: string[];
+  featureHighlights?: string[];
+}
+
+export type UsageMetricKey =
+  | 'ai_requests'
+  | 'ai_tokens'
+  | 'seats'
+  | 'workflows'
+  | 'crm_contacts'
+  | 'ad_accounts'
+  | 'campaigns'
+  | 'storage_mb';
+
+export interface UsageMetricMeter {
+  metric: UsageMetricKey;
+  label: string;
+  used: number;
+  limit: number;
+  percent: number;
+  warningTier: 0 | 50 | 80 | 100;
+  unit?: string;
+}
+
+export interface OrganizationUsageCounter {
+  organizationId: string;
+  periodStart: string;
+  periodEnd: string;
+  aiRequestsUsed: number;
+  aiTokensUsed: number;
+  activeSeats: number;
+  connectedAdAccounts: number;
+  activeCampaigns: number;
+  activeWorkflows: number;
+  crmContactsCount: number;
+  storageUsedMb: number;
+  updatedAt: string;
+}
+
+export interface OrganizationSubscriptionRecord {
+  id: string;
+  organizationId: string;
+  planId: string;
+  planKey: string;
+  planName: string;
+  status: 'trial' | 'active' | 'past_due' | 'cancelled';
+  billingCycle: 'trial' | 'monthly' | 'annual' | 'custom';
+  lifecycleState: TrialLifecycleState;
+  expirationBehavior: ExpirationBehavior;
+  trialEligibilityVerified: boolean;
+  trialStartsAt: string | null;
+  trialEndsAt: string | null;
+  trialGraceEndsAt: string | null;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  readOnlyLockedAt: string | null;
+  convertedAt: string | null;
+  cancelAtPeriodEnd: boolean;
+  seatsLimit: number;
+  updatedAt: string;
+}
+
+export interface SubscriptionEventRecord {
+  id: string;
+  organizationId: string;
+  subscriptionId: string;
+  eventType:
+    | 'trial_started'
+    | 'trial_extended'
+    | 'trial_converted'
+    | 'trial_expired'
+    | 'grace_period_started'
+    | 'read_only_locked'
+    | 'subscription_created'
+    | 'subscription_activated'
+    | 'plan_upgraded'
+    | 'plan_downgraded'
+    | 'renewed'
+    | 'payment_succeeded'
+    | 'payment_failed'
+    | 'past_due'
+    | 'cancel_scheduled'
+    | 'cancelled'
+    | 'reactivated';
+  actorName: string;
+  previousStatus?: string;
+  newStatus?: string;
+  planKey?: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  subscriptionId?: string;
+  invoiceNumber: string;
+  billingCycle: 'trial' | 'monthly' | 'annual' | 'custom' | 'one_time';
+  status: 'draft' | 'open' | 'paid' | 'void' | 'uncollectible' | 'refunded';
+  currency: CurrencyCode;
+  subtotalMinor: number;
+  taxMinor: number;
+  discountMinor: number;
+  totalMinor: number;
+  amountPaidMinor: number;
+  issuedAt: string;
+  dueAt: string;
+  paidAt: string | null;
+  description: string;
+}
+
+export interface PaymentTransactionRecord {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  subscriptionId?: string;
+  invoiceId?: string;
+  provider: string;
+  providerReference: string;
+  paymentMethod: string;
+  currency: CurrencyCode;
+  amountMinor: number;
+  status: 'pending' | 'processing' | 'succeeded' | 'failed' | 'refunded' | 'disputed';
+  paidAt: string | null;
+  createdAt: string;
+}
+
+export interface PlatformAdminSettings {
+  defaultTrialDays: number;
+  defaultTrialPlanKey: string;
+  trialEndingSoonThresholdDays: number;
+  defaultGracePeriodDays: number;
+  defaultExpirationBehavior: ExpirationBehavior;
+  warningThresholds: number[];
+  trialDefaultLimits: {
+    aiRequests: number;
+    aiTokens: number;
+    seats: number;
+    workflows: number;
+    crmContacts: number;
+    adAccounts: number;
+    campaigns: number;
+    storageMb: number;
+  };
+  trialDefaultModules: string[];
+  trialAbuseControls: {
+    oneTrialPerOrg: boolean;
+    blockDuplicateEmailDomains: boolean;
+    requireVerifiedEmail: boolean;
+    maxTrialsPerDomain: number;
+  };
+  liveAdSpendNotice: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export type PlatformTeamRole =
+  | 'super_admin'
+  | 'platform_admin'
+  | 'dsp_operations'
+  | 'dsp_account_lead'
+  | 'dsp_support'
+  | 'dsp_finance';
+
+export interface PlatformTeamMemberRecord {
+  id: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  avatarInitials: string;
+  platformRole: PlatformTeamRole;
+  department: string;
+  isActive: boolean;
+  grantedBy: string;
+  grantedAt: string;
+}
+
+export interface DspProjectTask {
+  id: string;
+  projectId: string;
+  title: string;
+  milestoneName?: string;
+  description: string;
+  assigneeName: string;
+  dueDate: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  status: 'todo' | 'in_progress' | 'review' | 'completed' | 'blocked';
+  isMilestone: boolean;
+  createdAt: string;
+}
+
+export interface DspProject {
+  id: string;
+  organizationId: string | null;
+  organizationName: string;
+  projectCode: string;
+  name: string;
+  projectType: 'internal_academy' | 'client_managed' | 'hybrid_retainer' | 'programmatic_launch';
+  status: 'planning' | 'active' | 'in_review' | 'paused' | 'completed' | 'archived';
+  projectManagerUserId: string;
+  projectManagerName: string;
+  assignedTeam: { userId: string; fullName: string; roleInProject: string }[];
+  servicesDelivered: string[];
+  linkedCampaignCount: number;
+  currency: CurrencyCode;
+  budgetMinor: number;
+  expenditureMinor: number;
+  startDate: string;
+  targetEndDate: string;
+  performanceSummary: {
+    leadsGenerated: number;
+    roiLabel: string;
+    deliverablesCompleted: number;
+    deliverablesTotal: number;
+  };
+  notes: string;
+  tasks: DspProjectTask[];
+  createdAt: string;
+}
+
+export interface AdminWorkspaceAccessLog {
+  id: string;
+  adminUserId: string;
+  adminName: string;
+  targetOrganizationId: string;
+  targetOrganizationName: string;
+  projectId?: string | null;
+  accessMode: 'support_review' | 'project_delivery' | 'compliance_audit';
+  reason: string;
+  startedAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+}
+
+export interface OrgBillingSummary {
+  organizationId: string;
+  organizationName: string;
+  subscription: OrganizationSubscriptionRecord | null;
+  plan: SubscriptionPlan | null;
+  lifecycleState: TrialLifecycleState;
+  isReadOnly: boolean;
+  dataPreserved: boolean;
+  daysRemaining: number | null;
+  graceDaysRemaining: number | null;
+  trialEligible: boolean;
+  trialEligibilityReason: string;
+  meters: UsageMetricMeter[];
+  highestWarningTier: 0 | 50 | 80 | 100;
+  activeWarnings: UsageMetricMeter[];
+  liveAdSpendNotice: string;
+  recentEvents: SubscriptionEventRecord[];
+  invoices: InvoiceRecord[];
 }
 
 export interface DataImportJob {
@@ -458,5 +735,8 @@ export type NavSectionKey =
   | 'imports'
   | 'team'
   | 'billing'
+  | 'upgrade'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'platform_admin';
+

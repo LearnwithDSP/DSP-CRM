@@ -16,10 +16,21 @@ export const Topbar: React.FC<TopbarProps> = ({
   onGlobalSearchChange,
   onOpenQuickAction,
 }) => {
-  const { user, currentSection, activeOrganization, activeOrgId, workspace, setCurrentSection, showToast } =
-    useApp();
+  const {
+    user,
+    platformRole,
+    isPlatformAdmin,
+    currentSection,
+    activeOrganization,
+    activeOrgId,
+    workspace,
+    setCurrentSection,
+    showToast,
+  } = useApp();
 
   const pendingCount = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
+  const billingSummary = workspace?.billingSummary;
+  const canOpenPlatformAdmin = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
 
   return (
     <header className="h-[70px] bg-white border-b border-[#e6ece8] flex items-center justify-between px-4 md:px-[30px] sticky top-0 z-20 gap-4">
@@ -44,13 +55,35 @@ export const Topbar: React.FC<TopbarProps> = ({
       </div>
 
       <div className="flex items-center gap-2.5 shrink-0">
+        {canOpenPlatformAdmin && currentSection !== 'platform_admin' && (
+          <button
+            onClick={() => setCurrentSection('platform_admin')}
+            className="hidden lg:inline-flex items-center px-3 py-1.5 rounded-[8px] bg-[#10251a] hover:bg-[#193827] text-white text-[11px] font-bold cursor-pointer"
+          >
+            Platform Admin
+          </button>
+        )}
+
+        {billingSummary &&
+          (billingSummary.isReadOnly ||
+            billingSummary.lifecycleState === 'trial_ending_soon' ||
+            billingSummary.lifecycleState === 'grace_period') &&
+          currentSection !== 'upgrade' && (
+            <button
+              onClick={() => setCurrentSection('upgrade')}
+              className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-[8px] bg-[#16834b] hover:bg-[#116d3e] text-white text-[11px] font-bold cursor-pointer"
+            >
+              {billingSummary.isReadOnly ? 'Restore Access' : 'Upgrade Plan'}
+            </button>
+          )}
+
         <div className="hidden md:flex items-center relative">
           <Search className="w-3.5 h-3.5 text-[#718078] absolute left-3 pointer-events-none" />
           <input
             value={globalSearch}
             onChange={(e) => onGlobalSearchChange(e.target.value)}
             placeholder="Search clients, leads, campaigns…"
-            className="w-[240px] border border-[#e6ece8] rounded-[9px] py-[8px] pl-8 pr-3 text-[12px] bg-[#fafcfb] outline-none focus:border-[#16834b]"
+            className="w-[220px] border border-[#e6ece8] rounded-[9px] py-[8px] pl-8 pr-3 text-[12px] bg-[#fafcfb] outline-none focus:border-[#16834b]"
           />
         </div>
 

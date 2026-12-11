@@ -1,5 +1,13 @@
 export interface ApiError extends Error {
   status?: number;
+  upgradeRequired?: boolean;
+  upgradePrompt?: {
+    trigger: string;
+    currentUsed?: number;
+    limit?: number;
+    warningTier: 0 | 50 | 80 | 100;
+    lifecycleState: string;
+  };
 }
 
 let memoryAuthToken: string | null = null;
@@ -46,6 +54,10 @@ export async function apiRequest<T>(
       typeof data === 'object' && data?.error ? data.error : `Request failed (${res.status})`
     ) as ApiError;
     err.status = res.status;
+    if (typeof data === 'object' && data) {
+      err.upgradeRequired = Boolean(data.upgradeRequired);
+      err.upgradePrompt = data.upgradePrompt;
+    }
     throw err;
   }
 

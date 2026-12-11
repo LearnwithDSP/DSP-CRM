@@ -3,6 +3,7 @@ import { Target, Users, CreditCard, TrendingUp, Plus, Upload, Search, Clock } fr
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel, ModalShell, EmptyState } from '../../components/ui/DataPrimitives';
+import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
 import type { OpportunityRecord, PipelineStageName } from '../../types/dspSmart';
 
 const PIPELINE_STAGES: PipelineStageName[] = [
@@ -22,6 +23,7 @@ export const CrmPipelineModule: React.FC = () => {
     workspace,
     hasPermission,
     setCurrentSection,
+    openUpgradePrompt,
     refreshWorkspace,
     showToast,
   } = useApp();
@@ -80,7 +82,15 @@ export const CrmPipelineModule: React.FC = () => {
       await refreshWorkspace();
       showToast(`Moved opportunity to ${newStage}.`);
     } catch (err: any) {
-      showToast(err?.message || 'Unable to update stage.');
+      const msg = err?.message || 'Unable to update stage.';
+      showToast(msg);
+      if (err?.upgradeRequired) {
+        openUpgradePrompt({
+          title: 'Upgrade required to edit CRM pipeline',
+          message: msg,
+          trigger: err?.upgradePrompt?.trigger || 'read_only',
+        });
+      }
     }
   };
 
@@ -118,7 +128,15 @@ export const CrmPipelineModule: React.FC = () => {
       setNotes('');
       showToast('Lead & opportunity added to CRM.');
     } catch (err: any) {
-      setErrMsg(err?.message || 'Failed to add lead.');
+      const msg = err?.message || 'Failed to add lead.';
+      setErrMsg(msg);
+      if (err?.upgradeRequired) {
+        openUpgradePrompt({
+          title: 'CRM contact limit or read-only trial reached',
+          message: msg,
+          trigger: err?.upgradePrompt?.trigger || 'crm_contacts',
+        });
+      }
     } finally {
       setSaving(false);
     }
@@ -158,6 +176,8 @@ export const CrmPipelineModule: React.FC = () => {
           </>
         }
       />
+
+      <InlineQuotaNotice metric="crm_contacts" featureName="CRM contacts" />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard

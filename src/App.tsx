@@ -29,6 +29,11 @@ import { ProgrammaticDeskModule } from './modules/programmatic/ProgrammaticDeskM
 import { PublisherNetworkModule } from './modules/programmatic/PublisherNetworkModule';
 import { AdInventoryModule } from './modules/programmatic/AdInventoryModule';
 import { SupplyPartnersModule } from './modules/programmatic/SupplyPartnersModule';
+import { PlatformAdminModule } from './modules/platformAdmin/PlatformAdminModule';
+import {
+  TrialAndUsageBanner,
+  UpgradePromptModal,
+} from './components/billing/ContextualUpgradeBanner';
 import { ModalShell } from './components/ui/DataPrimitives';
 
 const DspSmartShell: React.FC = () => {
@@ -133,11 +138,14 @@ const DspSmartShell: React.FC = () => {
       case 'team':
         return <TeamApprovalsModule />;
       case 'billing':
+      case 'upgrade':
         return <BillingModule />;
       case 'reports':
         return <ReportsModule />;
       case 'settings':
         return <SettingsModule />;
+      case 'platform_admin':
+        return <PlatformAdminModule />;
       default:
         return <CommandCentreModule />;
     }
@@ -161,9 +169,11 @@ const DspSmartShell: React.FC = () => {
         />
 
         <div className="p-4 md:p-[28px_30px_50px] max-w-[1500px] w-full mx-auto">
+          {currentSection !== 'platform_admin' && <TrialAndUsageBanner />}
           {renderSection()}
         </div>
       </main>
+      <UpgradePromptModal />
 
       <ModalShell
         isOpen={quickActionOpen}

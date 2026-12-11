@@ -3,6 +3,7 @@ import { Sparkles, RefreshCw, Clock, Cpu, ArrowUpRight } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
+import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
 import type { AiExecutionLog } from '../../types/dspSmart';
 
 export const AiBrainModule: React.FC = () => {
@@ -13,6 +14,7 @@ export const AiBrainModule: React.FC = () => {
     agents,
     hasPermission,
     setCurrentSection,
+    openUpgradePrompt,
     refreshWorkspace,
     showToast,
   } = useApp();
@@ -52,7 +54,15 @@ export const AiBrainModule: React.FC = () => {
           : 'AI Brain response ready.'
       );
     } catch (err: any) {
-      setErrorMsg(err?.message || 'AI Brain execution failed.');
+      const msg = err?.message || 'AI Brain execution failed.';
+      setErrorMsg(msg);
+      if (err?.upgradeRequired) {
+        openUpgradePrompt({
+          title: 'AI request quota or trial lock reached',
+          message: msg,
+          trigger: err?.upgradePrompt?.trigger || 'ai_requests',
+        });
+      }
     } finally {
       setRunning(false);
     }
@@ -76,6 +86,8 @@ export const AiBrainModule: React.FC = () => {
           </button>
         }
       />
+
+      <InlineQuotaNotice metric="ai_requests" featureName="DSP AI Brain" />
 
       {/* Hero AI Prompt Card */}
       <div

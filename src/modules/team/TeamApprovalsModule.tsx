@@ -1,16 +1,31 @@
-import React from 'react';
-import { Users, CheckCircle2, Clock, ShieldCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import { Users, CheckCircle2, Clock, ShieldCheck, UserPlus } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
-import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
+import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
+import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
 
 export const TeamApprovalsModule: React.FC = () => {
-  const { workspace, hasPermission, refreshWorkspace, showToast } = useApp();
+  const {
+    workspace,
+    activeOrgId,
+    hasPermission,
+    openUpgradePrompt,
+    refreshWorkspace,
+    showToast,
+  } = useApp();
+
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteName, setInviteName] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState('client_marketing_manager');
+  const [inviting, setInviting] = useState(false);
 
   const teamMembers = workspace?.teamMembers || [];
   const assignments = workspace?.agencyAssignments || [];
   const items = workspace?.tasksAndApprovals || [];
   const canApprove = hasPermission('approvals.review');
+  const canManageTeam = hasPermission('team.manage');
 
   const pendingItems = items.filter((i) => i.status === 'pending');
 
@@ -30,13 +45,63 @@ export const TeamApprovalsModule: React.FC = () => {
     }
   };
 
+  const handleInviteMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteName.trim() || !inviteEmail.trim()) return;
+    setInviting(true);
+    try {
+      const targetOrgId = activeOrgId === 'all' ? 'org-dsp' : activeOrgId;
+      await apiRequest('/api/team/invite', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': targetOrgId },
+        body: JSON.stringify({
+          organizationId: targetOrgId,
+          fullName: inviteName.trim(),
+          email: inviteEmail.trim(),
+          roleKey: inviteRole,
+        }),
+      });
+      setInviteOpen(false);
+      setInviteName('');
+      setInviteEmail('');
+      await refreshWorkspace();
+      showToast('Team member added to workspace.');
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to invite team member.';
+      showToast(msg);
+      if (err?.upgradeRequired) {
+        setInviteOpen(false);
+        openUpgradePrompt({
+          title: 'Workspace seat limit reached',
+          message: msg,
+          trigger: err?.upgradePrompt?.trigger || 'seats',
+        });
+      }
+    } finally {
+      setInviting(false);
+    }
+  };
+
   return (
     <div>
       <PageHeader
         eyebrow="Governance & Delivery Accountability"
         title="Team & approvals"
         subtitle="Coordinate agency staff assignments, workspace team roles, and human-in-the-loop approval gates."
+        actions={
+          canManageTeam && activeOrgId !== 'all' ? (
+            <button
+              onClick={() => setInviteOpen(true)}
+              className="px-3.5 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Invite team member
+            </button>
+          ) : null
+        }
       />
+
+      <InlineQuotaNotice metric="seats" featureName="team seats" />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
@@ -183,6 +248,68 @@ export const TeamApprovalsModule: React.FC = () => {
       <div className="p-3.5 rounded-[10px] bg-[#f5f9f6] border border-dashed border-[#cddbd1] text-xs text-[#63736a]">
         Agency staff access requires explicit assignment. Client administrators manage their own workspace users and cannot grant cross-tenant or platform-level permissions.
       </div>
+
+      <ModalShell
+        isOpen={inviteOpen}
+        title="Invite workspace team member"
+        subtitle="Add a collaborator within your plan's seat allocation."
+        onClose={() => setInviteOpen(false)}
+      >
+        <form onSubmit={handleInviteMember} className="space-y-3">
+          <div>
+            <label className="block text-[11px] font-bold text-[#69776e] mb-1">Full name</label>
+            <input
+              required
+              value={inviteName}
+              onChange={(e) => setInviteName(e.target.value)}
+              placeholder="e.g. Amina Bello"
+              className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs outline-none focus:border-[#16834b]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-[#69776e] mb-1">Work email</label>
+            <input
+              type="email"
+              required
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="amina@company.com"
+              className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs outline-none focus:border-[#16834b]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-[#69776e] mb-1">Workspace role</label>
+            <select
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value)}
+              className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs"
+            >
+              <option value="client_admin">Client Admin</option>
+              <option value="client_marketing_manager">Marketing Manager</option>
+              <option value="client_sales_manager">Sales Manager</option>
+              <option value="client_salesperson">Salesperson</option>
+              <option value="client_content_manager">Content Manager</option>
+              <option value="client_viewer">Viewer</option>
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#e6ece8]">
+            <button
+              type="button"
+              onClick={() => setInviteOpen(false)}
+              className="px-4 py-2 rounded-lg border border-[#e6ece8] text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={inviting}
+              className="px-4 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold cursor-pointer"
+            >
+              {inviting ? 'Inviting...' : 'Send invite'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
     </div>
   );
 };

@@ -1,151 +1,523 @@
-import React from 'react';
-import { CreditCard, Layers, Users, CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  CreditCard,
+  Layers,
+  CheckCircle2,
+  Clock,
+  ShieldCheck,
+  Sparkles,
+  ArrowUpRight,
+  AlertTriangle,
+  Lock,
+} from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { formatMoneyMinor } from '../../services/apiClient';
+import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
+import type { SubscriptionPlan } from '../../types/dspSmart';
 
 export const BillingModule: React.FC = () => {
-  const { organizations, plans, workspace } = useApp();
+  const {
+    organizations,
+    activeOrganization,
+    activeOrgId,
+    plans,
+    workspace,
+    user,
+    currentSection,
+    refreshWorkspace,
+    showToast,
+  } = useApp();
+
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [upgradingKey, setUpgradingKey] = useState<string | null>(null);
+  const [activatingTrial, setActivatingTrial] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('Corporate Card / Paystack Checkout');
+
+  const bs = workspace?.billingSummary;
+  const targetOrgId =
+    activeOrgId === 'all'
+      ? organizations.find((o) => o.organizationType === 'client')?.id || organizations[0]?.id || 'org-dsp'
+      : activeOrgId;
 
   const clientOrgs = organizations.filter((o) => o.organizationType === 'client');
   const saasOrgs = clientOrgs.filter((o) => o.commercialModel === 'self_service');
   const agencyOrgs = clientOrgs.filter((o) => o.commercialModel === 'agency_managed');
   const hybridOrgs = clientOrgs.filter((o) => o.commercialModel === 'hybrid');
-
   const totalMonthlyMinor = clientOrgs.reduce((s, o) => s + o.monthlyValueMinor, 0);
-  const pendingInvoicesMinor = (workspace?.financeTransactions || [])
-    .filter((t) => t.status === 'pending')
-    .reduce((s, t) => s + t.amountMinor, 0);
+
+  const handleUpgrade = async (plan: SubscriptionPlan) => {
+    setUpgradingKey(plan.planKey);
+    try {
+      await apiRequest('/api/billing/upgrade', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': targetOrgId },
+        body: JSON.stringify({
+          organizationId: targetOrgId,
+          planKey: plan.planKey,
+          billingCycle,
+          paymentMethod,
+        }),
+      });
+      await refreshWorkspace();
+      showToast(
+        `Upgraded ${bs?.organizationName || 'workspace'} to ${plan.name}. Full write access is active.`
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to process plan upgrade.');
+    } finally {
+      setUpgradingKey(null);
+    }
+  };
+
+  const handleActivateTrial = async () => {
+    setActivatingTrial(true);
+    try {
+      await apiRequest('/api/billing/trial/activate', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': targetOrgId },
+        body: JSON.stringify({ organizationId: targetOrgId }),
+      });
+      await refreshWorkspace();
+      showToast('Configurable free trial activated for this workspace.');
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to activate trial.');
+    } finally {
+      setActivatingTrial(false);
+    }
+  };
+
+  const isUpgradeFocus = currentSection === 'upgrade';
+  const publicPlans = plans.filter((p) => p.isActive && p.isPublic);
 
   return (
-    <div>
+    <div className="space-y-5">
       <PageHeader
-        eyebrow="Commercial Architecture"
-        title="Plans & billing"
-        subtitle="Track SaaS subscription plans, agency service retainers, hybrid packages, and workspace commercial entitlements."
+        eyebrow={isUpgradeFocus ? 'Product-Led Upgrade & Entitlements' : 'Plans, Trials & Billing'}
+        title={isUpgradeFocus ? 'Upgrade workspace plan' : 'Plans & billing'}
+        subtitle={
+          bs
+            ? `Manage ${bs.organizationName} subscription lifecycle, usage quotas, plan comparisons, and canonical SaaS invoices.`
+            : 'Track SaaS subscription plans, configurable free trials, and commercial entitlements.'
+        }
+        actions={
+          <div className="inline-flex rounded-lg border border-[#e6ece8] bg-white p-0.5 text-xs">
+            <button
+              onClick={() => setBillingCycle('monthly')}
+              className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer ${
+                billingCycle === 'monthly' ? 'bg-[#16834b] text-white' : 'text-[#52635a]'
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              onClick={() => setBillingCycle('annual')}
+              className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer ${
+                billingCycle === 'annual' ? 'bg-[#16834b] text-white' : 'text-[#52635a]'
+              }`}
+            >
+              Annual
+            </button>
+          </div>
+        }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-        <StatCard
-          label="Monthly recurring value"
-          value={formatMoneyMinor(totalMonthlyMinor)}
-          detail="Across client retainers & SaaS"
-          icon={<CreditCard className="w-4 h-4" />}
-        />
-        <StatCard
-          label="Agency managed clients"
-          value={agencyOrgs.length}
-          detail="Full DSP Academy delivery"
-          icon={<Users className="w-4 h-4" />}
-        />
-        <StatCard
-          label="Hybrid & self-service"
-          value={hybridOrgs.length + saasOrgs.length}
-          detail={`${hybridOrgs.length} hybrid · ${saasOrgs.length} self-serve`}
-          icon={<Layers className="w-4 h-4" />}
-        />
-        <StatCard
-          label="Pending invoices"
-          value={formatMoneyMinor(pendingInvoicesMinor)}
-          detail="Reconciliation queue"
-          icon={<CheckCircle2 className="w-4 h-4" />}
-          tone={pendingInvoicesMinor > 0 ? 'warning' : 'default'}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-[14px] font-bold text-[#15221b] m-0">SaaS subscription plans</h3>
-            <span className="text-[11px] text-[#718078]">Entitlement tiers</span>
-          </div>
-          <div className="divide-y divide-[#eff3f0]">
-            {plans.map((pl) => (
-              <div key={pl.id} className="py-2.5 flex items-center justify-between gap-3">
-                <div>
-                  <strong className="text-xs text-[#15221b] block">{pl.name}</strong>
-                  <span className="text-[11px] text-[#718078]">
-                    {pl.summary} · {pl.limits.users} users · {pl.limits.contacts.toLocaleString()} contacts
-                  </span>
-                </div>
-                <strong className="text-xs font-mono-num tabular-nums text-[#16834b] shrink-0">
-                  {pl.monthlyPriceMinor === 0
-                    ? 'Custom'
-                    : `${formatMoneyMinor(pl.monthlyPriceMinor, pl.currency)} / mo`}
+      {/* Current Subscription & Trial Lifecycle Overview */}
+      {bs && (
+        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-5 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
+          <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#edf1ee]">
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <strong className="text-[16px] text-[#15221b]">
+                  {bs.organizationName} · {bs.plan?.name || 'No active plan'}
                 </strong>
+                <StatusLabel
+                  label={bs.lifecycleState.replace(/_/g, ' ').toUpperCase()}
+                  tone={
+                    bs.lifecycleState === 'active' || bs.lifecycleState === 'active_trial'
+                      ? 'success'
+                      : bs.isReadOnly
+                      ? 'danger'
+                      : 'warning'
+                  }
+                />
               </div>
-            ))}
-          </div>
-        </div>
+              <p className="text-xs text-[#69776e] m-0">
+                {bs.subscription?.trialStartsAt && (
+                  <span className="tabular-nums">
+                    Trial started {bs.subscription.trialStartsAt.slice(0, 10)} · Ends{' '}
+                    {bs.subscription.trialEndsAt?.slice(0, 10) || '—'} ·{' '}
+                  </span>
+                )}
+                {bs.daysRemaining !== null
+                  ? `${bs.daysRemaining} day${bs.daysRemaining === 1 ? '' : 's'} remaining`
+                  : bs.subscription?.currentPeriodEnd
+                  ? `Current period ends ${bs.subscription.currentPeriodEnd.slice(0, 10)}`
+                  : 'No active subscription cycle'}
+              </p>
+            </div>
 
-        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-[14px] font-bold text-[#15221b] m-0">Commercial model mix</h3>
-            <StatusLabel label={`${organizations.length} total orgs`} tone="neutral" />
+            {bs.trialEligible && !bs.subscription && (
+              <button
+                onClick={handleActivateTrial}
+                disabled={activatingTrial}
+                className="px-4 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {activatingTrial ? 'Activating trial...' : 'Activate Free Trial'}
+              </button>
+            )}
           </div>
-          <div className="space-y-4 text-xs">
-            {[
-              { label: 'Agency managed', count: agencyOrgs.length },
-              { label: 'Hybrid (Shared delivery)', count: hybridOrgs.length },
-              { label: 'Self-service SaaS', count: saasOrgs.length },
-            ].map((row) => {
-              const pct =
-                clientOrgs.length > 0 ? Math.round((row.count / clientOrgs.length) * 100) : 0;
-              return (
-                <div key={row.label}>
-                  <div className="flex justify-between mb-1.5">
-                    <span className="text-[#15221b] font-medium">{row.label}</span>
-                    <strong className="font-mono-num tabular-nums">
-                      {row.count} clients ({pct}%)
-                    </strong>
+
+          {bs.isReadOnly && (
+            <div className="mt-4 p-3.5 rounded-[10px] bg-[#fff4f4] border border-[#f2c6c6] text-xs text-[#7a2828] flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-[#b34848] shrink-0 mt-0.5" />
+              <div>
+                <strong className="block">Read-Only Mode Active — All Customer Data Preserved</strong>
+                <span>
+                  Your leads, CRM pipeline, campaign history, and uploaded files remain intact. Select any plan below to immediately restore write access.
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Live Usage Meters */}
+          <div className="mt-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-xs font-extrabold uppercase tracking-[0.07em] text-[#52635a] m-0">
+                Workspace usage & quota warnings (50% · 80% · 100%)
+              </h3>
+              <span className="text-[11px] text-[#718078]">Live tracked consumption</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {bs.meters.map((m) => (
+                <div
+                  key={m.metric}
+                  className="p-3 rounded-[10px] border border-[#e6ece8] bg-[#fbfdfb]"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5 text-xs">
+                    <span className="font-semibold text-[#15221b]">{m.label}</span>
+                    {m.warningTier >= 50 && (
+                      <StatusLabel
+                        label={`${m.warningTier}%`}
+                        tone={m.warningTier >= 100 ? 'danger' : 'warning'}
+                      />
+                    )}
                   </div>
-                  <div className="h-1.5 bg-[#edf1ee] rounded-full overflow-hidden">
-                    <div className="h-full bg-[#16834b] rounded-full" style={{ width: `${pct}%` }} />
+                  <div className="text-sm font-extrabold font-mono-num tabular-nums text-[#15221b] mb-2">
+                    {m.used.toLocaleString()}{' '}
+                    <span className="text-[11px] font-normal text-[#718078]">
+                      / {m.limit.toLocaleString()} {m.unit || ''}
+                    </span>
+                  </div>
+                  <div className="h-1.5 bg-[#e6ece8] rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        m.warningTier >= 100
+                          ? 'bg-[#b34848]'
+                          : m.warningTier >= 80
+                          ? 'bg-[#d07e12]'
+                          : m.warningTier >= 50
+                          ? 'bg-[#caa018]'
+                          : 'bg-[#16834b]'
+                      }`}
+                      style={{ width: `${Math.min(100, m.percent)}%` }}
+                    />
                   </div>
                 </div>
-              );
-            })}
+              ))}
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Configurable Plan Comparison & Upgrade Cards */}
+      <div className="bg-white border border-[#e6ece8] rounded-[13px] p-5 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 className="text-[15px] font-bold text-[#15221b] m-0">
+              Compare subscription tiers & upgrade
+            </h3>
+            <p className="text-xs text-[#718078] m-0 mt-0.5">
+              Pricing and module limits are centrally governed in Super Admin settings. Select a plan to activate or upgrade immediately.
+            </p>
+          </div>
+          <select
+            value={paymentMethod}
+            onChange={(e) => setPaymentMethod(e.target.value)}
+            className="border border-[#e6ece8] rounded-lg px-3 py-1.5 text-xs bg-white"
+          >
+            <option value="Corporate Card / Paystack Checkout">Corporate Card / Paystack</option>
+            <option value="Bank Transfer Reconciliation">Bank Transfer Reconciliation</option>
+            <option value="Direct Agency Retainer Billing">Agency Retainer Billing</option>
+          </select>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
+          {publicPlans.map((pl) => {
+            const isCurrent = bs?.plan?.planKey === pl.planKey && bs?.lifecycleState === 'active';
+            const displayPriceMinor =
+              billingCycle === 'annual' ? pl.annualPriceMinor : pl.monthlyPriceMinor;
+            return (
+              <div
+                key={pl.id}
+                className={`rounded-[12px] border p-4 flex flex-col justify-between ${
+                  isCurrent
+                    ? 'border-[#16834b] bg-[#f4fbf6]'
+                    : 'border-[#e6ece8] bg-white'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <strong className="text-[14px] text-[#15221b]">{pl.name}</strong>
+                    {isCurrent ? (
+                      <StatusLabel label="Active plan" tone="success" />
+                    ) : pl.isTrialDefaultEligible ? (
+                      <StatusLabel label={`${pl.trialDaysDefault}d trial`} tone="neutral" />
+                    ) : null}
+                  </div>
+                  <div className="text-xl font-extrabold font-mono-num tabular-nums text-[#16834b] my-2">
+                    {displayPriceMinor === 0
+                      ? 'Custom'
+                      : formatMoneyMinor(displayPriceMinor, pl.currency)}
+                    {displayPriceMinor > 0 && (
+                      <span className="text-xs font-normal text-[#718078]">
+                        {' '}
+                        / {billingCycle === 'annual' ? 'yr' : 'mo'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#69776e] mb-3 min-h-[32px]">{pl.summary}</p>
+                  <ul className="space-y-1.5 text-[11px] text-[#33453a] mb-4 list-none p-0 m-0">
+                    <li className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#16834b] shrink-0" />
+                      <span className="tabular-nums">{pl.limits.users} team seats</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#16834b] shrink-0" />
+                      <span className="tabular-nums">
+                        {pl.limits.aiRequests.toLocaleString()} AI requests / mo
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#16834b] shrink-0" />
+                      <span className="tabular-nums">
+                        {pl.limits.contacts.toLocaleString()} CRM contacts
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#16834b] shrink-0" />
+                      <span className="tabular-nums">
+                        {pl.limits.workflows} active workflows · {pl.limits.campaigns} campaigns
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  disabled={isCurrent || upgradingKey === pl.planKey}
+                  onClick={() => handleUpgrade(pl)}
+                  className={`w-full py-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                    isCurrent
+                      ? 'bg-[#e6ece8] text-[#69776e] cursor-default'
+                      : 'bg-[#16834b] hover:bg-[#116d3e] text-white'
+                  }`}
+                >
+                  {isCurrent
+                    ? 'Current plan'
+                    : upgradingKey === pl.planKey
+                    ? 'Activating...'
+                    : bs?.isReadOnly
+                    ? 'Restore & upgrade'
+                    : 'Select plan'}
+                  {!isCurrent && <ArrowUpRight className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Comparison Matrix */}
+        <div className="overflow-x-auto border border-[#edf1ee] rounded-[10px]">
+          <table className="w-full border-collapse min-w-[680px] text-xs">
+            <thead>
+              <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
+                <th className="text-left px-4 py-2.5 font-extrabold">Capability / Limit</th>
+                {publicPlans.map((p) => (
+                  <th key={p.id} className="text-left px-4 py-2.5 font-extrabold">
+                    {p.name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#edf1ee]">
+              {[
+                { label: 'Team seats', get: (p: SubscriptionPlan) => p.limits.users.toLocaleString() },
+                { label: 'AI requests / mo', get: (p: SubscriptionPlan) => p.limits.aiRequests.toLocaleString() },
+                { label: 'CRM contacts', get: (p: SubscriptionPlan) => p.limits.contacts.toLocaleString() },
+                { label: 'Automation workflows', get: (p: SubscriptionPlan) => p.limits.workflows.toLocaleString() },
+                { label: 'Active campaigns', get: (p: SubscriptionPlan) => p.limits.campaigns.toLocaleString() },
+                { label: 'Connected ad accounts', get: (p: SubscriptionPlan) => p.limits.adAccounts.toLocaleString() },
+                { label: 'Storage quota', get: (p: SubscriptionPlan) => `${p.limits.storageMb.toLocaleString()} MB` },
+              ].map((row) => (
+                <tr key={row.label}>
+                  <td className="px-4 py-2.5 font-semibold text-[#15221b]">{row.label}</td>
+                  {publicPlans.map((p) => (
+                    <td key={p.id} className="px-4 py-2.5 font-mono-num tabular-nums text-[#52635a]">
+                      {row.get(p)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-x-auto">
-        <table className="w-full border-collapse min-w-[680px]">
-          <thead>
-            <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
-              <th className="text-left px-4 py-3 font-extrabold">Organization</th>
-              <th className="text-left px-4 py-3 font-extrabold">Commercial model</th>
-              <th className="text-left px-4 py-3 font-extrabold">Monthly billing</th>
-              <th className="text-left px-4 py-3 font-extrabold">Entitled modules</th>
-              <th className="text-left px-4 py-3 font-extrabold">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#edf1ee] text-xs">
-            {organizations.map((org) => (
-              <tr key={org.id} className="hover:bg-[#fbfdfb]">
-                <td className="px-4 py-3 font-bold text-[#15221b]">{org.name}</td>
-                <td className="px-4 py-3 capitalize text-[#33453a]">
-                  {org.commercialModel.replace('_', ' ')}
-                </td>
-                <td className="px-4 py-3 font-mono-num tabular-nums font-bold text-[#15221b]">
-                  {org.organizationType === 'internal'
-                    ? 'Internal'
-                    : formatMoneyMinor(org.monthlyValueMinor, org.currency)}
-                </td>
-                <td className="px-4 py-3 text-[#718078] tabular-nums">
-                  {org.entitledModules.length} modules active
-                </td>
-                <td className="px-4 py-3">
-                  <StatusLabel
-                    label={org.status}
-                    tone={org.status === 'active' ? 'success' : 'warning'}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {/* Live Ad Spend Separation Notice */}
+      {bs?.liveAdSpendNotice && (
+        <div className="p-3.5 rounded-[11px] bg-[#f4f8f5] border border-[#dce7df] text-xs text-[#2f493b] flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-[#16834b] shrink-0 mt-0.5" />
+          <span>{bs.liveAdSpendNotice}</span>
+        </div>
+      )}
+
+      {/* Workspace Invoices & Recent Subscription Events */}
+      {bs && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-[14px] font-bold text-[#15221b] m-0">Workspace SaaS invoices</h3>
+              <StatusLabel label={`${bs.invoices.length} records`} tone="neutral" />
+            </div>
+            {bs.invoices.length === 0 ? (
+              <p className="text-xs text-[#718078] py-3">
+                No invoices issued yet during free trial period.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#eff3f0] text-xs">
+                {bs.invoices.map((inv) => (
+                  <div key={inv.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div>
+                      <strong className="font-mono-num text-[#15221b] block">
+                        {inv.invoiceNumber}
+                      </strong>
+                      <span className="text-[11px] text-[#718078]">
+                        {inv.description} · {inv.issuedAt.slice(0, 10)}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <strong className="font-mono-num tabular-nums block text-[#15221b]">
+                        {formatMoneyMinor(inv.totalMinor, inv.currency)}
+                      </strong>
+                      <StatusLabel
+                        label={inv.status.toUpperCase()}
+                        tone={inv.status === 'paid' ? 'success' : 'warning'}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-[14px] font-bold text-[#15221b] m-0">
+                Subscription lifecycle audit
+              </h3>
+              <ShieldCheck className="w-4 h-4 text-[#16834b]" />
+            </div>
+            <div className="divide-y divide-[#eff3f0] text-xs">
+              {bs.recentEvents.length === 0 ? (
+                <p className="text-xs text-[#718078] py-3">No subscription lifecycle events yet.</p>
+              ) : (
+                bs.recentEvents.slice(0, 6).map((ev) => (
+                  <div key={ev.id} className="py-2.5 flex items-start justify-between gap-3">
+                    <div>
+                      <strong className="text-[#15221b] capitalize block">
+                        {ev.eventType.replace(/_/g, ' ')}
+                      </strong>
+                      <span className="text-[11px] text-[#718078]">{ev.details}</span>
+                    </div>
+                    <span className="text-[10px] text-[#839188] tabular-nums shrink-0">
+                      {ev.createdAt.slice(0, 10)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Agency Multi-Workspace Commercial Summary (for Super Admin / Multi-Org users) */}
+      {(user?.isPlatformSuperAdmin || organizations.length > 1) && (
+        <div className="space-y-4 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard
+              label="Client commercial value"
+              value={formatMoneyMinor(totalMonthlyMinor)}
+              detail="Across authorized client accounts"
+              icon={<CreditCard className="w-4 h-4" />}
+            />
+            <StatCard
+              label="Agency managed accounts"
+              value={agencyOrgs.length}
+              detail="DSP Academy delivery"
+              icon={<Clock className="w-4 h-4" />}
+            />
+            <StatCard
+              label="Hybrid & self-service"
+              value={hybridOrgs.length + saasOrgs.length}
+              detail={`${hybridOrgs.length} hybrid · ${saasOrgs.length} self-serve`}
+              icon={<Layers className="w-4 h-4" />}
+            />
+          </div>
+
+          <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-x-auto">
+            <table className="w-full border-collapse min-w-[680px]">
+              <thead>
+                <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
+                  <th className="text-left px-4 py-3 font-extrabold">Organization</th>
+                  <th className="text-left px-4 py-3 font-extrabold">Commercial model</th>
+                  <th className="text-left px-4 py-3 font-extrabold">Monthly billing</th>
+                  <th className="text-left px-4 py-3 font-extrabold">Modules</th>
+                  <th className="text-left px-4 py-3 font-extrabold">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#edf1ee] text-xs">
+                {organizations.map((org) => (
+                  <tr
+                    key={org.id}
+                    className={
+                      activeOrganization?.id === org.id ? 'bg-[#f4fbf6]' : 'hover:bg-[#fbfdfb]'
+                    }
+                  >
+                    <td className="px-4 py-3 font-bold text-[#15221b]">{org.name}</td>
+                    <td className="px-4 py-3 capitalize text-[#33453a]">
+                      {org.commercialModel.replace('_', ' ')}
+                    </td>
+                    <td className="px-4 py-3 font-mono-num tabular-nums font-bold text-[#15221b]">
+                      {org.organizationType === 'internal'
+                        ? 'Internal'
+                        : formatMoneyMinor(org.monthlyValueMinor, org.currency)}
+                    </td>
+                    <td className="px-4 py-3 text-[#718078] tabular-nums">
+                      {org.entitledModules.length} active
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusLabel
+                        label={org.status}
+                        tone={org.status === 'active' ? 'success' : 'warning'}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
