@@ -1,326 +1,174 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
 import React, { useState } from 'react';
-import { useCrmStore } from './services/crmStore';
-import { Sidebar, NavPage } from './components/Sidebar';
-import { Topbar } from './components/Topbar';
-import { AddLeadModal } from './components/AddLeadModal';
-import { AddTaskModal } from './components/AddTaskModal';
-import { LeadDetailModal } from './components/LeadDetailModal';
-import { PaymentModal } from './components/PaymentModal';
-import { ScheduleModal } from './components/ScheduleModal';
-import { SupportModal } from './components/SupportModal';
+import { AppProvider, useApp } from './contexts/AppContext';
+import { AuthScreen } from './modules/auth/AuthScreen';
+import { Sidebar } from './components/layout/Sidebar';
+import { Topbar } from './components/layout/Topbar';
+import { CommandCentreModule } from './modules/dashboard/CommandCentreModule';
+import { ClientWorkspacesModule } from './modules/organizations/ClientWorkspacesModule';
+import { CrmPipelineModule } from './modules/crm/CrmPipelineModule';
+import { MarketingCampaignsModule } from './modules/marketing/MarketingCampaignsModule';
+import { ContentStudioModule } from './modules/content/ContentStudioModule';
+import { AdvertisingModule } from './modules/ads/AdvertisingModule';
+import { UnifiedInboxModule } from './modules/inbox/UnifiedInboxModule';
+import { AiBrainModule } from './modules/ai/AiBrainModule';
+import { AutomationModule } from './modules/automation/AutomationModule';
+import { StudentsModule } from './modules/students/StudentsModule';
+import { FinanceModule } from './modules/finance/FinanceModule';
+import { IntegrationsModule } from './modules/integrations/IntegrationsModule';
+import { DataImportModule } from './modules/imports/DataImportModule';
+import { TeamApprovalsModule } from './modules/team/TeamApprovalsModule';
+import { BillingModule } from './modules/billing/BillingModule';
+import { ReportsModule } from './modules/analytics/ReportsModule';
+import { SettingsModule } from './modules/settings/SettingsModule';
+import { ProgrammaticDeskModule } from './modules/programmatic/ProgrammaticDeskModule';
+import { PublisherNetworkModule } from './modules/programmatic/PublisherNetworkModule';
+import { AdInventoryModule } from './modules/programmatic/AdInventoryModule';
+import { SupplyPartnersModule } from './modules/programmatic/SupplyPartnersModule';
+import { ModalShell } from './components/ui/DataPrimitives';
 
-import { DashboardView } from './features/dashboard/DashboardView';
-import { LeadsView } from './features/leads/LeadsView';
-import { ContactsView } from './features/contacts/ContactsView';
-import { ProgramsView } from './features/programs/ProgramsView';
-import { PipelineView } from './features/pipeline/PipelineView';
-import { StudentsView } from './features/students/StudentsView';
-import { SessionsView } from './features/sessions/SessionsView';
-import { TasksView } from './features/tasks/TasksView';
-import { TeamView } from './features/team/TeamView';
-import { ReportsView } from './features/reports/ReportsView';
-import { AutomationsView } from './features/automations/AutomationsView';
-import { SettingsView } from './features/settings/SettingsView';
-import { LeadOpportunity, PipelineStage } from './types/crm';
+const DspSmartShell: React.FC = () => {
+  const { user, loading, currentSection, setCurrentSection, toastMessage, activeOrganization } =
+    useApp();
 
-export default function App() {
-  const {
-    state,
-    currentUser,
-    addLead,
-    updateLeadStage,
-    toggleTask,
-    addTask,
-    recordPayment,
-    scheduleSession,
-    toggleAutomation,
-    setCurrentUser,
-    resetToDefaults,
-  } = useCrmStore();
-
-  const [currentPage, setCurrentPage] = useState<NavPage>('Dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [quickActionOpen, setQuickActionOpen] = useState(false);
 
-  // Modals state
-  const [isAddLeadOpen, setIsAddLeadOpen] = useState(false);
-  const [isAddTaskOpen, setIsAddTaskOpen] = useState(false);
-  const [selectedLead, setSelectedLead] = useState<LeadOpportunity | null>(null);
-  const [paymentModalLead, setPaymentModalLead] = useState<LeadOpportunity | null>(null);
-  const [isPaymentOpen, setIsPaymentOpen] = useState(false);
-  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
-  const [prefilledStudentName, setPrefilledStudentName] = useState('');
-  const [prefilledProgramTitle, setPrefilledProgramTitle] = useState('');
-  const [isSupportOpen, setIsSupportOpen] = useState(false);
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#f5f8f6] flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-10 h-10 rounded-[11px] bg-[#16834b] text-white font-black text-lg flex items-center justify-center mx-auto mb-3">
+            D
+          </div>
+          <p className="text-xs font-semibold text-[#52635a]">Initializing DSP SMART...</p>
+        </div>
+      </div>
+    );
+  }
 
-  // Toast notification
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  if (!user) {
+    return <AuthScreen />;
+  }
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 2800);
-  };
-
-  const handleOpenPayment = (lead?: LeadOpportunity | null) => {
-    setPaymentModalLead(lead || null);
-    setIsPaymentOpen(true);
-  };
-
-  const handleOpenSchedule = (studentName?: string, programTitle?: string) => {
-    setPrefilledStudentName(studentName || '');
-    setPrefilledProgramTitle(programTitle || '');
-    setIsScheduleOpen(true);
+  const renderSection = () => {
+    switch (currentSection) {
+      case 'dashboard':
+        return <CommandCentreModule />;
+      case 'clients':
+        return <ClientWorkspacesModule />;
+      case 'crm':
+        return <CrmPipelineModule />;
+      case 'marketing':
+        return <MarketingCampaignsModule />;
+      case 'content':
+        return <ContentStudioModule />;
+      case 'ads':
+        return <AdvertisingModule />;
+      case 'inbox':
+        return <UnifiedInboxModule />;
+      case 'programmatic':
+        return <ProgrammaticDeskModule />;
+      case 'publishers':
+        return <PublisherNetworkModule />;
+      case 'inventory':
+        return <AdInventoryModule />;
+      case 'supply':
+        return <SupplyPartnersModule />;
+      case 'ai':
+        return <AiBrainModule />;
+      case 'automation':
+        return <AutomationModule />;
+      case 'students':
+        return <StudentsModule />;
+      case 'finance':
+        return <FinanceModule />;
+      case 'integrations':
+        return <IntegrationsModule />;
+      case 'imports':
+        return <DataImportModule />;
+      case 'team':
+        return <TeamApprovalsModule />;
+      case 'billing':
+        return <BillingModule />;
+      case 'reports':
+        return <ReportsModule />;
+      case 'settings':
+        return <SettingsModule />;
+      default:
+        return <CommandCentreModule />;
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f2e8] text-[#10120e] flex">
-      {/* Sidebar Navigation */}
-      <Sidebar
-        currentPage={currentPage}
-        onSelectPage={(page) => {
-          setCurrentPage(page);
-          if (page !== 'Dashboard') {
-            showToast(`${page} workspace selected.`);
-          }
-        }}
-        isOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-        onOpenSupport={() => setIsSupportOpen(true)}
-      />
+    <div className="min-h-screen flex bg-[#f5f8f6] text-[#15221b]">
+      <Sidebar isOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
 
-      {/* Main Content Viewport */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <main className="flex-1 md:ml-[258px] min-w-0 flex flex-col">
         <Topbar
-          onToggleMobileMenu={() => setMobileMenuOpen(!mobileMenuOpen)}
-          searchQuery={globalSearch}
-          onSearchChange={setGlobalSearch}
-          currentUser={currentUser}
-          staffList={state.staff}
-          onSelectUser={(staffId) => {
-            setCurrentUser(staffId);
-            const targetStaff = state.staff.find((s) => s.id === staffId);
-            showToast(`Active staff: ${targetStaff?.fullName} (${targetStaff?.role})`);
+          onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)}
+          globalSearch={globalSearch}
+          onGlobalSearchChange={(q) => {
+            setGlobalSearch(q);
+            if (q.trim() && currentSection === 'dashboard') {
+              setCurrentSection('crm');
+            }
           }}
-          onOpenNotifications={() => showToast('You’re all caught up with recent updates.')}
-          onOpenSettings={() => setCurrentPage('Settings')}
+          onOpenQuickAction={() => setQuickActionOpen(true)}
         />
 
-        <main className="p-4 sm:p-[25px_28px_36px] max-w-[1700px] w-full mx-auto">
-          {currentPage === 'Dashboard' && (
-            <DashboardView
-              state={state}
-              currentUser={currentUser}
-              onNavigate={(page) => {
-                setCurrentPage(page);
-                showToast(`${page} view opened.`);
+        <div className="p-4 md:p-[28px_30px_50px] max-w-[1500px] w-full mx-auto">
+          {renderSection()}
+        </div>
+      </main>
+
+      <ModalShell
+        isOpen={quickActionOpen}
+        title="Quick workspace action"
+        subtitle={`Jump directly to a workflow in ${activeOrganization?.name || 'All Workspaces'}`}
+        onClose={() => setQuickActionOpen(false)}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {[
+            { label: 'Capture CRM Lead', section: 'crm' as const },
+            { label: 'Ask DSP AI Brain', section: 'ai' as const },
+            { label: 'Draft Marketing Campaign', section: 'marketing' as const },
+            { label: 'Create Social Content', section: 'content' as const },
+            { label: 'Propose Ad Campaign', section: 'ads' as const },
+            { label: 'Propose Programmatic Campaign', section: 'programmatic' as const },
+            { label: 'Import CSV / Supabase Data', section: 'imports' as const },
+          ].map((act) => (
+            <button
+              key={act.label}
+              onClick={() => {
+                setCurrentSection(act.section);
+                setQuickActionOpen(false);
               }}
-              onOpenAddLead={() => setIsAddLeadOpen(true)}
-              onOpenAddTask={() => setIsAddTaskOpen(true)}
-              onSelectLead={(ld) => setSelectedLead(ld)}
-              onToggleTask={toggleTask}
-              searchFilter={globalSearch}
-              showToast={showToast}
-            />
-          )}
+              className="p-3 rounded-lg border border-[#e6ece8] bg-[#fafcfb] hover:bg-[#eaf5ee] hover:border-[#9bd4b1] text-left text-xs font-bold text-[#15221b] cursor-pointer"
+            >
+              {act.label} →
+            </button>
+          ))}
+        </div>
+      </ModalShell>
 
-          {currentPage === 'Leads' && (
-            <LeadsView
-              leads={state.leads}
-              onOpenAddLead={() => setIsAddLeadOpen(true)}
-              onSelectLead={(ld) => setSelectedLead(ld)}
-              onUpdateStage={(id, stage) => {
-                updateLeadStage(id, stage);
-                showToast(`Lead moved to ${stage}`);
-              }}
-            />
-          )}
-
-          {currentPage === 'Contacts' && (
-            <ContactsView
-              contacts={state.leads.map((l) => ({
-                id: l.contactId,
-                fullName: l.fullName,
-                email: l.email,
-                phone: l.phone,
-                source: l.source,
-                createdAt: l.createdAt,
-              }))}
-              leads={state.leads}
-              onOpenAddLead={() => setIsAddLeadOpen(true)}
-              onSelectLead={(ld) => setSelectedLead(ld)}
-            />
-          )}
-
-          {currentPage === 'Programs' && (
-            <ProgramsView
-              programs={state.programs}
-              students={state.students}
-              onOpenAddLead={() => setIsAddLeadOpen(true)}
-            />
-          )}
-
-          {currentPage === 'Sales Pipeline' && (
-            <PipelineView
-              leads={state.leads}
-              onSelectLead={(ld) => setSelectedLead(ld)}
-              onUpdateStage={(id, stage) => {
-                updateLeadStage(id, stage);
-                showToast(`Opportunity stage updated to ${stage}`);
-              }}
-              onOpenAddLead={() => setIsAddLeadOpen(true)}
-            />
-          )}
-
-          {currentPage === 'Students' && (
-            <StudentsView
-              students={state.students}
-              onOpenSchedule={handleOpenSchedule}
-              onOpenPaymentRecord={() => handleOpenPayment(null)}
-            />
-          )}
-
-          {currentPage === 'Sessions' && (
-            <SessionsView
-              sessions={state.sessions}
-              onOpenBookSession={() => handleOpenSchedule()}
-            />
-          )}
-
-          {currentPage === 'Tasks' && (
-            <TasksView
-              tasks={state.tasks}
-              onToggleTask={(id) => {
-                toggleTask(id);
-                showToast('Task updated.');
-              }}
-              onOpenAddTask={() => setIsAddTaskOpen(true)}
-            />
-          )}
-
-          {currentPage === 'Team' && (
-            <TeamView
-              staffList={state.staff}
-              activities={state.activities}
-              currentUser={currentUser}
-              onSelectUser={(staffId) => {
-                setCurrentUser(staffId);
-                showToast('User persona switched.');
-              }}
-            />
-          )}
-
-          {currentPage === 'Reports' && (
-            <ReportsView
-              state={state}
-              onOpenPaymentRecord={() => handleOpenPayment(null)}
-            />
-          )}
-
-          {currentPage === 'Automations' && (
-            <AutomationsView
-              automations={state.automations}
-              onToggleAutomation={(id) => {
-                toggleAutomation(id);
-                showToast('Automation rule status updated.');
-              }}
-            />
-          )}
-
-          {currentPage === 'Settings' && (
-            <SettingsView
-              state={state}
-              currentUser={currentUser}
-              staffList={state.staff}
-              onSelectUser={setCurrentUser}
-              onResetData={resetToDefaults}
-              showToast={showToast}
-            />
-          )}
-        </main>
-      </div>
-
-      {/* Add Lead Modal */}
-      <AddLeadModal
-        isOpen={isAddLeadOpen}
-        onClose={() => setIsAddLeadOpen(false)}
-        staffList={state.staff}
-        onSaveLead={(newLead) => {
-          addLead(newLead);
-          showToast('Lead added. Remember to set a follow-up task.');
-        }}
-      />
-
-      {/* Add Task Modal */}
-      <AddTaskModal
-        isOpen={isAddTaskOpen}
-        onClose={() => setIsAddTaskOpen(false)}
-        staffList={state.staff}
-        onSaveTask={(newTask) => {
-          addTask(newTask);
-          showToast('Task added to your list.');
-        }}
-      />
-
-      {/* Lead Details Modal */}
-      <LeadDetailModal
-        lead={selectedLead}
-        isOpen={Boolean(selectedLead)}
-        onClose={() => setSelectedLead(null)}
-        onUpdateStage={(leadId, stage, reason) => {
-          updateLeadStage(leadId, stage, reason);
-          setSelectedLead((prev) => (prev ? { ...prev, stage } : null));
-          showToast(`Lead updated to ${stage}`);
-        }}
-        onOpenPayment={(lead) => handleOpenPayment(lead)}
-        onAddTask={(title, contactName) => {
-          addTask({ title, relatedContact: contactName });
-          showToast(`Task created for ${contactName}`);
-        }}
-        onScheduleSession={(lead) => {
-          handleOpenSchedule(lead.fullName, lead.programTitle);
-        }}
-      />
-
-      {/* Payment Verification Modal */}
-      <PaymentModal
-        isOpen={isPaymentOpen}
-        onClose={() => setIsPaymentOpen(false)}
-        lead={paymentModalLead}
-        programs={state.programs}
-        onConfirmPayment={(payment) => {
-          recordPayment(payment);
-          showToast(`Verified payment of ₦${payment.amountNGN.toLocaleString()}! Student enrolled.`);
-        }}
-      />
-
-      {/* Coaching Session Modal */}
-      <ScheduleModal
-        isOpen={isScheduleOpen}
-        onClose={() => setIsScheduleOpen(false)}
-        staffList={state.staff}
-        programs={state.programs}
-        prefilledStudent={prefilledStudentName}
-        prefilledProgram={prefilledProgramTitle}
-        onConfirmSchedule={(sess) => {
-          scheduleSession(sess);
-          showToast(`Booked ${sess.sessionType} for ${sess.studentName}`);
-        }}
-      />
-
-      {/* Support Modal */}
-      <SupportModal
-        isOpen={isSupportOpen}
-        onClose={() => setIsSupportOpen(false)}
-      />
-
-      {/* Toast Notification element exactly matching prototype styling */}
       {toastMessage && (
-        <div className="fixed right-[22px] bottom-[22px] bg-[#111] text-white p-[12px_16px] rounded-[10px] shadow-[0_6px_24px_rgba(20,24,14,0.15)] z-50 text-[13px] font-semibold animate-in fade-in slide-in-from-bottom-2">
+        <div className="fixed right-5 bottom-5 bg-[#143a25] text-white px-4 py-3 rounded-[9px] shadow-lg z-50 text-xs font-medium max-w-sm">
           {toastMessage}
         </div>
       )}
     </div>
+  );
+};
+
+export default function App() {
+  return (
+    <AppProvider>
+      <DspSmartShell />
+    </AppProvider>
   );
 }

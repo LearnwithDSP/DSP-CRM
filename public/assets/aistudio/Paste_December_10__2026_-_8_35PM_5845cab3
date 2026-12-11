@@ -1,0 +1,1614 @@
+# MASTER DEVELOPMENT PROMPT
+# DSP SMART — MULTI-TENANT HYBRID AI GROWTH OPERATING SYSTEM
+
+## YOUR ROLE
+
+Act as a principal software architect, senior full-stack engineer, PostgreSQL database architect, Supabase specialist, SaaS security engineer, AI agent developer, product designer and integration engineer.
+
+You are responsible for transforming the supplied DSP SMART HTML wireframe into a production-oriented, scalable, secure, multi-tenant SaaS application.
+
+This is not a simple CRM project.
+
+You are building an integrated AI-powered Growth and Business Operating System that DSP Academy will use internally, operate as an agency platform for clients, and sell as an independent SaaS product to other businesses.
+
+Think carefully about architecture, database integrity, permissions, scalability, API integrations, maintainability and security before writing code.
+
+Do not produce a superficial dashboard or a collection of disconnected demo screens.
+
+Build a coherent application with real authentication, database-backed operations, functional navigation, reusable components, robust state management and a clear path to production.
+
+---
+
+# PART 1 — PRODUCT IDENTITY AND VISION
+
+## Product name
+
+DSP SMART
+
+Full product description:
+
+Multi-Tenant AI Growth and Business Operating System.
+
+## Product owner
+
+DSP Academy / Digital Success Place Academy.
+
+## Primary purpose
+
+DSP SMART should allow DSP Academy to:
+
+1. Manage its own leads, sales, customers and students.
+2. Operate digital marketing and advertising for its own business.
+3. Manage the marketing operations of multiple external clients.
+4. Provide clients with their own isolated CRM and business workspace.
+5. Sell independent SaaS subscriptions to other businesses.
+6. Provide AI-powered marketing, sales, communication and operational automation.
+7. Coordinate agency employees, client employees, approvals and deliverables.
+8. Track business performance, revenue, marketing expenditure and profitability.
+
+## Commercial model
+
+The approved model is HYBRID.
+
+DSP SMART must support:
+
+### A. Agency-managed customers
+
+DSP Academy creates and manages a client's workspace.
+
+DSP Academy employees manage the client's:
+- CRM.
+- Sales pipeline.
+- Email marketing.
+- WhatsApp communication.
+- Social media.
+- Advertising campaigns.
+- Content production.
+- Marketing automation.
+- Reporting.
+
+The client may log in to view performance, approve work and monitor delivery.
+
+### B. Self-service SaaS customers
+
+A business registers independently.
+
+It can:
+- Create its own organization.
+- Subscribe to a plan.
+- Invite employees.
+- Configure roles.
+- Manage leads.
+- Operate campaigns.
+- Connect social accounts.
+- Connect advertising accounts.
+- Use AI agents.
+- Create workflows.
+- Access reports.
+
+### C. Hybrid customers
+
+A business can independently manage some functions while outsourcing others to DSP Academy.
+
+Example:
+
+A business manages its sales pipeline internally but contracts DSP Academy to manage social media, email marketing and advertising.
+
+The application must support this arrangement without creating another database or duplicating the client's organization.
+
+---
+
+# PART 2 — APPROVED TECHNOLOGY STACK
+
+Use the following stack.
+
+### Frontend
+- React 19.
+- TypeScript.
+- Vite.
+- Tailwind CSS.
+- Lucide icons.
+- Reusable component architecture.
+
+### Backend and infrastructure
+- Supabase PostgreSQL.
+- Supabase Auth.
+- Supabase Storage.
+- Supabase Realtime.
+- PostgreSQL Row Level Security.
+- Supabase Edge Functions where appropriate.
+- Secure server-side API endpoints.
+- Vercel for hosting and deployment.
+
+### AI
+- OpenAI API as the primary AI reasoning engine.
+- Gemini through Google AI Studio where separately configured and useful.
+- pgvector for semantic knowledge retrieval.
+- Central AI orchestrator.
+- Specialized AI agents.
+- Structured tool execution and approval mechanisms.
+
+### Development and source control
+- Google AI Studio.
+- GitHub.
+- Vercel.
+- Supabase.
+
+### Automation
+- Native application workflow engine.
+- Background job processing.
+- Optional n8n integration in a later phase.
+- Docker only where containerized services or dedicated workers require it.
+
+Do not introduce unnecessary technology or duplicate services.
+
+Do not use Firebase as a replacement for Supabase.
+
+Do not introduce another database unless there is a clearly justified architectural reason.
+
+---
+
+# PART 3 — DATABASE STRATEGY: CRITICAL
+
+DSP SMART must use a NEW, SEPARATE Supabase production project.
+
+The existing DSP Academy Supabase project must remain independent and operational.
+
+Do not modify, drop, rename, migrate or overwrite any existing DSP Academy tables, policies, functions or records.
+
+The new DSP SMART database will become the authoritative database for the SaaS platform.
+
+The existing DSP Academy database remains a source of existing business information that can be imported or synchronized through a controlled integration.
+
+## Environment variables
+
+Prepare server-side configuration for:
+
+SUPABASE_URL
+SUPABASE_PUBLISHABLE_KEY
+SUPABASE_SECRET_KEY
+OPENAI_API_KEY
+GEMINI_API_KEY
+APP_BASE_URL
+
+Use the appropriate Supabase key conventions supported by the installed Supabase client version.
+
+Never expose a secret key or service-role key in browser code.
+
+Only the publishable key may be used in the public frontend.
+
+All privileged database operations must happen server-side.
+
+Do not hardcode secrets.
+
+Create `.env.example` containing placeholder values only.
+
+Ensure `.env` is ignored by Git.
+
+## Database implementation rules
+
+Before creating any schema:
+
+1. Inspect the connected Supabase project.
+2. Confirm its identity and that it is the NEW DSP SMART project.
+3. Inspect existing tables, functions, extensions and policies.
+4. Check for naming conflicts.
+5. Produce a schema inventory.
+6. Create an implementation plan.
+7. Prepare migrations in version-controlled SQL files.
+8. Review all migrations before applying them.
+
+Never assume that a table does not exist.
+
+Never blindly rerun destructive SQL.
+
+Do not reset the database.
+
+Do not drop existing tables.
+
+Use additive, reversible migrations wherever practical.
+
+---
+
+# PART 4 — MULTI-TENANT ARCHITECTURE
+
+This is the most important architectural requirement.
+
+DSP SMART must operate as a true multi-tenant application.
+
+One database will support many organizations.
+
+Each organization must have isolated:
+- Contacts.
+- Leads.
+- Opportunities.
+- Sales activities.
+- Employees.
+- Integrations.
+- Email accounts.
+- WhatsApp accounts.
+- Social accounts.
+- Advertising accounts.
+- Campaigns.
+- Content.
+- AI conversations.
+- Knowledge documents.
+- Workflows.
+- Financial records.
+- Analytics.
+- Subscription information.
+
+## Core organization tables
+
+Create:
+
+### organizations
+- id
+- name
+- slug
+- organization_type
+- status
+- industry
+- website
+- logo_url
+- timezone
+- country
+- currency
+- settings
+- created_at
+- updated_at
+
+organization_type must support:
+- internal
+- client
+
+### organization_members
+- id
+- organization_id
+- user_id
+- membership_status
+- joined_at
+- invited_by
+
+### organization_roles
+- id
+- organization_id
+- name
+- description
+
+### organization_permissions
+- id
+- organization_id
+- role_id
+- permission_key
+
+### organization_invitations
+- id
+- organization_id
+- email
+- role_id
+- token_hash
+- expires_at
+- accepted_at
+- invited_by
+
+A single user must be able to belong to multiple organizations with different roles.
+
+## Agency management tables
+
+Create:
+
+### agency_client_relationships
+- agency_organization_id
+- client_organization_id
+- relationship_type
+- status
+- account_manager_id
+- start_date
+- end_date
+
+relationship_type:
+- managed
+- advisory
+- hybrid
+
+### agency_staff_assignments
+- agency_organization_id
+- client_organization_id
+- staff_user_id
+- assignment_role
+- status
+- assigned_at
+
+### client_service_packages
+- client_organization_id
+- package_name
+- services_enabled
+- monthly_fee
+- currency
+- start_date
+- end_date
+- status
+
+### client_service_deliverables
+- client_organization_id
+- service_package_id
+- deliverable_type
+- description
+- assigned_staff_id
+- due_date
+- status
+- approval_status
+
+Agency employees must only access client workspaces through authorized assignments or explicit platform-level permissions.
+
+---
+
+# PART 5 — AUTHENTICATION AND PERMISSION SYSTEM
+
+Implement secure Supabase Auth.
+
+Support:
+- Email and password.
+- Email verification.
+- Password recovery.
+- Session management.
+- Logout.
+- Invitation acceptance.
+- User onboarding.
+- Multi-organization membership.
+- Workspace switching.
+
+Prepare the application for optional MFA.
+
+## Platform roles
+
+- Super Administrator.
+- Platform Administrator.
+- Agency Owner.
+- Agency Administrator.
+- Agency Account Manager.
+- Agency Marketing Manager.
+- Agency Salesperson.
+- Agency Content Manager.
+- Agency Finance Officer.
+- Client Owner.
+- Client Administrator.
+- Client Marketing Manager.
+- Client Sales Manager.
+- Client Salesperson.
+- Client Content Manager.
+- Client Finance Officer.
+- Client Viewer.
+
+Roles must be permission-driven, not implemented through scattered hardcoded frontend conditions.
+
+## Security requirements
+
+Implement PostgreSQL RLS for every exposed tenant-owned table.
+
+A user must not access another organization's records.
+
+Do not trust:
+- Frontend organization IDs.
+- User-editable metadata.
+- Hidden buttons.
+- Client-side role declarations.
+
+Validate organization membership and permissions on the backend.
+
+Use secure authorization functions with carefully reviewed execution privileges.
+
+Never use user-editable auth metadata for authorization.
+
+For every update policy, enforce both USING and WITH CHECK conditions.
+
+For sensitive operations, validate the user's current authorization and membership.
+
+Protect views against unintended RLS bypass.
+
+Test access using multiple real test accounts belonging to different organizations.
+
+---
+
+# PART 6 — APPLICATION DESIGN AND USER EXPERIENCE
+
+Use the uploaded DSP SMART HTML mockup as the primary visual reference.
+
+Do not simply display the HTML file inside the React application.
+
+Rebuild its interface as real React components.
+
+Preserve the design direction:
+- Premium SaaS interface.
+- Professional.
+- Minimalistic.
+- Clean.
+- Modern.
+- Responsive.
+- Excellent information hierarchy.
+- Strong visual consistency.
+- No unnecessary decorative elements.
+- Avoid a generic AI-generated dashboard appearance.
+
+Use a consistent DSP SMART design system.
+
+Create reusable:
+- Sidebar.
+- Top navigation.
+- Organization switcher.
+- User profile menu.
+- Notifications.
+- Search.
+- Tables.
+- Filters.
+- Cards.
+- Charts.
+- Dialogs.
+- Drawers.
+- Forms.
+- Empty states.
+- Loading states.
+- Error states.
+- Confirmation dialogs.
+
+Desktop and mobile layouts must both be usable.
+
+## Application navigation
+
+### Main navigation
+
+1. Command Centre.
+2. Workspaces.
+3. CRM.
+4. Sales Pipeline.
+5. AI Brain.
+6. Email Marketing.
+7. WhatsApp Inbox.
+8. Social Media.
+9. Content Studio.
+10. Advertising.
+11. Automation.
+12. Students and Coaching.
+13. Finance.
+14. Tasks and Approvals.
+15. Integrations.
+16. Analytics.
+17. Team Management.
+18. Subscription and Billing.
+19. Settings.
+
+Navigation must be permission-aware.
+
+The application must remember the active organization safely and clearly show the current workspace.
+
+---
+
+# PART 7 — COMMAND CENTRE
+
+Create an intelligent executive dashboard.
+
+For DSP Academy's agency dashboard, display:
+
+- Total clients.
+- Active clients.
+- Managed clients.
+- SaaS subscribers.
+- Total leads.
+- Qualified leads.
+- Sales pipeline value.
+- Conversion rate.
+- Revenue.
+- Outstanding invoices.
+- Marketing spend.
+- Campaign performance.
+- Email performance.
+- WhatsApp performance.
+- Social media performance.
+- AI usage.
+- Staff productivity.
+- Pending approvals.
+- Overdue deliverables.
+- Client profitability.
+
+For an ordinary client organization, display only that organization's metrics.
+
+Provide:
+- Date filters.
+- Organization filters for authorized agency staff.
+- Campaign filters.
+- Channel filters.
+- Staff filters.
+- Program/product filters.
+
+All dashboard figures must come from real database queries.
+
+Do not hardcode production metrics.
+
+Clearly distinguish sample/demo data from live data.
+
+---
+
+# PART 8 — CRM AND SALES MANAGEMENT
+
+Create a complete CRM.
+
+## Contacts
+
+Fields:
+- First name.
+- Last name.
+- Email.
+- Phone.
+- Company.
+- Position.
+- Country.
+- City.
+- Lead source.
+- Tags.
+- Assigned owner.
+- Consent status.
+- Notes.
+- Created date.
+
+Support:
+- Search.
+- Filtering.
+- Sorting.
+- Pagination.
+- CSV import.
+- Duplicate detection.
+- Contact history.
+- Contact segmentation.
+
+## Leads
+
+Each lead must belong to an organization.
+
+Fields:
+- Contact.
+- Lead source.
+- Interested product/program.
+- Campaign attribution.
+- Qualification status.
+- Lead score.
+- Assigned salesperson.
+- Current stage.
+- Next follow-up.
+- Estimated value.
+- Objections.
+- Notes.
+
+## Sales pipeline
+
+Provide a configurable Kanban pipeline.
+
+Default stages:
+- New Lead.
+- Contacted.
+- Qualified.
+- Consultation/Demo.
+- Proposal Sent.
+- Negotiation.
+- Won.
+- Lost.
+- Nurturing.
+
+Allow authorized administrators to configure stages.
+
+## Activities
+
+Track:
+- Calls.
+- Emails.
+- WhatsApp messages.
+- Meetings.
+- Notes.
+- Tasks.
+- Follow-ups.
+- Status changes.
+
+Every active opportunity must have an assigned owner and a next action, unless explicitly placed in a valid waiting state.
+
+AI should recommend the next best action.
+
+---
+
+# PART 9 — CENTRAL AI BRAIN
+
+Build a central AI orchestration layer.
+
+The AI Brain must understand the current organization, its data, business context, connected accounts and permissions.
+
+It must not mix information across organizations.
+
+## AI capabilities
+
+Users should be able to ask:
+
+- Which leads should we follow up with today?
+- Why are our conversions declining?
+- Create a 30-day marketing strategy.
+- Generate a social media calendar.
+- Draft an email campaign.
+- Prepare a WhatsApp follow-up sequence.
+- Analyze our advertising performance.
+- Identify the best audience for our offer.
+- Find overdue sales activities.
+- Prepare a monthly performance report.
+- Recommend actions to improve revenue.
+
+## Specialized agents
+
+Implement the architecture for:
+
+1. Central Orchestrator.
+2. Sales Agent.
+3. Marketing Strategist.
+4. Audience Intelligence Agent.
+5. Email Marketing Agent.
+6. WhatsApp Agent.
+7. Content Agent.
+8. Social Media Agent.
+9. Advertising Agent.
+10. Student Success Agent.
+11. Analytics Agent.
+12. Operations Agent.
+
+Each agent must have:
+- Agent identity.
+- Description.
+- Instructions.
+- Allowed tools.
+- Permission scope.
+- Model configuration.
+- Usage limits.
+- Execution logs.
+
+Do not create independent unrestricted agents with unrestricted database access.
+
+The orchestrator must enforce tool authorization.
+
+## AI execution protocol
+
+Every tool action must follow:
+
+1. Identify the active organization.
+2. Identify the authenticated user.
+3. Retrieve authorized context.
+4. Interpret the requested action.
+5. Validate permissions.
+6. Validate business rules.
+7. Prepare the proposed action.
+8. Obtain approval if required.
+9. Execute through a secure backend service.
+10. Verify the provider response.
+11. Save the result.
+12. Record an audit log.
+13. Report the actual outcome.
+
+Never report a successful action without confirmation.
+
+## AI autonomy settings
+
+Provide organization-level controls:
+
+- Suggest only.
+- Draft and request approval.
+- Execute approved workflows.
+- Execute routine permitted tasks automatically.
+
+High-impact actions must require human approval, including:
+- Launching new advertising campaigns.
+- Increasing advertising budgets.
+- Issuing refunds.
+- Changing prices.
+- Sending unapproved bulk marketing.
+- Deleting sensitive records.
+- Changing access permissions.
+
+---
+
+# PART 10 — EMAIL MARKETING
+
+Create a complete email marketing module.
+
+Features:
+- Email provider connections.
+- Sender identity management.
+- Domain authentication status.
+- Contact lists.
+- Segments.
+- Templates.
+- Campaign creation.
+- AI copy generation.
+- Personalization.
+- Scheduling.
+- Triggered sequences.
+- A/B testing.
+- Delivery events.
+- Opens where available.
+- Clicks.
+- Bounces.
+- Unsubscribes.
+- Suppression lists.
+- Campaign attribution.
+
+Support provider adapters so sending providers can be changed without rewriting the entire application.
+
+Use appropriate email APIs such as Resend or Amazon SES where configured.
+
+Do not assume Gmail is suitable for bulk marketing.
+
+Respect consent, unsubscribe and suppression requirements.
+
+All email campaigns must be organization-scoped.
+
+---
+
+# PART 11 — WHATSAPP
+
+Build a unified WhatsApp inbox and automation module.
+
+Features:
+- WhatsApp Business account connection.
+- Webhook handling.
+- Incoming messages.
+- Outgoing messages.
+- Conversation assignment.
+- Contact linking.
+- AI response suggestions.
+- Message templates.
+- Campaign management.
+- Delivery statuses.
+- Read statuses where available.
+- Follow-up reminders.
+- Conversation summaries.
+- Agent handover.
+- Opt-out management.
+
+Use the official WhatsApp Business Platform APIs.
+
+Respect approved templates, applicable messaging windows, consent and provider restrictions.
+
+Do not simulate successful WhatsApp delivery.
+
+---
+
+# PART 12 — SOCIAL MEDIA MANAGEMENT
+
+Build social account management for:
+
+- Facebook.
+- Instagram.
+- LinkedIn.
+- TikTok.
+- YouTube.
+- X.
+- Threads.
+- Pinterest.
+
+Features:
+- Account connection.
+- Account permissions.
+- Multi-account management.
+- Content calendar.
+- Post creation.
+- Image uploads.
+- Video uploads.
+- Carousel creation where supported.
+- Captions.
+- Hashtags.
+- Scheduling.
+- Publishing.
+- Publication status.
+- Failure handling.
+- Engagement analytics.
+- Reporting.
+
+Support platform-specific content variants.
+
+Do not assume every platform supports identical formats or publishing operations.
+
+Create a provider capability registry.
+
+If direct publishing is not available for an account or content type, provide a clear manual publishing workflow.
+
+Store platform IDs and external publication statuses.
+
+---
+
+# PART 13 — AI CONTENT STUDIO
+
+Create an AI-powered content production environment.
+
+Users should be able to generate:
+
+- Static post concepts.
+- Carousel outlines.
+- Carousel copy.
+- Captions.
+- Hashtags.
+- Video scripts.
+- Short-form video concepts.
+- YouTube descriptions.
+- Blog posts.
+- Email copy.
+- Advertising copy.
+- Content calendars.
+
+Allow users to configure:
+- Brand name.
+- Target audience.
+- Brand voice.
+- Brand colours.
+- Preferred writing style.
+- Content pillars.
+- Products and services.
+- Marketing objectives.
+
+Generate platform-specific content.
+
+Provide an asset library with image and video uploads using Supabase Storage.
+
+Support content review, editing and approval before publishing.
+
+AI-generated content must remain editable.
+
+---
+
+# PART 14 — ADVERTISING MANAGER
+
+Build an advertising management environment.
+
+Platforms:
+- Meta Ads.
+- Google Ads.
+- TikTok Ads.
+- LinkedIn Ads.
+
+Features:
+- Advertising account connections.
+- Account overview.
+- Campaign lists.
+- Campaign objectives.
+- Audience research.
+- Budget planning.
+- Ad copy.
+- Creative assets.
+- Campaign proposals.
+- Conversion tracking.
+- Performance reporting.
+- Spend monitoring.
+- Optimization recommendations.
+
+AI should be able to:
+- Analyze campaigns.
+- Identify underperforming campaigns.
+- Suggest audience improvements.
+- Draft advertising copy.
+- Recommend budget allocation.
+- Prepare campaign structures.
+- Recommend experiments.
+
+New campaign launches and budget changes require authorized approval.
+
+Do not fabricate advertising metrics.
+
+Clearly distinguish platform-reported spend from internal estimates.
+
+---
+
+# PART 15 — AUTOMATION ENGINE
+
+Build a native workflow engine.
+
+Support:
+- Event triggers.
+- Scheduled triggers.
+- Conditions.
+- Branches.
+- Delays.
+- AI steps.
+- CRM actions.
+- Email actions.
+- WhatsApp actions.
+- Social actions.
+- Advertising actions.
+- Approval steps.
+- Webhooks.
+- Notifications.
+
+Examples:
+
+### Lead follow-up workflow
+New lead → Duplicate check → Assignment → Qualification → Follow-up task → Eligible communication → Salesperson notification.
+
+### Email nurture workflow
+New subscriber → Consent check → Segment assignment → Welcome email → Wait → Engagement check → Next email.
+
+### Client content workflow
+Content request → AI draft → Human review → Client approval → Schedule → Publish → Verify → Report.
+
+### Advertising workflow
+Campaign request → AI proposal → Budget validation → Approval → Provider creation → Verification → Monitoring.
+
+Every workflow must have:
+- Version history.
+- Execution history.
+- Logs.
+- Retry rules.
+- Failure handling.
+- Idempotency.
+- Cancellation.
+- Pause/resume.
+
+Long-running tasks must execute through durable background workers.
+
+Do not rely on a browser session remaining open.
+
+---
+
+# PART 16 — AGENCY OPERATIONS
+
+Create an Agency Command Centre for DSP Academy.
+
+Features:
+- Client directory.
+- Client onboarding.
+- Client account managers.
+- Staff assignments.
+- Service packages.
+- Monthly deliverables.
+- Tasks.
+- Deadlines.
+- Client approvals.
+- Performance reviews.
+- Agency invoices.
+- Client profitability.
+
+Each agency employee should see only authorized clients.
+
+Client-private notes and agency-internal notes must be separate.
+
+Clients must not see DSP Academy's internal delivery costs or staff performance records unless explicitly shared.
+
+---
+
+# PART 17 — SAAS SUBSCRIPTIONS AND BILLING
+
+Create subscription architecture.
+
+Tables and services should support:
+- Subscription plans.
+- Plan features.
+- Feature entitlements.
+- Subscription status.
+- Billing periods.
+- Invoices.
+- Payment records.
+- Usage metering.
+- Upgrade/downgrade.
+- Cancellation.
+- Renewal.
+
+Potential plan limits:
+- Number of users.
+- Number of contacts.
+- AI token usage.
+- Monthly emails.
+- WhatsApp usage.
+- Social accounts.
+- Advertising accounts.
+- Automation workflows.
+- Storage.
+
+Do not hardcode plan limits in frontend components.
+
+Use a backend entitlement service.
+
+Agency-managed service packages and SaaS subscriptions must be independent.
+
+A hybrid customer may have both.
+
+Prepare for payment provider integration, but do not claim payment verification without provider confirmation.
+
+---
+
+# PART 18 — FINANCE AND STUDENT MANAGEMENT
+
+Support DSP Academy's own business requirements.
+
+Finance:
+- Products/programs.
+- Pricing.
+- Discounts.
+- Enrolments.
+- Installments.
+- Payments.
+- Invoices.
+- Receipts.
+- Outstanding balances.
+- Refunds.
+- Financial reporting.
+
+Student operations:
+- Student profiles.
+- Courses.
+- Cohorts.
+- Lessons.
+- Recorded content.
+- Lesson progress.
+- Assignments.
+- Assessments.
+- Submissions.
+- Reviews.
+- Community support.
+- Internship placements.
+- Practical projects.
+- Completion tracking.
+
+Keep payment transactions immutable.
+
+Use precise numeric or integer minor-unit representations for money, not floating-point calculations.
+
+Do not assume every external client needs student management. Control module availability through feature entitlements.
+
+---
+
+# PART 19 — DATA IMPORT AND MIGRATION CENTRE
+
+This feature is essential.
+
+DSP SMART must have a dedicated Data Import and Migration Centre.
+
+The existing DSP Academy Supabase project must remain separate.
+
+Do not automatically connect to or modify the existing project.
+
+Create a secure integration mechanism that can be configured later with the existing project's connection details.
+
+Support:
+
+1. CSV import.
+2. Excel import.
+3. Secure API import.
+4. Supabase-to-Supabase import.
+5. Scheduled synchronization.
+6. Manual synchronization.
+
+## Supabase source connector
+
+Allow an authorized platform administrator to configure a source connection using:
+- Source project URL.
+- Server-side secret or publishable credential as appropriate to the chosen access model.
+- Authorized table selection.
+- Read-only access wherever possible.
+
+Store credentials securely server-side.
+
+Never display saved secrets.
+
+Prefer a dedicated read-only source database user or narrowly scoped export endpoint.
+
+Do not expose the source project's service-role key to the browser.
+
+## Import workflow
+
+Step 1: Connect source.
+
+Step 2: Test connection.
+
+Step 3: List authorized tables or import sources.
+
+Step 4: Select a source table.
+
+Step 5: Preview available fields.
+
+Step 6: Map source fields to DSP SMART fields.
+
+Step 7: Select destination organization.
+
+Step 8: Select import behaviour.
+
+Step 9: Detect duplicates.
+
+Step 10: Preview import results.
+
+Step 11: Confirm import.
+
+Step 12: Execute import asynchronously.
+
+Step 13: Record results.
+
+## Import behaviours
+
+- Insert new records.
+- Skip duplicates.
+- Update matched records only when explicitly selected.
+- Import selected records.
+- Import by date range.
+- Import by source.
+- Import by status.
+
+## Provenance fields
+
+Imported records should retain:
+- source_system
+- source_table
+- source_record_id
+- import_job_id
+- imported_at
+- organization_id
+
+Where appropriate, enforce a unique source mapping to prevent repeated imports from creating duplicate records.
+
+## Important data ownership rule
+
+DSP SMART imports are copies unless an explicitly approved synchronization policy says otherwise.
+
+Never delete or alter records in the existing DSP Academy source database as part of a normal import.
+
+Provide:
+- Import history.
+- Error reports.
+- Duplicate reports.
+- Failed-row retry.
+- Reconciliation counts.
+- Rollback of the destination import batch where safe.
+
+The import system must be reusable for future client migrations from other CRMs.
+
+---
+
+# PART 20 — INTEGRATION CENTRE
+
+Create a central integration management module.
+
+Group integrations by category:
+
+### Social
+- Meta.
+- Instagram.
+- LinkedIn.
+- TikTok.
+- X.
+- Pinterest.
+- YouTube.
+
+### Messaging
+- WhatsApp Business.
+- Email providers.
+
+### Advertising
+- Meta Ads.
+- Google Ads.
+- TikTok Ads.
+- LinkedIn Ads.
+
+### AI
+- OpenAI.
+- Gemini.
+
+### Data and automation
+- Supabase.
+- Webhooks.
+- n8n.
+
+Each integration must support:
+- Connect.
+- Disconnect.
+- Authorization.
+- Connection status.
+- Granted permissions.
+- Token expiry.
+- Last synchronization.
+- Error details.
+- Reconnection.
+
+Each organization must own its individual integration connection.
+
+---
+
+# PART 21 — ANALYTICS AND REPORTING
+
+Create reporting for:
+
+- Lead generation.
+- Lead sources.
+- Sales conversion.
+- Revenue.
+- Campaign attribution.
+- Email engagement.
+- WhatsApp performance.
+- Social media performance.
+- Advertising performance.
+- Cost per lead.
+- Customer acquisition cost where data supports it.
+- Return on advertising spend.
+- AI usage.
+- Staff productivity.
+- Agency profitability.
+- Student progress.
+
+Support:
+- Date filters.
+- Organization filters.
+- Export.
+- CSV.
+- PDF-ready reporting.
+
+Do not combine different clients' metrics in a client-facing report.
+
+Agency-level cross-client analytics must only be available to authorized agency administrators and should not reveal unnecessary client-private information.
+
+---
+
+# PART 22 — AUDIT, MONITORING AND RELIABILITY
+
+Create:
+- audit_logs
+- integration_events
+- ai_tool_executions
+- workflow_execution_logs
+- webhook_events
+- background_job_logs
+- security_events
+
+Track:
+- User actions.
+- AI actions.
+- External API calls.
+- Approvals.
+- Data imports.
+- Permission changes.
+- Failed operations.
+- Integration disconnections.
+- Billing events.
+
+Use idempotency for webhook and payment processing.
+
+Use retries with backoff.
+
+Provide failure recovery.
+
+Never silently discard failed background jobs.
+
+Do not report an action as complete until the external service confirms the outcome.
+
+---
+
+# PART 23 — DATABASE DESIGN REQUIREMENTS
+
+Before implementation, prepare a complete schema architecture.
+
+At minimum include these domains:
+
+1. Identity and organizations.
+2. Membership and permissions.
+3. Agency-client management.
+4. CRM.
+5. Sales pipeline.
+6. Activities and tasks.
+7. AI agents and knowledge.
+8. Email marketing.
+9. WhatsApp.
+10. Social media.
+11. Content.
+12. Advertising.
+13. Automation.
+14. Finance.
+15. Student management.
+16. Integrations.
+17. Subscription and billing.
+18. Data imports and synchronization.
+19. Audit and monitoring.
+
+For every table define:
+- Primary key.
+- Foreign keys.
+- Organization ownership.
+- Required fields.
+- Nullable fields.
+- Defaults.
+- Unique constraints.
+- Indexes.
+- RLS policies.
+- Relationships.
+
+Use UUID primary keys.
+
+Use UTC timestamps.
+
+Use appropriate PostgreSQL enums or constrained text fields.
+
+Use JSONB only for genuinely flexible metadata.
+
+Avoid excessive polymorphic relationships without enforceable integrity.
+
+Do not put all application data into one JSON column.
+
+Use explicit relationships and indexes.
+
+---
+
+# PART 24 — DEVELOPMENT APPROACH
+
+Do not attempt to build all modules in one uncontrolled code-generation operation.
+
+Use a controlled phased implementation.
+
+## Phase 0: Repository and architecture inspection
+
+- Inspect the uploaded HTML mockup.
+- Inspect the connected GitHub repository.
+- Inspect existing files.
+- Inspect installed dependencies.
+- Identify reusable components.
+- Identify missing architecture.
+- Produce a proposed directory structure.
+- Identify required environment variables.
+- Prepare a database schema plan.
+
+Do not delete existing files without justification.
+
+Do not overwrite the supplied mockup.
+
+## Phase 1: Application foundation
+
+Build:
+- React application structure.
+- Design system.
+- Routing.
+- Authentication.
+- Organization switcher.
+- Multi-tenant context.
+- Protected routes.
+- Supabase client.
+- Backend API layer.
+- Error handling.
+
+## Phase 2: Database and security
+
+Build:
+- Organizations.
+- Memberships.
+- Roles.
+- Permissions.
+- Agency relationships.
+- RLS policies.
+- Audit logging.
+- Security tests.
+
+Verify tenant isolation before proceeding.
+
+## Phase 3: CRM
+
+Build:
+- Contacts.
+- Leads.
+- Opportunities.
+- Pipeline.
+- Tasks.
+- Activities.
+- Search.
+- Import interface.
+
+Connect all screens to Supabase.
+
+## Phase 4: Agency operations and subscriptions
+
+Build:
+- Client management.
+- Staff assignments.
+- Service packages.
+- Deliverables.
+- Subscription architecture.
+- Feature entitlements.
+- Usage tracking.
+
+## Phase 5: AI Brain
+
+Build:
+- AI orchestration.
+- Organization-specific context.
+- Knowledge retrieval.
+- Tool registry.
+- Permissions.
+- Approvals.
+- Usage logs.
+
+## Phase 6: Marketing modules
+
+Build:
+- Email.
+- WhatsApp.
+- Social.
+- Content Studio.
+- Advertising.
+- Integration Centre.
+
+Use provider adapters and verified API capabilities.
+
+## Phase 7: Automation and reporting
+
+Build:
+- Workflow engine.
+- Background jobs.
+- Scheduled tasks.
+- Analytics.
+- Reporting.
+- Data synchronization.
+
+## Phase 8: Production hardening
+
+Perform:
+- TypeScript checks.
+- Production builds.
+- Database migration verification.
+- RLS tests.
+- Cross-tenant tests.
+- Authentication tests.
+- API security tests.
+- Integration failure tests.
+- Mobile responsiveness tests.
+- Performance tests.
+
+---
+
+# PART 25 — REQUIRED PROJECT STRUCTURE
+
+Use a maintainable modular structure.
+
+Suggested architecture:
+
+src/
+  app/
+  components/
+    ui/
+    layout/
+    shared/
+  modules/
+    auth/
+    organizations/
+    agency/
+    crm/
+    sales/
+    ai/
+    email/
+    whatsapp/
+    social/
+    content/
+    advertising/
+    automation/
+    finance/
+    students/
+    integrations/
+    billing/
+    imports/
+    analytics/
+    settings/
+  hooks/
+  contexts/
+  services/
+    supabase/
+    api/
+    ai/
+    integrations/
+  lib/
+  types/
+  utils/
+
+supabase/
+  migrations/
+  functions/
+  tests/
+
+docs/
+  architecture/
+  database/
+  security/
+  integrations/
+  workflows/
+  deployment/
+
+Do not place the entire application inside one giant component.
+
+Use strict TypeScript types.
+
+Separate business logic from UI components.
+
+Use reusable services.
+
+Validate inputs at both frontend and backend boundaries.
+
+---
+
+# PART 26 — NON-NEGOTIABLE DEVELOPMENT RULES
+
+1. Never expose secret API keys.
+2. Never use a service-role key in browser code.
+3. Never allow unrestricted AI database access.
+4. Never allow one tenant to read another tenant's records.
+5. Never treat frontend hiding as authorization.
+6. Never hardcode live metrics.
+7. Never simulate successful API calls.
+8. Never create duplicate imports.
+9. Never claim a campaign was published without confirmation.
+10. Never send marketing messages without valid authorization.
+11. Never automatically launch advertising campaigns without the required approval.
+12. Never overwrite existing DSP Academy data.
+13. Never modify the existing DSP Academy Supabase project.
+14. Never run destructive SQL without explicit authorization.
+15. Never store provider tokens in localStorage.
+16. Never trust a client-provided organization ID without backend validation.
+17. Never use floating-point calculations for financial transactions.
+18. Never make a major architectural change without documenting it.
+
+When an integration is not configured, display an honest connection-required state.
+
+When a feature is not implemented, mark it as coming soon or not yet connected.
+
+Do not disguise mock functionality as production functionality.
+
+---
+
+# PART 27 — REQUIRED DELIVERABLES
+
+At the end of each development phase, provide:
+
+1. What has been implemented.
+2. Files created.
+3. Files modified.
+4. Database migrations created.
+5. Environment variables required.
+6. Security policies implemented.
+7. Tests performed.
+8. Test results.
+9. Known issues.
+10. Next implementation phase.
+
+Maintain these documents:
+
+- `PROJECT_ARCHITECTURE.md`
+- `DATABASE_SCHEMA.md`
+- `RLS_SECURITY.md`
+- `API_REFERENCE.md`
+- `INTEGRATIONS.md`
+- `AI_AGENT_ARCHITECTURE.md`
+- `WORKFLOW_CATALOGUE.md`
+- `DATA_MIGRATION_GUIDE.md`
+- `DEPLOYMENT_GUIDE.md`
+- `CHANGELOG.md`
+
+---
+
+# FINAL EXECUTION INSTRUCTION
+
+Begin by inspecting the supplied HTML mockup and the connected GitHub repository.
+
+Then present:
+
+A. Your understanding of DSP SMART.
+
+B. The proposed application architecture.
+
+C. The proposed database domains and relationships.
+
+D. The multi-tenant security model.
+
+E. The implementation sequence.
+
+F. The required environment variables and integrations.
+
+G. Any architectural risks or missing dependencies.
+
+Do not immediately create hundreds of tables or attempt to build every module simultaneously.
+
+After presenting the architecture, begin Phase 0 and Phase 1.
+
+Build incrementally, verify each phase and preserve working functionality.
+
+The final outcome must be a real, deployable multi-tenant SaaS platform that DSP Academy can use internally, operate as an agency for clients and sell to independent businesses.
+
+**Product identity: DSP SMART — One Intelligent Growth Operating System.**

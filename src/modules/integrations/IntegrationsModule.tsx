@@ -1,0 +1,102 @@
+import React from 'react';
+import { Plug, ShieldCheck } from 'lucide-react';
+import { useApp } from '../../contexts/AppContext';
+import { PageHeader, StatusLabel, EmptyState } from '../../components/ui/DataPrimitives';
+
+export const IntegrationsModule: React.FC = () => {
+  const { activeOrganization, activeOrgId, workspace, showToast } = useApp();
+
+  const integrations = workspace?.integrations || [];
+  const scopeName =
+    activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Active Workspace';
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Provider Connections"
+        title="Integration centre"
+        subtitle="Connect each organization's own social, messaging, ad, and analytics accounts with encrypted server-side credential isolation."
+      />
+
+      <div className="mb-4 p-3.5 rounded-[10px] bg-[#f5f9f6] border border-dashed border-[#cddbd1] text-xs text-[#63736a]">
+        Active scope: <strong className="text-[#15221b]">{scopeName}</strong>. Provider OAuth tokens and secrets are stored encrypted server-side and are never transmitted to the browser.
+      </div>
+
+      {integrations.length === 0 ? (
+        <EmptyState
+          title="No provider connections registered yet"
+          description="Server-side OAuth and webhook connectors can be enabled per organization here."
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mb-5">
+          {integrations.map((intg) => {
+            const tone =
+              intg.status === 'connected'
+                ? 'success'
+                : intg.status === 'expired'
+                ? 'danger'
+                : 'warning';
+            return (
+              <div
+                key={intg.id}
+                className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)] flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-[11px] bg-[#f0f4f1] text-[#304b39] flex items-center justify-center font-black text-sm shrink-0">
+                    <Plug className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-bold text-[#15221b] m-0 truncate">{intg.name}</h4>
+                    <p className="text-[11px] text-[#718078] m-0 mt-0.5 truncate">
+                      {intg.accountLabel || intg.description}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() =>
+                    showToast(
+                      intg.status === 'connected'
+                        ? `${intg.name} connection is healthy.`
+                        : `Configure ${intg.name} OAuth credentials on the server environment.`
+                    )
+                  }
+                  className="shrink-0 cursor-pointer"
+                >
+                  <StatusLabel label={intg.status.replace('_', ' ')} tone={tone} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#16834b]" />
+            <h3 className="text-[14px] font-bold text-[#15221b] m-0">Connection security</h3>
+          </div>
+          <StatusLabel label="Protected" tone="success" />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 text-xs">
+          <div className="py-2 flex justify-between border-b border-[#eef2ef]">
+            <span className="text-[#52635a]">Server-side encrypted token vault</span>
+            <strong className="text-[#16834b]">Required</strong>
+          </div>
+          <div className="py-2 flex justify-between border-b border-[#eef2ef]">
+            <span className="text-[#52635a]">Least-privilege OAuth scopes</span>
+            <strong className="text-[#15221b]">Per provider</strong>
+          </div>
+          <div className="py-2 flex justify-between border-b border-[#eef2ef] md:border-b-0">
+            <span className="text-[#52635a]">Webhook HMAC signature verification</span>
+            <strong className="text-[#16834b]">Required</strong>
+          </div>
+          <div className="py-2 flex justify-between">
+            <span className="text-[#52635a]">Zero browser-exposed provider secrets</span>
+            <strong className="text-[#16834b]">Enforced</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

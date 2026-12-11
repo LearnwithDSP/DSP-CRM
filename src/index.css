@@ -1,17 +1,21 @@
 @import "tailwindcss";
 
 :root {
-  --green: #47e802;
-  --green-hover: #3dd100;
-  --green-light: #efffe7;
-  --green-subtle: #e9ffdf;
-  --cream: #f5f2e8;
-  --ink: #10120e;
-  --muted: #73776e;
-  --line: #e7e5dc;
-  --white: #fffefa;
-  --soft: #efffe7;
-  --shadow: 0 6px 24px rgba(20, 24, 14, 0.045);
+  --dsp-green: #16834b;
+  --dsp-green-2: #20a15d;
+  --dsp-green-hover: #116d3e;
+  --dsp-sidebar: #10251a;
+  --dsp-sidebar-box: #1b3627;
+  --dsp-sidebar-line: #294033;
+  --dsp-ink: #15221b;
+  --dsp-muted: #718078;
+  --dsp-line: #e6ece8;
+  --dsp-bg: #f5f8f6;
+  --dsp-white: #ffffff;
+  --dsp-soft: #eaf5ee;
+  --dsp-amber: #a96a12;
+  --dsp-red: #c14b4b;
+  --dsp-shadow: 0 10px 35px rgba(23, 49, 34, 0.06);
 }
 
 * {
@@ -20,10 +24,19 @@
 
 body {
   margin: 0;
-  background-color: var(--cream);
-  color: var(--ink);
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--dsp-bg);
+  color: var(--dsp-ink);
+  font-family: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+.tabular-nums, .font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Custom scrollbars */
@@ -35,9 +48,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d6d3c7;
+  background: #cdd8d1;
   border-radius: 99px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #b5b1a3;
+  background: #a5b7ac;
 }

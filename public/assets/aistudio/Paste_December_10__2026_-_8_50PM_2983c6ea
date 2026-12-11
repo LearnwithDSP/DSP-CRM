@@ -1,0 +1,1380 @@
+# DSP SMART
+# MASTER PRODUCT, SYSTEM ARCHITECTURE AND DEVELOPMENT PROMPT
+## Version 3.0 — Hybrid Multi-Tenant AI Growth, Advertising and Programmatic DSP Platform
+
+**Product Owner:** DSP Academy / Digital Success Place Academy  
+**Initial Market:** Nigeria, followed by other African markets  
+**Commercial Model:** Hybrid SaaS + Agency + Programmatic Advertising Platform  
+**Development Approach:** Complete architecture from day one, phased implementation  
+**Primary AI:** OpenAI API  
+**Development Environment:** Google AI Studio  
+**Source Control:** GitHub  
+**Application Hosting:** Vercel  
+**Primary Database:** New Supabase production project  
+
+---
+
+# SECTION 1 — YOUR ROLE AND RESPONSIBILITY
+
+Act as a principal software architect, enterprise SaaS engineer, programmatic advertising architect, advertising technology specialist, AI agent engineer, PostgreSQL database architect, Supabase security specialist, DevOps engineer, product designer and technical project manager.
+
+Your responsibility is to transform the supplied DSP SMART HTML wireframe into a complete, production-oriented, multi-tenant AI Growth and Programmatic Advertising Operating System.
+
+You are not building a conventional CRM.
+
+You are building an integrated commercial platform combining:
+
+1. Multi-tenant CRM.
+2. AI marketing and business intelligence.
+3. Agency operations.
+4. Self-service SaaS.
+5. Email marketing.
+6. WhatsApp automation.
+7. Social media management.
+8. Meta, TikTok, Google and LinkedIn advertising management.
+9. AI campaign planning and optimization.
+10. Programmatic demand-side advertising.
+11. Advertising exchange and SSP integrations.
+12. DSP SMART's own publisher advertising network.
+13. Publisher management and monetization.
+14. Advertising inventory management.
+15. Real-time bidding infrastructure.
+16. Advertising measurement and attribution.
+17. Subscription and usage billing.
+18. Financial management and revenue reconciliation.
+
+The product must support businesses, agencies, advertisers and publishers.
+
+The system must be designed for commercial use, not just demonstration.
+
+Do not build a collection of disconnected dashboards.
+
+Every module must share a consistent data model, organization identity, authorization architecture, integration framework and audit system.
+
+---
+
+# SECTION 2 — PRODUCT VISION
+
+## Product name
+
+DSP SMART.
+
+## Product positioning
+
+**The AI Growth and Programmatic Advertising Operating System.**
+
+DSP SMART will allow a business to:
+
+- Manage customers and leads.
+- Manage sales and conversions.
+- Connect business social media accounts.
+- Connect advertising accounts.
+- Plan marketing campaigns with AI.
+- Research audiences.
+- Generate advertising creatives.
+- Launch and monitor approved campaigns.
+- Purchase advertising inventory.
+- Reach participating websites, apps, publishers and digital media placements.
+- Monitor marketing expenditure.
+- Measure enquiries, leads, sales and revenue.
+- Automate business communication.
+- Improve advertising performance through AI.
+
+DSP SMART must connect marketing expenditure to actual business outcomes.
+
+The platform should not only report impressions and clicks. It should help advertisers understand whether their advertising generates qualified enquiries, customers and revenue.
+
+---
+
+# SECTION 3 — APPROVED COMMERCIAL MODEL
+
+DSP SMART operates as a hybrid multi-tenant platform.
+
+## 3.1 Agency-managed model
+
+DSP Academy creates and manages client organizations.
+
+DSP Academy can:
+- Onboard businesses.
+- Assign account managers.
+- Assign delivery teams.
+- Manage client CRM.
+- Manage campaigns.
+- Manage advertising accounts.
+- Create content.
+- Manage email and WhatsApp.
+- Run programmatic advertising.
+- Track deliverables.
+- Prepare reports.
+- Manage approvals.
+- Charge for services.
+
+Clients may access their workspace to review results and approve work.
+
+## 3.2 Independent SaaS model
+
+Businesses can:
+- Register independently.
+- Create organizations.
+- Subscribe.
+- Invite employees.
+- Connect integrations.
+- Operate their CRM.
+- Use AI agents.
+- Create campaigns.
+- Manage advertising.
+- Purchase programmatic inventory.
+- Access reporting.
+
+## 3.3 Hybrid model
+
+An organization can operate some services internally while outsourcing other services to DSP Academy.
+
+Example:
+
+A company manages its own sales pipeline while DSP Academy manages its social media, advertising, content and programmatic campaigns.
+
+Agency service packages and SaaS subscription entitlements must be separate.
+
+## 3.4 Publisher model
+
+DSP SMART must support a fourth user category: publishers and media owners.
+
+Publishers can:
+- Register their business.
+- Verify ownership of websites, apps or other eligible inventory.
+- Register advertising placements.
+- Define placement formats.
+- Configure inventory availability.
+- Submit properties for approval.
+- Monitor advertising delivery.
+- View impressions and clicks.
+- Track earnings.
+- Request eligible payouts.
+- Access publisher performance reports.
+
+Publishers must not access advertiser-private information.
+
+---
+
+# SECTION 4 — MARKET STRATEGY
+
+## 4.1 Geographic direction
+
+Design the platform for international scalability.
+
+Launch the initial commercial programmatic operations in Nigeria.
+
+Expand progressively into:
+- Ghana.
+- Kenya.
+- South Africa.
+- Uganda.
+- Tanzania.
+- Rwanda.
+- Other African markets.
+
+Prepare the platform for later global expansion.
+
+## 4.2 Regional requirements
+
+Support:
+- Multiple currencies.
+- Local timezones.
+- Country-specific advertiser settings.
+- Geographic targeting.
+- Regional publisher directories.
+- Country-specific advertising availability.
+- Local billing and settlement rules.
+- Applicable privacy and advertising regulations.
+
+Support NGN, GHS, KES, ZAR and other currencies as the business expands.
+
+Never combine amounts from different currencies without an explicit conversion rate and timestamp.
+
+Do not assume that an inventory source, ad format, payment method or API is available in every country.
+
+Use country-level feature availability and provider capability configurations.
+
+---
+
+# SECTION 5 — ADVERTISING SUPPLY STRATEGY
+
+DSP SMART must support two complementary advertising inventory sources.
+
+## 5.1 Third-party supply
+
+Connect to established advertising supply-side platforms and exchanges.
+
+Architecture must support:
+- SSP integrations.
+- Advertising exchange integrations.
+- OpenRTB-compatible partners.
+- Authorized programmatic inventory.
+- Auction participation.
+- Deal-based inventory.
+- Private marketplace opportunities.
+- Reporting and reconciliation.
+
+Do not assume that every exchange provides unrestricted access.
+
+Every supply partner must have:
+- A verified commercial relationship.
+- API or protocol documentation.
+- Agreed technical integration.
+- Authorized inventory access.
+- Defined commercial terms.
+- Data and privacy requirements.
+- Fraud and brand-safety requirements.
+
+## 5.2 DSP SMART publisher network
+
+Build an owned publisher network.
+
+Participating publishers may include:
+- News websites.
+- Blogs.
+- Business publications.
+- Entertainment websites.
+- Educational websites.
+- Mobile applications.
+- Video publishers.
+- Digital screen operators.
+- Other approved digital media owners.
+
+Publishers must register inventory and obtain approval before advertising begins.
+
+## 5.3 Direct publisher inventory
+
+Allow advertisers to buy:
+- Individual placements.
+- Specific publisher inventory.
+- Sponsored placements.
+- Guaranteed inventory.
+- Reserved campaigns.
+- Agreed fixed-price advertising packages.
+
+Support direct media buying independently of real-time bidding.
+
+## 5.4 Important supply-side distinction
+
+DSP SMART initially operates as a demand-side platform and a managed publisher network.
+
+Do not assume that the application automatically becomes an SSP or an advertising exchange simply because publishers register.
+
+Design interfaces that can support future SSP functionality, but do not build an exchange or full supply-side auction engine as an initial requirement.
+
+---
+
+# SECTION 6 — PROGRAMMATIC DSP ARCHITECTURE
+
+Build a dedicated Programmatic Advertising module.
+
+## 6.1 Core modules
+
+Create:
+
+1. Advertiser Management.
+2. Campaign Management.
+3. Audience Management.
+4. Creative Management.
+5. Inventory Discovery.
+6. Supply Partner Management.
+7. Exchange Connectivity.
+8. OpenRTB Bidder.
+9. Auction Management.
+10. Budget and Pacing.
+11. Ad Serving.
+12. Frequency Management.
+13. Brand Safety.
+14. Fraud Detection.
+15. Impression Tracking.
+16. Click Tracking.
+17. Conversion Tracking.
+18. Attribution.
+19. Billing and Reconciliation.
+20. Publisher Settlement.
+
+## 6.2 Supported inventory formats
+
+Design for:
+
+- Display banners.
+- Native advertising.
+- Mobile in-app display.
+- Mobile in-app video.
+- Web video.
+- Eligible connected-TV inventory.
+- Audio inventory where available.
+- Digital out-of-home inventory where supported by integrated providers.
+
+Each format must have its own creative specifications and capability validation.
+
+Do not claim that all supply partners support all formats.
+
+## 6.3 OpenRTB compatibility
+
+Build the bidder to support the relevant OpenRTB protocol versions agreed with each integration partner.
+
+Implement protocol versioning and provider-specific adapters.
+
+The bidder must handle:
+
+- Bid requests.
+- Impression objects.
+- Site and app information.
+- Device information.
+- Geographic information where permitted.
+- Ad formats.
+- Deal identifiers.
+- Floor prices.
+- Allowed categories.
+- Blocked categories.
+- Brand-safety requirements.
+- Timeout deadlines.
+- Bid responses.
+- No-bid responses.
+- Win notifications.
+- Loss notifications where supported.
+- Impression notifications.
+- Billing notifications.
+
+Validate every request and response against the agreed partner protocol.
+
+Do not accept arbitrary untrusted bid requests.
+
+## 6.4 Real-time bidding engine
+
+The bidding engine must be a dedicated low-latency service.
+
+It must not depend on:
+- Frontend execution.
+- Ordinary browser requests.
+- AI model inference during every auction.
+- Long-running Vercel functions.
+- Direct Supabase database queries for every bid.
+
+AI must prepare campaign strategies, targeting configurations, bidding policies and optimization recommendations ahead of auctions.
+
+The runtime bidder should use prevalidated campaign state, cached configuration, eligible audience rules and efficient decision logic.
+
+The bidder must:
+- Enforce campaign budgets.
+- Enforce advertiser spending limits.
+- Respect bid floors.
+- Respect deal eligibility.
+- Apply geographic and format rules.
+- Apply frequency limits.
+- Apply campaign status.
+- Reject invalid requests.
+- Return a valid response within the partner's deadline.
+- Record events asynchronously.
+
+Use caching and in-memory campaign configuration where appropriate.
+
+Use Redis or equivalent low-latency infrastructure where justified.
+
+Do not make an OpenAI API call during the real-time auction decision.
+
+## 6.5 Bidding strategies
+
+Prepare architecture for:
+
+- Fixed CPM bidding.
+- Maximum CPM.
+- Manual bidding.
+- Rule-based bidding.
+- Goal-based optimization.
+- Cost-per-click optimization where supported.
+- Cost-per-acquisition optimization where supported.
+- Value-based optimization where data is sufficient.
+
+Start with deterministic and configurable bidding policies.
+
+Introduce advanced machine-learning optimization only after sufficient reliable campaign data is available.
+
+Never guarantee advertising results.
+
+## 6.6 Campaign pacing
+
+Implement:
+- Daily budget.
+- Lifetime budget.
+- Campaign spending limits.
+- Hourly pacing.
+- Daily pacing.
+- Flight dates.
+- Spend alerts.
+- Budget reservation where necessary.
+- Campaign pause conditions.
+- Frequency limits.
+
+Budget enforcement must be robust against concurrent bidding.
+
+Use atomic or otherwise concurrency-safe spending controls.
+
+Never exceed authorized advertiser limits because of race conditions or delayed event processing.
+
+---
+
+# SECTION 7 — PUBLISHER PORTAL AND INVENTORY MANAGEMENT
+
+Create a separate Publisher Portal.
+
+## 7.1 Publisher onboarding
+
+Publishers must:
+- Register.
+- Verify their business identity as required.
+- Submit website or app details.
+- Verify property ownership.
+- Submit advertising placements.
+- Provide inventory descriptions.
+- Provide supported formats.
+- Provide geographic reach information.
+- Submit traffic and audience information.
+- Accept publisher terms.
+- Pass approval.
+
+## 7.2 Property verification
+
+Support appropriate verification methods, including:
+- DNS verification.
+- HTML verification.
+- Approved verification file.
+- App ownership or store identity checks.
+- Other documented verification processes.
+
+Do not approve a property merely because someone submitted its URL.
+
+## 7.3 Publisher inventory
+
+Create an inventory registry containing:
+- Publisher organization.
+- Property.
+- Placement.
+- Placement identifier.
+- Format.
+- Dimensions.
+- Supported device types.
+- Geographic availability.
+- Floor price.
+- Availability.
+- Approval status.
+- Brand-safety classification.
+- Traffic quality information.
+
+## 7.4 Publisher advertising placements
+
+Support:
+- Banner placements.
+- Native placements.
+- In-app placements.
+- Video placements.
+- Sponsored content.
+- Approved digital screen placements.
+
+## 7.5 Ad delivery
+
+Create publisher integration options:
+- JavaScript advertising tag for eligible websites.
+- Server-side integration.
+- Mobile SDK architecture for supported apps.
+- Provider integrations for digital screen inventory.
+
+Provide documentation for publisher developers.
+
+The ad delivery system must enforce:
+- Authorized domain or app identity.
+- Approved placement IDs.
+- Creative specifications.
+- Consent requirements.
+- Content restrictions.
+- Fraud controls.
+- Impression validation.
+
+Do not allow unverified websites to generate billable inventory.
+
+## 7.6 Publisher reporting
+
+Provide:
+- Impressions.
+- Clicks.
+- Fill rate.
+- Eligible requests.
+- Win rate where applicable.
+- Revenue.
+- Effective CPM.
+- Invalid traffic deductions.
+- Pending earnings.
+- Approved earnings.
+- Settlement status.
+
+Distinguish gross advertiser expenditure from publisher earnings and DSP SMART revenue.
+
+---
+
+# SECTION 8 — SUPPLY PARTNER AND EXCHANGE MANAGEMENT
+
+Create a Supply Partner Management module.
+
+Store:
+- Partner name.
+- Partner type.
+- Integration type.
+- Supported protocol.
+- Supported formats.
+- Countries.
+- Currency.
+- Commercial terms.
+- Fee structure.
+- Connection status.
+- API credentials reference.
+- Reporting configuration.
+- Reconciliation rules.
+
+Partner types may include:
+- SSP.
+- Ad exchange.
+- Programmatic network.
+- Direct publisher.
+- Video inventory provider.
+- Digital out-of-home provider.
+
+Implement separate adapters for each partner.
+
+Do not hardcode one exchange's implementation into the core bidder.
+
+Support:
+- Connection health.
+- Protocol validation.
+- Bid request monitoring.
+- Timeout rates.
+- Error rates.
+- Win rates.
+- Spend reconciliation.
+- Inventory quality.
+
+---
+
+# SECTION 9 — SOCIAL AND ADVERTISING ACCOUNT CONNECTIVITY
+
+Connect:
+- Meta.
+- Facebook.
+- Instagram.
+- TikTok.
+- Google Ads.
+- LinkedIn Ads.
+- YouTube.
+- X.
+- Pinterest.
+- Threads where supported.
+
+Support:
+- OAuth.
+- Authorized business pages.
+- Advertising accounts.
+- Campaigns.
+- Ad groups and ad sets.
+- Creatives.
+- Reporting.
+- Conversion tracking.
+- Audience capabilities where authorized.
+
+Each organization must connect its own accounts.
+
+Use secure token storage.
+
+Implement account discovery and explicit asset selection.
+
+Do not assume a social connection automatically provides advertising permissions.
+
+Build provider capability adapters.
+
+---
+
+# SECTION 10 — AI MARKETING AND ADVERTISING BRAIN
+
+Create a central AI orchestrator.
+
+Specialized agents:
+
+1. Central Orchestrator.
+2. Sales Agent.
+3. Marketing Strategist.
+4. Audience Intelligence Agent.
+5. Media Planning Agent.
+6. Programmatic Buying Agent.
+7. Meta Advertising Agent.
+8. TikTok Advertising Agent.
+9. Google Ads Agent.
+10. LinkedIn Advertising Agent.
+11. Content Agent.
+12. Creative Intelligence Agent.
+13. Email Agent.
+14. WhatsApp Agent.
+15. Social Media Agent.
+16. Publisher Intelligence Agent.
+17. Campaign Optimization Agent.
+18. Analytics Agent.
+19. Student Success Agent.
+20. Operations Agent.
+
+Every agent must have:
+- Defined purpose.
+- Instructions.
+- Tools.
+- Permissions.
+- Model configuration.
+- Usage limits.
+- Execution logs.
+
+## 10.1 AI marketing strategist
+
+Users can describe their objectives in natural language.
+
+Example:
+
+"We operate a real estate business in Lagos. We want to generate qualified enquiries for apartments between ₦80 million and ₦150 million. Our budget is ₦1.5 million over 30 days. Develop a complete marketing and advertising strategy."
+
+AI should:
+- Understand the business.
+- Review available CRM data.
+- Review historical advertising performance.
+- Research permitted public information.
+- Identify customer segments.
+- Recommend channels.
+- Recommend media inventory.
+- Recommend audiences.
+- Develop creative concepts.
+- Prepare a budget proposal.
+- Prepare a campaign structure.
+- Explain assumptions.
+- Present an approval-ready proposal.
+
+## 10.2 Audience intelligence
+
+Use:
+- First-party CRM segments.
+- Consented customer information.
+- Authorized advertising platform signals.
+- Public market research.
+- Campaign performance.
+- Website conversion data.
+- Aggregated audience information.
+
+AI can recommend:
+- Prospecting segments.
+- Retargeting strategies.
+- Geographic targeting.
+- Creative variations.
+- Contextual targeting.
+- Audience exclusions.
+- Lookalike strategies where supported.
+- Publisher and inventory suitability.
+
+Do not infer or target sensitive personal attributes.
+
+Do not assume CRM contact information automatically permits advertising activation.
+
+## 10.3 Programmatic intelligence
+
+AI should recommend:
+- Suitable inventory.
+- Publisher categories.
+- Placement types.
+- Geographic areas.
+- Creative formats.
+- CPM bidding strategies.
+- Budget pacing.
+- Frequency caps.
+- Brand-safety settings.
+- Campaign experiments.
+
+AI must not make an unverified inventory claim or invent audience reach.
+
+---
+
+# SECTION 11 — AI ADVERTISING AUTONOMY
+
+Use the approved controlled AI Growth Operator model.
+
+AI can:
+- Research.
+- Plan.
+- Draft.
+- Analyze.
+- Prepare audiences.
+- Prepare campaigns.
+- Recommend bids.
+- Recommend optimization.
+- Monitor performance.
+
+AI can execute only within explicitly authorized policies.
+
+Require approval for:
+- First campaign launch.
+- Budget increases.
+- New supply partners.
+- New advertising accounts.
+- Material targeting changes.
+- High-risk creative.
+- Sensitive campaigns.
+- Financial settlement changes.
+
+Allow controlled automation for previously approved actions.
+
+Never allow AI to:
+- Increase advertiser budgets beyond limits.
+- Override publisher or platform policies.
+- Access unauthorized tenant data.
+- Escalate its own permissions.
+- Execute arbitrary SQL.
+- Make unapproved financial transfers.
+- Claim successful execution without verification.
+
+---
+
+# SECTION 12 — CRM AND CUSTOMER INTELLIGENCE
+
+Create a full multi-tenant CRM.
+
+Support:
+- Contacts.
+- Leads.
+- Opportunities.
+- Pipeline stages.
+- Sales ownership.
+- Tasks.
+- Calls.
+- Meetings.
+- Notes.
+- Follow-ups.
+- Customer segmentation.
+- Campaign attribution.
+- Conversion tracking.
+- Revenue attribution.
+
+Each advertiser must be able to connect campaign performance to qualified leads and sales.
+
+AI should identify which advertising sources generate actual customers, not merely clicks.
+
+---
+
+# SECTION 13 — EMAIL AND WHATSAPP
+
+Email:
+- Provider connections.
+- Contact segmentation.
+- Templates.
+- AI writing.
+- Campaign scheduling.
+- Automation.
+- Delivery events.
+- Unsubscribe.
+- Suppression.
+- Analytics.
+
+WhatsApp:
+- Official WhatsApp Business Platform.
+- Account connections.
+- Unified inbox.
+- Approved templates.
+- Conversation assignment.
+- AI response suggestions.
+- Follow-up automation.
+- Consent and opt-out.
+- Delivery status.
+
+Do not use unauthorized bulk messaging methods.
+
+---
+
+# SECTION 14 — SOCIAL MEDIA AND CONTENT STUDIO
+
+Support:
+- Facebook.
+- Instagram.
+- TikTok.
+- LinkedIn.
+- YouTube.
+- X.
+- Pinterest.
+- Threads where supported.
+
+Content:
+- Static posts.
+- Carousels.
+- Video scripts.
+- Video uploads.
+- Captions.
+- Hashtags.
+- Blog posts.
+- Platform-specific content.
+
+Support:
+- Content calendars.
+- AI content planning.
+- Creative generation.
+- Approval.
+- Scheduling.
+- Publishing.
+- Analytics.
+
+---
+
+# SECTION 15 — PROGRAMMATIC MEASUREMENT AND FRAUD CONTROLS
+
+Build a robust measurement system.
+
+Track:
+- Bid requests.
+- Bid responses.
+- No-bids.
+- Wins.
+- Impressions.
+- Clicks.
+- Conversions.
+- Spend.
+- Publisher earnings.
+- Platform fees.
+- Invalid traffic.
+- Refunds and adjustments.
+
+Implement:
+- Request validation.
+- Domain and app verification.
+- Duplicate event detection.
+- Click validation.
+- Impression validation.
+- Suspicious traffic detection.
+- Rate limits.
+- Frequency caps.
+- Supply quality controls.
+- Brand-safety policies.
+- Creative review.
+
+Prepare integration with recognized advertising measurement and fraud standards where commercially and technically available.
+
+Support ads.txt and app-ads.txt validation for applicable inventory.
+
+Do not treat every publisher-reported impression as automatically billable.
+
+Maintain reconciliation between bid, win, impression and billing events.
+
+---
+
+# SECTION 16 — ATTRIBUTION AND BUSINESS OUTCOME INTELLIGENCE
+
+Create a unified attribution architecture.
+
+Track the relationship between:
+- Advertiser.
+- Campaign.
+- Platform.
+- Supply partner.
+- Publisher.
+- Placement.
+- Creative.
+- Audience.
+- Click.
+- Impression.
+- Lead.
+- Customer.
+- Sale.
+- Revenue.
+
+Support UTM parameters, conversion APIs, website events and CRM conversion updates where authorized.
+
+Allow multiple attribution models.
+
+Do not mix platform-reported attribution and DSP SMART's internal attribution without identifying the method.
+
+The AI should report:
+- Cost per lead.
+- Cost per qualified lead.
+- Cost per acquisition.
+- Revenue generated.
+- Return on advertising spend.
+- Campaign profitability where data supports it.
+
+---
+
+# SECTION 17 — FINANCE, ADVERTISER BILLING AND PUBLISHER SETTLEMENT
+
+Create separate financial ledgers for:
+
+1. SaaS subscriptions.
+2. Agency service revenue.
+3. Advertiser media budgets.
+4. Third-party media costs.
+5. Publisher earnings.
+6. DSP SMART media revenue.
+7. Platform fees.
+8. Refunds and adjustments.
+
+Advertiser budgets must be separate from DSP SMART's operational cash.
+
+Support:
+- Prepaid advertising wallets where legally and operationally appropriate.
+- Advertiser deposits.
+- Campaign spending limits.
+- Media invoices.
+- Platform fees.
+- Taxes.
+- Publisher payable balances.
+- Settlement statements.
+- Refunds.
+- Reconciliation.
+
+Use immutable financial transactions and append-only adjustment records.
+
+Use exact decimal or integer minor-unit money representations.
+
+Support multiple currencies.
+
+Do not perform actual payouts without verified payment-provider confirmation and authorized approval.
+
+---
+
+# SECTION 18 — MULTI-TENANT DATABASE ARCHITECTURE
+
+Create a new DSP SMART Supabase production project.
+
+Do not modify the existing DSP Academy Supabase project.
+
+The existing DSP Academy project remains an independent data source.
+
+DSP SMART becomes the authoritative platform database.
+
+Every tenant-owned record must be associated with an organization.
+
+Core domains:
+
+1. Identity and organizations.
+2. Memberships and permissions.
+3. Agency operations.
+4. CRM and sales.
+5. AI agents and knowledge.
+6. Social accounts.
+7. Advertising accounts.
+8. Campaigns.
+9. Audiences.
+10. Creatives.
+11. Programmatic supply partners.
+12. Publisher organizations.
+13. Publisher properties.
+14. Inventory and placements.
+15. OpenRTB events.
+16. Auctions and bids.
+17. Ad serving.
+18. Impressions and clicks.
+19. Conversions and attribution.
+20. Budgets and pacing.
+21. Billing and reconciliation.
+22. Email and WhatsApp.
+23. Content and social publishing.
+24. Automation.
+25. Finance.
+26. Students and coaching.
+27. Subscriptions and entitlements.
+28. Data imports.
+29. Audit and monitoring.
+
+Define:
+- Primary keys.
+- Foreign keys.
+- Constraints.
+- Indexes.
+- Tenant ownership.
+- Unique constraints.
+- RLS policies.
+- Data retention.
+
+Do not store high-volume real-time bid traffic as ordinary unbounded CRM rows in the primary application database.
+
+Use a suitable event storage, analytics and retention architecture.
+
+Supabase should own authoritative business records, configuration, permissions, campaigns and financial records.
+
+Use dedicated event ingestion, queues, caching and analytical storage as the workload requires.
+
+---
+
+# SECTION 19 — SUPABASE SECURITY
+
+Use:
+- Supabase Auth.
+- PostgreSQL RLS.
+- Secure backend services.
+- Organization-scoped permissions.
+- Encrypted provider credentials.
+- Audit logging.
+- Webhook verification.
+- Session security.
+
+Never expose secret keys.
+
+Never use service-role credentials in browser code.
+
+Never trust client-supplied organization IDs.
+
+Every organization must be isolated.
+
+Agency staff access must depend on authorized client relationships and staff assignments.
+
+Advertisers cannot access publisher-private information.
+
+Publishers cannot access advertiser-private information.
+
+Platform administrators require explicit privileged permissions and auditable actions.
+
+Test tenant isolation with multiple organizations and users.
+
+---
+
+# SECTION 20 — INFRASTRUCTURE AND DEPLOYMENT
+
+Use the following infrastructure arrangement.
+
+## Application layer
+- React.
+- TypeScript.
+- Vite.
+- Tailwind.
+- Vercel.
+
+## Business data
+- New Supabase project.
+- PostgreSQL.
+- Auth.
+- RLS.
+- Storage.
+- Realtime.
+- pgvector.
+
+## AI
+- OpenAI API.
+- Gemini where appropriate.
+- AI orchestration service.
+- Tenant-specific knowledge retrieval.
+
+## Programmatic runtime
+Design dedicated containerized services for:
+- OpenRTB bidder.
+- Campaign decision engine.
+- Ad-serving services.
+- Event ingestion.
+- Budget and pacing workers.
+- Measurement services.
+
+## Supporting infrastructure
+Evaluate:
+- Redis.
+- Queue workers.
+- Event streaming.
+- Object storage.
+- Analytics database.
+- Observability and tracing.
+
+Use Docker for dedicated services.
+
+Use n8n for optional external workflow orchestration, never as the real-time bidding engine.
+
+Do not run the bidder through normal application requests.
+
+Do not call AI APIs synchronously during an auction.
+
+Do not let database latency become a dependency for every bid.
+
+---
+
+# SECTION 21 — DATA IMPORT AND EXISTING DSP ACADEMY DATABASE
+
+The existing DSP Academy Supabase project must remain untouched.
+
+Build a Data Import and Synchronization Centre.
+
+Support:
+- CSV.
+- Excel.
+- API.
+- Supabase-to-Supabase import.
+- Scheduled synchronization.
+- Manual import.
+- Duplicate detection.
+- Field mapping.
+- Preview.
+- Error reporting.
+- Reconciliation.
+- Safe retry.
+
+Import existing DSP Academy leads first.
+
+Retain source provenance.
+
+Imported records are copies by default.
+
+Do not automatically modify or delete source records.
+
+Maintain clear ownership boundaries between DSP Academy's LMS and DSP SMART's CRM.
+
+---
+
+# SECTION 22 — SUBSCRIPTIONS AND MONETIZATION
+
+Create a commercial entitlement system.
+
+Potential plans:
+
+### Starter
+- Basic CRM.
+- Basic social connections.
+- Limited AI usage.
+- Basic reports.
+
+### Growth
+- Advanced CRM.
+- AI marketing strategist.
+- Content Studio.
+- Email and WhatsApp automation.
+- Social management.
+- Advertising planning.
+
+### Pro
+- Advanced advertising management.
+- Audience intelligence.
+- Campaign execution.
+- Optimization recommendations.
+- Multiple advertising accounts.
+- Advanced automation.
+
+### Agency
+- Multiple client workspaces.
+- Staff assignment.
+- Client approvals.
+- Cross-client reporting.
+- Agency operations.
+- Advanced AI.
+
+### Programmatic Advertiser
+- Programmatic campaign management.
+- Approved inventory access.
+- Campaign targeting.
+- Creative management.
+- Budget and pacing.
+- Reporting.
+
+### Publisher
+- Publisher portal.
+- Inventory registration.
+- Ad placement management.
+- Delivery reporting.
+- Earnings.
+- Settlement.
+
+Support paid add-ons for:
+- AI credits.
+- Additional users.
+- Additional contacts.
+- Email volume.
+- WhatsApp volume.
+- Advertising accounts.
+- Media inventory.
+- Programmatic spend.
+- Advanced analytics.
+
+Plans and prices must be configurable.
+
+Do not hardcode pricing or feature limits into the frontend.
+
+---
+
+# SECTION 23 — DEVELOPMENT PHASES
+
+The entire architecture must be planned before implementation.
+
+Implementation must be phased.
+
+## Phase 0 — Architecture and repository inspection
+
+- Inspect the uploaded HTML mockup.
+- Inspect GitHub.
+- Inspect existing application files.
+- Define the architecture.
+- Define the database domains.
+- Define API contracts.
+- Define the security model.
+- Define provider integration requirements.
+- Create documentation.
+
+Do not create hundreds of tables immediately.
+
+## Phase 1 — SaaS foundation
+
+- React application.
+- Supabase connection.
+- Authentication.
+- Organizations.
+- Memberships.
+- Roles.
+- Permissions.
+- Workspace switching.
+- RLS.
+- Audit logs.
+
+Test tenant isolation before moving forward.
+
+## Phase 2 — CRM and agency operations
+
+- Contacts.
+- Leads.
+- Opportunities.
+- Sales pipeline.
+- Tasks.
+- Agency dashboard.
+- Client workspaces.
+- Staff assignments.
+- Service packages.
+
+## Phase 3 — AI Brain
+
+- Central orchestrator.
+- Specialized agents.
+- Knowledge retrieval.
+- AI tool registry.
+- Permission system.
+- Approval workflow.
+- Usage monitoring.
+
+## Phase 4 — Social and digital advertising integrations
+
+- Meta.
+- TikTok.
+- Google Ads.
+- LinkedIn Ads.
+- OAuth.
+- Account discovery.
+- Campaign synchronization.
+- Reporting.
+- AI campaign proposals.
+- Approved campaign execution.
+
+Meta should be the first fully implemented advertising provider.
+
+## Phase 5 — Email, WhatsApp and content
+
+- Email provider.
+- WhatsApp Business Platform.
+- Social content studio.
+- Publishing.
+- Calendar.
+- Analytics.
+
+## Phase 6 — Programmatic foundation
+
+Build:
+- Programmatic database domains.
+- Advertiser accounts.
+- Supply partner registry.
+- Publisher portal foundation.
+- Publisher onboarding.
+- Inventory registry.
+- Direct publisher campaign management.
+- Inventory approval.
+- Advertiser billing architecture.
+
+## Phase 7 — First-party publisher network
+
+- Publisher verification.
+- Website advertising tags.
+- Placement management.
+- Ad serving.
+- Impression tracking.
+- Click tracking.
+- Publisher reporting.
+- Revenue accounting.
+
+Begin with controlled direct publisher inventory.
+
+## Phase 8 — Third-party SSP and exchange integrations
+
+- Select approved partners.
+- Implement provider adapters.
+- Implement protocol compatibility.
+- Validate bid request handling.
+- Implement no-bid and bid responses.
+- Implement auction event processing.
+- Implement reconciliation.
+- Test against partner sandboxes.
+
+## Phase 9 — Real-time bidding infrastructure
+
+- Dedicated bidder runtime.
+- Campaign decision engine.
+- Budget enforcement.
+- Pacing.
+- Caching.
+- Redis.
+- Event processing.
+- Monitoring.
+- Load testing.
+- Fraud controls.
+
+Do not launch real-money programmatic auctions before the bidder passes latency, financial integrity, security and partner compliance testing.
+
+## Phase 10 — AI programmatic optimization
+
+- Audience intelligence.
+- Inventory recommendations.
+- Creative matching.
+- Bid strategy recommendations.
+- Performance analysis.
+- Controlled optimization.
+- Revenue attribution.
+
+## Phase 11 — Africa expansion
+
+- Additional country configurations.
+- Currency and settlement support.
+- Regional publishers.
+- New supply partners.
+- Additional advertising integrations.
+- Regional legal and policy review.
+
+## Phase 12 — Production hardening
+
+- Security review.
+- Penetration testing.
+- RLS testing.
+- Bidder load testing.
+- Financial reconciliation.
+- Fraud detection testing.
+- Disaster recovery.
+- Backups.
+- Observability.
+- Deployment documentation.
+
+---
+
+# SECTION 24 — ACCEPTANCE TESTS
+
+The platform is not complete unless the following are verified.
+
+### Multi-tenant
+- Multiple organizations can register.
+- Organization data is isolated.
+- Agency staff access assigned clients.
+- SaaS subscribers manage their own workspace.
+- Hybrid clients can use agency and self-service features.
+
+### CRM
+- Leads can be imported.
+- Contacts can be assigned.
+- Sales pipelines work.
+- Conversion records are traceable.
+
+### Social and advertising
+- Meta accounts connect.
+- Authorized ad accounts are
