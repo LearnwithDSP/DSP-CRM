@@ -324,7 +324,7 @@ export function registerMetaOAuthRoutes(
       if (!orgId || orgId === 'all' || !/^[0-9a-f-]{36}$/i.test(orgId)) {
         return res.status(400).json({ error: 'Select a valid workspace.' });
       }
-      if (!/^\\d{5,30}$/.test(accountId)) return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
+      if (!/^\d{5,30}$/.test(accountId)) return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
       const { data: connection, error } = await serviceDb.from('integration_connections')
         .select('id').eq('organization_id', orgId).eq('provider_key', 'meta_ads').maybeSingle();
