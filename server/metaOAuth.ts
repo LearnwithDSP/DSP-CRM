@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Express, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../src/types/dspSmart.ts';
-import { storeMetaAccessToken } from './metaVault.ts';
+import { getMetaAccessToken, storeMetaAccessToken } from './metaVault.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string) => Promise<boolean>;
@@ -258,4 +258,100 @@ export function registerMetaOAuthRoutes(
       return finish('error', 'callback_failed');
     }
   });
+  // List only the Meta ad accounts the authorised user can access.
+  app.get('/api/integrations/meta/ad-accounts', requireAuth, async (req: any, res, next) => {
+    try {
+      if (!serviceDb) return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
+      const orgId = String(req.query.organizationId || req.headers['x-organization-id'] || '');
+      if (!orgId || orgId === 'all' || !/^[0-9a-f-]{36}$/i.test(orgId)) {
+        return res.status(400).json({ error: 'Select a valid workspace.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const { data: connection, error } = await serviceDb.from('integration_connections')
+        .select('id, external_account_id, status')
+        .eq('organization_id', orgId).eq('provider_key', 'meta_ads')
+        .maybeSingle();
+      if (error || !connection || !['connected', 'needs_setup'].includes(connection.status)) {
+        return res.status(409).json({ error: 'Connect a Meta account before selecting an ad account.' });
+      }
+      const accessToken = await getMetaAccessToken(serviceDb, connection.id);
+      const appSecret = requiredEnv('META_APP_SECRET');
+      const version = graphVersion();
+      const proof = crypto.createHmac('sha256', appSecret).update(accessToken).digest('hex');
+      const url = new URL(`https://graph.facebook.com/${version}/me/adaccounts`);
+      url.searchParams.set('fields', 'id,account_id,name,currency,timezone_name,account_status');
+      url.searchParams.set('limit', '100');
+      url.searchParams.set('access_token', accessToken);
+      url.searchParams.set('appsecret_proof', proof);
+      const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      const payload = await response.json() as {
+        data?: Array<{ id?: string; account_id?: string; name?: string; currency?: string; timezone_name?: string; account_status?: number }>;
+      };
+      if (!response.ok || !Array.isArray(payload.data)) {
+        return res.status(502).json({ error: 'Meta could not return ad accounts for this connection.' });
+      }
+      const accounts = payload.data
+        .filter((account) => account.id && (account.account_id || account.id.startsWith('act_')))
+        .map((account) => ({
+          accountId: String(account.account_id || account.id!.replace(/^act_/, '')),
+          name: String(account.name || account.account_id || account.id),
+          currency: account.currency || null,
+          timezone: account.timezone_name || null,
+          status: typeof account.account_status === 'number' ? account.account_status : null,
+          selected: String(account.account_id || account.id!.replace(/^act_/, '')) === connection.external_account_id,
+        }));
+      return res.json({ accounts });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Validate the selected account against Meta itself before saving it to this tenant's integration.
+  app.post('/api/integrations/meta/ad-accounts/select', requireAuth, async (req: any, res, next) => {
+    try {
+      if (!serviceDb) return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      const accountId = String(req.body?.accountId || '');
+      if (!orgId || orgId === 'all' || !/^[0-9a-f-]{36}$/i.test(orgId)) {
+        return res.status(400).json({ error: 'Select a valid workspace.' });
+      }
+      if (!/^\\d{5,30}$/.test(accountId)) return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const { data: connection, error } = await serviceDb.from('integration_connections')
+        .select('id').eq('organization_id', orgId).eq('provider_key', 'meta_ads').maybeSingle();
+      if (error || !connection) return res.status(409).json({ error: 'Connect a Meta account first.' });
+
+      const accessToken = await getMetaAccessToken(serviceDb, connection.id);
+      const appSecret = requiredEnv('META_APP_SECRET');
+      const version = graphVersion();
+      const proof = crypto.createHmac('sha256', appSecret).update(accessToken).digest('hex');
+      const url = new URL(`https://graph.facebook.com/${version}/act_${accountId}`);
+      url.searchParams.set('fields', 'id,account_id,name,currency,timezone_name,account_status');
+      url.searchParams.set('access_token', accessToken);
+      url.searchParams.set('appsecret_proof', proof);
+      const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      const account = await response.json() as {
+        id?: string; account_id?: string; name?: string; currency?: string; timezone_name?: string;
+      };
+      if (!response.ok || !account.id || String(account.account_id || account.id.replace(/^act_/, '')) !== accountId) {
+        return res.status(403).json({ error: 'This ad account is not accessible with the authorised Meta connection.' });
+      }
+
+      const label = String(account.name || accountId).slice(0, 160);
+      const { error: updateError } = await serviceDb.from('integration_connections').update({
+        external_account_id: accountId,
+        account_label: label,
+        status: 'connected',
+        error_detail: null,
+      }).eq('id', connection.id).eq('organization_id', orgId);
+      if (updateError) return res.status(500).json({ error: 'Unable to save the selected Meta ad account.' });
+      return res.json({
+        selected: true,
+        account: { accountId, name: label, currency: account.currency || null, timezone: account.timezone_name || null },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
 }
