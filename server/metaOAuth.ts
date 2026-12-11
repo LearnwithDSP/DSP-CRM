@@ -300,7 +300,7 @@ export function registerMetaOAuthRoutes(
         return res.status(502).json({ error: 'Meta could not return ad accounts for this connection.' });
       }
       const accounts = payload.data
-        .filter((account) => account.id && (account.account_id || account.id.startsWith('act_')))
+        .filter((account) => account.id && (account.account_id || account.id.startsWith('act_')) && account.account_status === 1)
         .map((account) => ({
           accountId: String(account.account_id || account.id!.replace(/^act_/, '')),
           name: String(account.name || account.account_id || account.id),
