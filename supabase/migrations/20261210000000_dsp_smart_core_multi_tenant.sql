@@ -202,6 +202,24 @@ CREATE TABLE IF NOT EXISTS public.contacts (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- If public.contacts already existed (e.g., from legacy schema), add missing multi-tenant columns non-destructively
+ALTER TABLE public.contacts
+  ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS first_name TEXT,
+  ADD COLUMN IF NOT EXISTS last_name TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS position TEXT,
+  ADD COLUMN IF NOT EXISTS country TEXT DEFAULT 'Nigeria',
+  ADD COLUMN IF NOT EXISTS city TEXT,
+  ADD COLUMN IF NOT EXISTS lead_source TEXT DEFAULT 'Website',
+  ADD COLUMN IF NOT EXISTS assigned_owner_id UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS consent_status TEXT DEFAULT 'opted_in',
+  ADD COLUMN IF NOT EXISTS notes TEXT,
+  ADD COLUMN IF NOT EXISTS source_system TEXT,
+  ADD COLUMN IF NOT EXISTS source_table TEXT,
+  ADD COLUMN IF NOT EXISTS source_record_id TEXT,
+  ADD COLUMN IF NOT EXISTS import_job_id UUID,
+  ADD COLUMN IF NOT EXISTS imported_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS idx_contacts_org ON public.contacts(organization_id);
 CREATE INDEX IF NOT EXISTS idx_contacts_org_email ON public.contacts(organization_id, lower(email));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_source_provenance
@@ -245,6 +263,24 @@ CREATE TABLE IF NOT EXISTS public.opportunities (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- If public.opportunities already existed (e.g., from legacy schema), add missing multi-tenant columns non-destructively
+ALTER TABLE public.opportunities
+  ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS interested_product TEXT,
+  ADD COLUMN IF NOT EXISTS lead_source TEXT DEFAULT 'Website',
+  ADD COLUMN IF NOT EXISTS campaign_attribution TEXT,
+  ADD COLUMN IF NOT EXISTS qualification_status TEXT DEFAULT 'pending',
+  ADD COLUMN IF NOT EXISTS stage_name TEXT DEFAULT 'New Lead',
+  ADD COLUMN IF NOT EXISTS next_follow_up TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS estimated_value_minor BIGINT DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'NGN',
+  ADD COLUMN IF NOT EXISTS objections TEXT,
+  ADD COLUMN IF NOT EXISTS notes TEXT,
+  ADD COLUMN IF NOT EXISTS source_system TEXT,
+  ADD COLUMN IF NOT EXISTS source_table TEXT,
+  ADD COLUMN IF NOT EXISTS source_record_id TEXT,
+  ADD COLUMN IF NOT EXISTS import_job_id UUID;
 
 CREATE INDEX IF NOT EXISTS idx_opportunities_org_stage ON public.opportunities(organization_id, stage_name);
 

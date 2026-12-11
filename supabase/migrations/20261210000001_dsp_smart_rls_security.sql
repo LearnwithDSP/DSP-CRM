@@ -126,75 +126,110 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_events ENABLE ROW LEVEL SECURITY;
 
 -- User profile policies (users can view/edit their own profile, never escalate is_platform_super_admin)
+DROP POLICY IF EXISTS "Users read own profile or shared org members" ON public.user_profiles;
 CREATE POLICY "Users read own profile or shared org members" ON public.user_profiles
   FOR SELECT TO authenticated
   USING (id = auth.uid() OR public.is_platform_admin());
 
+DROP POLICY IF EXISTS "Users update own profile safely" ON public.user_profiles;
 CREATE POLICY "Users update own profile safely" ON public.user_profiles
   FOR UPDATE TO authenticated
   USING (id = auth.uid())
   WITH CHECK (id = auth.uid() AND is_platform_super_admin = (SELECT up.is_platform_super_admin FROM public.user_profiles up WHERE up.id = auth.uid()));
 
 -- Organizations
+DROP POLICY IF EXISTS "Users read accessible organizations" ON public.organizations;
 CREATE POLICY "Users read accessible organizations" ON public.organizations
   FOR SELECT TO authenticated
   USING (public.can_access_org(id));
 
+DROP POLICY IF EXISTS "Admins update accessible organizations" ON public.organizations;
 CREATE POLICY "Admins update accessible organizations" ON public.organizations
   FOR UPDATE TO authenticated
   USING (public.has_org_permission(id, 'org.manage'))
   WITH CHECK (public.has_org_permission(id, 'org.manage'));
 
 -- Organization Members & Roles
+DROP POLICY IF EXISTS "Members read org memberships" ON public.organization_members;
 CREATE POLICY "Members read org memberships" ON public.organization_members
   FOR SELECT TO authenticated
   USING (public.can_access_org(organization_id));
 
+DROP POLICY IF EXISTS "Admins manage org memberships" ON public.organization_members;
 CREATE POLICY "Admins manage org memberships" ON public.organization_members
   FOR ALL TO authenticated
   USING (public.has_org_permission(organization_id, 'team.manage'))
   WITH CHECK (public.has_org_permission(organization_id, 'team.manage'));
 
 -- Standard tenant-isolated policy macro applied to core operational tables
+DROP POLICY IF EXISTS "Tenant select contacts" ON public.contacts;
 CREATE POLICY "Tenant select contacts" ON public.contacts FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant insert contacts" ON public.contacts;
 CREATE POLICY "Tenant insert contacts" ON public.contacts FOR INSERT TO authenticated WITH CHECK (public.has_org_permission(organization_id, 'crm.write'));
+DROP POLICY IF EXISTS "Tenant update contacts" ON public.contacts;
 CREATE POLICY "Tenant update contacts" ON public.contacts FOR UPDATE TO authenticated USING (public.has_org_permission(organization_id, 'crm.write')) WITH CHECK (public.has_org_permission(organization_id, 'crm.write'));
 
+DROP POLICY IF EXISTS "Tenant select opportunities" ON public.opportunities;
 CREATE POLICY "Tenant select opportunities" ON public.opportunities FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant insert opportunities" ON public.opportunities;
 CREATE POLICY "Tenant insert opportunities" ON public.opportunities FOR INSERT TO authenticated WITH CHECK (public.has_org_permission(organization_id, 'crm.write'));
+DROP POLICY IF EXISTS "Tenant update opportunities" ON public.opportunities;
 CREATE POLICY "Tenant update opportunities" ON public.opportunities FOR UPDATE TO authenticated USING (public.has_org_permission(organization_id, 'crm.write')) WITH CHECK (public.has_org_permission(organization_id, 'crm.write'));
 
+DROP POLICY IF EXISTS "Tenant select activities" ON public.crm_activities;
 CREATE POLICY "Tenant select activities" ON public.crm_activities FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant insert activities" ON public.crm_activities;
 CREATE POLICY "Tenant insert activities" ON public.crm_activities FOR INSERT TO authenticated WITH CHECK (public.has_org_permission(organization_id, 'crm.write'));
 
+DROP POLICY IF EXISTS "Tenant select tasks_approvals" ON public.tasks_and_approvals;
 CREATE POLICY "Tenant select tasks_approvals" ON public.tasks_and_approvals FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant modify tasks_approvals" ON public.tasks_and_approvals;
 CREATE POLICY "Tenant modify tasks_approvals" ON public.tasks_and_approvals FOR ALL TO authenticated USING (public.can_access_org(organization_id)) WITH CHECK (public.can_access_org(organization_id));
 
+DROP POLICY IF EXISTS "Tenant select ai_executions" ON public.ai_tool_executions;
 CREATE POLICY "Tenant select ai_executions" ON public.ai_tool_executions FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant insert ai_executions" ON public.ai_tool_executions;
 CREATE POLICY "Tenant insert ai_executions" ON public.ai_tool_executions FOR INSERT TO authenticated WITH CHECK (public.can_access_org(organization_id));
 
+DROP POLICY IF EXISTS "Tenant select campaigns" ON public.marketing_campaigns;
 CREATE POLICY "Tenant select campaigns" ON public.marketing_campaigns FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant modify campaigns" ON public.marketing_campaigns;
 CREATE POLICY "Tenant modify campaigns" ON public.marketing_campaigns FOR ALL TO authenticated USING (public.has_org_permission(organization_id, 'marketing.write')) WITH CHECK (public.has_org_permission(organization_id, 'marketing.write'));
 
+DROP POLICY IF EXISTS "Tenant select inbox_threads" ON public.inbox_threads;
 CREATE POLICY "Tenant select inbox_threads" ON public.inbox_threads FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant select inbox_messages" ON public.inbox_messages;
 CREATE POLICY "Tenant select inbox_messages" ON public.inbox_messages FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
 
+DROP POLICY IF EXISTS "Tenant select content_posts" ON public.content_posts;
 CREATE POLICY "Tenant select content_posts" ON public.content_posts FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant modify content_posts" ON public.content_posts;
 CREATE POLICY "Tenant modify content_posts" ON public.content_posts FOR ALL TO authenticated USING (public.has_org_permission(organization_id, 'content.write')) WITH CHECK (public.has_org_permission(organization_id, 'content.write'));
 
+DROP POLICY IF EXISTS "Tenant select ad_campaigns" ON public.ad_campaigns;
 CREATE POLICY "Tenant select ad_campaigns" ON public.ad_campaigns FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant modify ad_campaigns" ON public.ad_campaigns;
 CREATE POLICY "Tenant modify ad_campaigns" ON public.ad_campaigns FOR ALL TO authenticated USING (public.has_org_permission(organization_id, 'ads.write')) WITH CHECK (public.has_org_permission(organization_id, 'ads.write'));
 
+DROP POLICY IF EXISTS "Tenant select workflows" ON public.workflows;
 CREATE POLICY "Tenant select workflows" ON public.workflows FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant select integrations" ON public.integration_connections;
 CREATE POLICY "Tenant select integrations" ON public.integration_connections FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant select imports" ON public.data_import_jobs;
 CREATE POLICY "Tenant select imports" ON public.data_import_jobs FOR SELECT TO authenticated USING (public.can_access_org(destination_organization_id));
 
 -- Financial transactions strictly gated by finance permission
+DROP POLICY IF EXISTS "Tenant select finance" ON public.finance_transactions;
 CREATE POLICY "Tenant select finance" ON public.finance_transactions FOR SELECT TO authenticated USING (public.has_org_permission(organization_id, 'finance.read'));
+DROP POLICY IF EXISTS "Tenant insert finance" ON public.finance_transactions;
 CREATE POLICY "Tenant insert finance" ON public.finance_transactions FOR INSERT TO authenticated WITH CHECK (public.has_org_permission(organization_id, 'finance.write'));
 
+DROP POLICY IF EXISTS "Tenant select student_programs" ON public.student_programs;
 CREATE POLICY "Tenant select student_programs" ON public.student_programs FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Tenant select student_enrollments" ON public.student_enrollments;
 CREATE POLICY "Tenant select student_enrollments" ON public.student_enrollments FOR SELECT TO authenticated USING (public.can_access_org(organization_id));
 
+DROP POLICY IF EXISTS "Tenant select audit_logs" ON public.audit_logs;
 CREATE POLICY "Tenant select audit_logs" ON public.audit_logs FOR SELECT TO authenticated USING (organization_id IS NULL AND public.is_platform_admin() OR public.can_access_org(organization_id));
+DROP POLICY IF EXISTS "Public read active subscription plans" ON public.subscription_plans;
 CREATE POLICY "Public read active subscription plans" ON public.subscription_plans FOR SELECT TO authenticated USING (is_active = TRUE);
