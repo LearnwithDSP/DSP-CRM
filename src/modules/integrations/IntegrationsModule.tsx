@@ -1,10 +1,30 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Plug, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatusLabel, EmptyState } from '../../components/ui/DataPrimitives';
 
 export const IntegrationsModule: React.FC = () => {
-  const { activeOrganization, activeOrgId, workspace, showToast } = useApp();
+  const { activeOrganization, activeOrgId, workspace, showToast, hasPermission } = useApp();
+  const [connectingMeta, setConnectingMeta] = useState(false);
+  const canManageIntegrations = hasPermission('integrations.write');
+
+  const connectMeta = async () => {
+    if (activeOrgId === 'all' || !canManageIntegrations || connectingMeta) return;
+    setConnectingMeta(true);
+    try {
+      const result = await apiRequest<{ authorizationUrl: string }>(
+        `/api/integrations/meta/oauth/start?organizationId=${encodeURIComponent(activeOrgId)}`
+      );
+      if (!result.authorizationUrl || !result.authorizationUrl.startsWith('https://www.facebook.com/')) {
+        throw new Error('Meta returned an invalid authorization destination.');
+      }
+      window.location.assign(result.authorizationUrl);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to start Meta connection.');
+      setConnectingMeta(false);
+    }
+  };
 
   const integrations = workspace?.integrations || [];
   const scopeName =
@@ -20,6 +40,23 @@ export const IntegrationsModule: React.FC = () => {
 
       <div className="mb-4 p-3.5 rounded-[10px] bg-[#f5f9f6] border border-dashed border-[#cddbd1] text-xs text-[#63736a]">
         Active scope: <strong className="text-[#15221b]">{scopeName}</strong>. Provider OAuth tokens and secrets are stored encrypted server-side and are never transmitted to the browser.
+      </div>
+
+      <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold text-[#15221b] m-0">Meta Ads account</h3>
+          <p className="text-xs text-[#718078] mt-1 mb-0">
+            Authorise your organisation's Meta business assets securely. Meta credentials stay on the server.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={connectMeta}
+          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingMeta}
+          className="shrink-0 rounded-lg bg-[#1877f2] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {connectingMeta ? 'Redirecting to Meta…' : 'Connect Meta Ads'}
+        </button>
       </div>
 
       {integrations.length === 0 ? (
