@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { apiRequest, setApiToken, setApiOrgId } from '../services/apiClient';
 import {
   supabase,
@@ -158,6 +158,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptContext | null>(null);
   const [supabaseRecoveryMode, setSupabaseRecoveryMode] = useState<boolean>(false);
+  const hydrationPromiseRef = useRef<{ token: string; promise: Promise<void> } | null>(null);
 
   const setCurrentSection = useCallback((section: NavSectionKey) => {
     setCurrentSectionState(section);
@@ -215,29 +216,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const hydrateAfterAuth = useCallback(
     async (token: string, preferredOrgId?: string) => {
-      setApiToken(token);
-      const me = await apiRequest<{
-        user: UserProfile;
-        platformRole: PlatformTeamRole | null;
-        isPlatformAdmin: boolean;
-        organizations: Organization[];
-        agents: AiAgentMeta[];
-        plans: SubscriptionPlan[];
-      }>('/api/auth/me');
+      if (!preferredOrgId && hydrationPromiseRef.current?.token === token) {
+        return hydrationPromiseRef.current.promise;
+      }
 
-      setUser(me.user);
-      setPlatformRole(me.platformRole || null);
-      setIsPlatformAdmin(Boolean(me.isPlatformAdmin || me.user.isPlatformSuperAdmin));
-      setOrganizations(me.organizations);
-      setAgents(me.agents);
-      setPlans(me.plans);
+      const run = (async () => {
+        setApiToken(token);
+        const me = await apiRequest<{
+          user: UserProfile;
+          platformRole: PlatformTeamRole | null;
+          isPlatformAdmin: boolean;
+          organizations: Organization[];
+          agents: AiAgentMeta[];
+          plans: SubscriptionPlan[];
+        }>('/api/auth/me');
 
-      const initialOrg =
-        preferredOrgId && me.organizations.some((o) => o.id === preferredOrgId)
-          ? preferredOrgId
-          : me.organizations[0]?.id || 'org-dsp';
+        setUser(me.user);
+        setPlatformRole(me.platformRole || null);
+        setIsPlatformAdmin(Boolean(me.isPlatformAdmin || me.user.isPlatformSuperAdmin));
+        setOrganizations(me.organizations);
+        setAgents(me.agents);
+        setPlans(me.plans);
 
-      await loadWorkspaceData(initialOrg);
+        const canBootstrapWorkspace =
+          me.organizations.length > 0 || me.isPlatformAdmin || me.user.isPlatformSuperAdmin;
+
+        if (canBootstrapWorkspace) {
+          const initialOrg =
+            preferredOrgId && me.organizations.some((o) => o.id === preferredOrgId)
+              ? preferredOrgId
+              : me.organizations[0]?.id || 'org-dsp';
+
+          await loadWorkspaceData(initialOrg);
+        } else {
+          setWorkspace(null);
+        }
+      })();
+
+      hydrationPromiseRef.current = { token, promise: run };
+      try {
+        await run;
+      } finally {
+        if (hydrationPromiseRef.current?.promise === run) {
+          hydrationPromiseRef.current = null;
+        }
+      }
     },
     [loadWorkspaceData]
   );
@@ -274,8 +297,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
       if (event === 'SIGNED_OUT') {
+        hydrationPromiseRef.current = null;
         setApiToken(null);
         setUser(null);
+        setPlatformRole(null);
+        setIsPlatformAdmin(false);
         setWorkspace(null);
         setOrganizations([]);
       }
@@ -298,14 +324,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const login = async (email: string, password: string) => {
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (!error && data.session?.access_token) {
         await hydrateAfterAuth(data.session.access_token);
         showToast('Signed in via Supabase Auth.');
         return;
       }
-      if (error && !error.message.toLowerCase().includes('invalid login credentials')) {
-        throw new Error(error.message);
+      if (error) {
+        const isInvalidCreds = error.message.toLowerCase().includes('invalid login credentials');
+        if (!isInvalidCreds || !authStatus?.adminClaimed) {
+          throw new Error(isInvalidCreds ? 'Invalid email or password.' : error.message);
+        }
       }
     }
 

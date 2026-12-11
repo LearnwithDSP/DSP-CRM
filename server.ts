@@ -1,5 +1,5 @@
-import 'dotenv/config';
-import express, { Request, Response, NextFunction } from 'express';
+import dotenv from 'dotenv';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
@@ -12,8 +12,8 @@ import {
   canUserAccessOrganization,
   getUserPermissionsForOrganization,
   ROLE_PERMISSIONS,
-} from './server/dataStore';
-import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator';
+} from './server/dataStore.ts';
+import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import {
   isPlatformAdminUser,
   isDspInternalTeamMember,
@@ -24,7 +24,7 @@ import {
   upgradeOrChangeSubscription,
   evaluateSubscriptionLifecycle,
   getOrCreateUsageCounter,
-} from './server/trialEngine';
+} from './server/trialEngine.ts';
 import type {
   UserProfile,
   PipelineStageName,
@@ -35,13 +35,17 @@ import type {
   AdFormatKey,
   PlatformTeamRole,
   ExpirationBehavior,
-} from './src/types/dspSmart';
+} from './src/types/dspSmart.ts';
+
+dotenv.config({ path: '.env.local' });
+dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
 const SIGNING_SECRET =
   process.env.SESSION_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
-const SUPABASE_URL = process.env.SUPABASE_URL?.trim() || '';
+const SUPABASE_URL =
+  process.env.SUPABASE_URL?.trim() || process.env.VITE_SUPABASE_URL?.trim() || '';
 const SUPABASE_SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
   process.env.SUPABASE_SECRET_KEY?.trim() ||
@@ -49,6 +53,8 @@ const SUPABASE_SERVICE_ROLE_KEY =
 const SUPABASE_ANON_KEY =
   process.env.SUPABASE_ANON_KEY?.trim() ||
   process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
   '';
 
 const isSupabaseServerConfigured = Boolean(
@@ -129,6 +135,33 @@ function verifySessionToken(token: string): TokenPayload | null {
 
 interface AuthedRequest extends Request {
   user?: UserProfile;
+  platformRole?: PlatformTeamRole | null;
+  isPlatformAdmin?: boolean;
+  isDspInternalTeam?: boolean;
+}
+
+interface SupabaseProfileRow {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  avatar_initials: string | null;
+  status: string | null;
+  is_platform_super_admin: boolean | null;
+  platform_role: string | null;
+}
+
+function normalizePlatformRole(raw: string | null | undefined): PlatformTeamRole | null {
+  if (
+    raw === 'super_admin' ||
+    raw === 'platform_admin' ||
+    raw === 'dsp_operations' ||
+    raw === 'dsp_account_lead' ||
+    raw === 'dsp_support' ||
+    raw === 'dsp_finance'
+  ) {
+    return raw;
+  }
+  return null;
 }
 
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -146,33 +179,154 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
       return res.status(401).json({ error: 'Session user not found.' });
     }
     const { passwordHash: _, ...safeUser } = foundUser;
+    const platformMember = dbStore.platformTeamMembers.find(
+      (p) => p.userId === safeUser.id && p.isActive
+    );
     req.user = safeUser;
+    req.isPlatformAdmin = isPlatformAdminUser(safeUser.id, safeUser.isPlatformSuperAdmin);
+    req.isDspInternalTeam = isDspInternalTeamMember(safeUser.id, safeUser.isPlatformSuperAdmin);
+    req.platformRole =
+      platformMember?.platformRole || (safeUser.isPlatformSuperAdmin ? 'super_admin' : null);
     return next();
   }
 
-  // 2. Fallback: verify Supabase Auth JWT if configured
+  // 2. Verify Supabase Auth JWT and resolve live user_profiles + public.is_platform_admin()
   if (supabaseServer) {
     try {
       const { data, error } = await supabaseServer.auth.getUser(token);
       if (!error && data.user) {
-        let localUser = dbStore.users.find((u) => u.email.toLowerCase() === data.user.email?.toLowerCase());
+        const authUser = data.user;
+        const jwtClientKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
+        const userSupabase = createClient(SUPABASE_URL, jwtClientKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: { headers: { Authorization: `Bearer ${token}` } },
+        });
+
+        let profile: SupabaseProfileRow | null = null;
+        let rpcIsPlatformAdmin = false;
+
+        // Evaluate public.is_platform_admin() and user_profiles using the authenticated user JWT
+        const [profileRes, rpcAdminRes] = await Promise.all([
+          userSupabase
+            .from('user_profiles')
+            .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
+            .eq('id', authUser.id)
+            .maybeSingle<SupabaseProfileRow>(),
+          userSupabase.rpc('is_platform_admin'),
+        ]);
+
+        if (!profileRes.error && profileRes.data) {
+          profile = profileRes.data;
+        } else if (SUPABASE_SERVICE_ROLE_KEY) {
+          const fallbackProfile = await supabaseServer
+            .from('user_profiles')
+            .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
+            .eq('id', authUser.id)
+            .maybeSingle<SupabaseProfileRow>();
+          if (!fallbackProfile.error && fallbackProfile.data) {
+            profile = fallbackProfile.data;
+          }
+        }
+
+        if (!rpcAdminRes.error && typeof rpcAdminRes.data === 'boolean') {
+          rpcIsPlatformAdmin = rpcAdminRes.data;
+        }
+
+        if (profile && profile.id !== authUser.id) {
+          return res.status(401).json({ error: 'Authenticated profile mismatch.' });
+        }
+
+        if (profile && profile.status && profile.status !== 'active') {
+          return res.status(403).json({ error: `Account is ${profile.status} and cannot access the workspace.` });
+        }
+
+        const profileRole = normalizePlatformRole(profile?.platform_role);
+        const qualifiesViaProfile = Boolean(
+          (!profile?.status || profile.status === 'active') &&
+            (profile?.is_platform_super_admin === true ||
+              profileRole === 'super_admin' ||
+              profileRole === 'platform_admin')
+        );
+
+        let isPlatformAdmin = rpcIsPlatformAdmin || qualifiesViaProfile;
+        let resolvedPlatformRole: PlatformTeamRole | null =
+          profileRole || (isPlatformAdmin ? 'super_admin' : null);
+
+        // Only query platform_team_members if user did not already qualify via user_profiles / is_platform_admin()
+        if (!isPlatformAdmin) {
+          const teamRes = await userSupabase
+            .from('platform_team_members')
+            .select('platform_role, is_active')
+            .eq('user_id', authUser.id)
+            .eq('is_active', true)
+            .maybeSingle<{ platform_role: string; is_active: boolean }>();
+
+          if (!teamRes.error && teamRes.data?.is_active) {
+            const teamRole = normalizePlatformRole(teamRes.data.platform_role);
+            if (teamRole) {
+              resolvedPlatformRole = teamRole;
+              if (teamRole === 'super_admin' || teamRole === 'platform_admin') {
+                isPlatformAdmin = true;
+              }
+            }
+          }
+        }
+
+        const resolvedEmail = (profile?.email || authUser.email || '').trim();
+        const resolvedFullName =
+          profile?.full_name?.trim() ||
+          (authUser.user_metadata?.full_name as string)?.trim() ||
+          resolvedEmail ||
+          'Workspace User';
+        const resolvedInitials =
+          profile?.avatar_initials?.trim() ||
+          resolvedFullName
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((p) => p[0] || '')
+            .join('')
+            .toUpperCase() ||
+          'U';
+
+        let localUser = dbStore.users.find(
+          (u) =>
+            u.id === authUser.id ||
+            (resolvedEmail && u.email.toLowerCase() === resolvedEmail.toLowerCase())
+        );
         if (!localUser) {
           localUser = {
-            id: data.user.id,
-            fullName: (data.user.user_metadata?.full_name as string) || data.user.email || 'Workspace User',
-            email: data.user.email || '',
-            avatarInitials: ((data.user.email || 'U').slice(0, 2)).toUpperCase(),
-            isPlatformSuperAdmin: false,
+            id: authUser.id,
+            fullName: resolvedFullName,
+            email: resolvedEmail,
+            avatarInitials: resolvedInitials,
+            isPlatformSuperAdmin: isPlatformAdmin,
             passwordHash: '',
           };
           dbStore.users.push(localUser);
+        } else {
+          localUser.fullName = resolvedFullName;
+          localUser.avatarInitials = resolvedInitials;
+          localUser.isPlatformSuperAdmin = isPlatformAdmin || localUser.isPlatformSuperAdmin;
         }
+
         const { passwordHash: _, ...safeUser } = localUser;
+        const effectivePlatformAdmin =
+          isPlatformAdmin || isPlatformAdminUser(safeUser.id, safeUser.isPlatformSuperAdmin);
+        const effectiveInternalTeam =
+          effectivePlatformAdmin ||
+          Boolean(resolvedPlatformRole) ||
+          isDspInternalTeamMember(safeUser.id, safeUser.isPlatformSuperAdmin);
+
         req.user = safeUser;
+        req.isPlatformAdmin = effectivePlatformAdmin;
+        req.isDspInternalTeam = effectiveInternalTeam;
+        req.platformRole =
+          resolvedPlatformRole || (effectivePlatformAdmin ? 'super_admin' : null);
         return next();
       }
-    } catch {
-      // fall through to 401
+    } catch (err) {
+      console.error('Supabase JWT verification error:', err);
+      return res.status(401).json({ error: 'Unable to verify authentication session.' });
     }
   }
 
@@ -186,7 +340,7 @@ function assertOrgAccess(req: AuthedRequest, res: Response, orgId: string, requi
     return false;
   }
   if (orgId === 'all') {
-    if (!isPlatformAdminUser(user.id, user.isPlatformSuperAdmin)) {
+    if (!req.isPlatformAdmin && !isPlatformAdminUser(user.id, user.isPlatformSuperAdmin)) {
       res.status(403).json({ error: 'Agency-wide cross-tenant view requires platform administrator privileges.' });
       return false;
     }
@@ -207,7 +361,7 @@ function assertOrgAccess(req: AuthedRequest, res: Response, orgId: string, requi
 }
 
 function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.user || !isPlatformAdminUser(req.user.id, req.user.isPlatformSuperAdmin)) {
+  if (!req.user || (!req.isPlatformAdmin && !isPlatformAdminUser(req.user.id, req.user.isPlatformSuperAdmin))) {
     return res.status(403).json({
       error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
     });
@@ -216,7 +370,7 @@ function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunct
 }
 
 function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.user || !isDspInternalTeamMember(req.user.id, req.user.isPlatformSuperAdmin)) {
+  if (!req.user || (!req.isDspInternalTeam && !isDspInternalTeamMember(req.user.id, req.user.isPlatformSuperAdmin))) {
     return res.status(403).json({
       error: 'Access restricted: authorized DSP Academy internal platform personnel required.',
     });
@@ -462,10 +616,18 @@ export function createApiApp(): express.Express {
     const platformMember = dbStore.platformTeamMembers.find(
       (p) => p.userId === user.id && p.isActive
     );
+    const resolvedIsAdmin = Boolean(
+      req.isPlatformAdmin || isPlatformAdminUser(user.id, user.isPlatformSuperAdmin)
+    );
+    const resolvedRole =
+      req.platformRole ||
+      platformMember?.platformRole ||
+      (user.isPlatformSuperAdmin || resolvedIsAdmin ? 'super_admin' : null);
+
     res.json({
       user,
-      platformRole: platformMember?.platformRole || (user.isPlatformSuperAdmin ? 'super_admin' : null),
-      isPlatformAdmin: isPlatformAdminUser(user.id, user.isPlatformSuperAdmin),
+      platformRole: resolvedRole,
+      isPlatformAdmin: resolvedIsAdmin,
       organizations: accessibleOrgs,
       memberships,
       assignments,
@@ -2275,6 +2437,14 @@ export function createApiApp(): express.Express {
     }
     logAudit(null, req.user!.fullName, 'PLATFORM_TEAM_STATUS', 'platform_team_members', `${member.email}: active=${member.isActive}, role=${member.platformRole}`, member.id);
     res.json(member);
+  });
+
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Unhandled API error:', err);
+    if (res.headersSent) return;
+    res.status(err?.status || 500).json({
+      error: err?.message || 'Internal server error.',
+    });
   });
 
   return app;

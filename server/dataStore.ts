@@ -35,7 +35,7 @@ import type {
   OrganizationUsageCounter,
   DspProject,
   AdminWorkspaceAccessLog,
-} from '../src/types/dspSmart';
+} from '../src/types/dspSmart.ts';
 
 export interface StoredUserRecord extends UserProfile {
   passwordHash: string; // scrypt "salt:hash"

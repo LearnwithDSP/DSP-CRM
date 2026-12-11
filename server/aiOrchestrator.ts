@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { dbStore, logAudit } from './dataStore';
-import type { Organization, UserProfile, AiExecutionLog } from '../src/types/dspSmart';
+import { dbStore, logAudit } from './dataStore.ts';
+import type { Organization, UserProfile, AiExecutionLog } from '../src/types/dspSmart.ts';
 
 const GEMINI_MODEL = 'gemini-4-hydrogen';
 

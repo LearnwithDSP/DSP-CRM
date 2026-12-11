@@ -1,4 +1,4 @@
-import { dbStore, logAudit } from './dataStore';
+import { dbStore, logAudit } from './dataStore.ts';
 import type {
   ExpirationBehavior,
   InvoiceRecord,
@@ -12,7 +12,7 @@ import type {
   TrialLifecycleState,
   UsageMetricKey,
   UsageMetricMeter,
-} from '../src/types/dspSmart';
+} from '../src/types/dspSmart.ts';
 
 const FREE_EMAIL_DOMAINS = new Set([
   'gmail.com',

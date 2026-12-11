@@ -17,6 +17,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { isSupabaseConfigured } from '../../lib/supabase';
 import { AnimatedAfricaGlobe } from '../../components/auth/AnimatedAfricaGlobe';
 
 interface AuthScreenProps {
@@ -61,7 +62,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     resendVerificationEmail,
   } = useApp();
 
-  const needsAdminClaim = authStatus ? !authStatus.adminClaimed : false;
+  const supabaseActive = Boolean(isSupabaseConfigured || authStatus?.supabaseConfigured);
+  const needsAdminClaim = Boolean(authStatus && !authStatus.adminClaimed && !supabaseActive);
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(
     isPlatformAdminPortal ? 'login' : initialMode
   );
@@ -75,14 +77,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   }, [isPlatformAdminPortal, mode]);
 
-  // First-run admin claim state
+  // First-run admin claim state (local-only mode without Supabase)
   const [adminName, setAdminName] = useState('Patrick Ezeji');
   const [adminPassword, setAdminPassword] = useState('');
 
   // Login state
-  const [email, setEmail] = useState('patrick@dspacademy.org');
+  const [email, setEmail] = useState(() =>
+    isPlatformAdminPortal && isSupabaseConfigured ? '' : 'patrick@dspacademy.org'
+  );
   const [password, setPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  useEffect(() => {
+    if (isPlatformAdminPortal && supabaseActive && email === 'patrick@dspacademy.org') {
+      setEmail('');
+    }
+  }, [isPlatformAdminPortal, supabaseActive, email]);
 
   // Free Trial Sign-Up state (exact fields from reference design)
   const [regName, setRegName] = useState('');
@@ -993,7 +1003,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         required
-                        className="w-full py-3 bg-transparent text-sm text-white outline-none"
+                        placeholder={isPlatformAdminPortal ? 'admin@company.com' : 'Work email address'}
+                        className="w-full py-3 bg-transparent text-sm text-white placeholder-[#7d9c88] outline-none"
                       />
                     </div>
                   </div>
@@ -1040,7 +1051,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </div>
                   </div>
 
-                  {(() => {
+                  {!supabaseActive && (() => {
                     const visibleAccounts = (authStatus?.demoUsers || []).filter((u) =>
                       isPlatformAdminPortal ? u.isPlatformAdmin || u.isPlatformSuperAdmin : true
                     );
