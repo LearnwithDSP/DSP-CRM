@@ -21,8 +21,9 @@ Review and apply supabase/migrations/20261211000002_meta_vault_credentials.sql t
 - META_REDIRECT_URI
 - META_LOGIN_CONFIG_ID
 - META_GRAPH_API_VERSION
+- APP_URL (canonical public app origin, e.g. `https://dsp-crm-theta.vercel.app`)
 
 Do not use VITE_ prefixes. Enter secrets only in Vercel's encrypted environment-variable settings, never source control, browser code, SQL literals, or chat.
 
 ## Remaining work before activation
-OAuth state/replay protection, callback handling, token lifecycle, account selection, Graph API sync, rate limits, audit events, automated tests, and app-review requirements must be implemented and reviewed before production use.
+The current branch implements OAuth state/replay protection, callback handling, code exchange, long-lived token exchange, permission verification, Vault storage, audit events, and ad-account discovery/selection. Graph API campaign insights sync, token revocation/refresh lifecycle, rate limits, automated tests, and app-review requirements remain to be implemented and reviewed before production use.
