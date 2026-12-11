@@ -15,12 +15,6 @@ interface MetaOAuthOptions {
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const REQUIRED_SCOPES = ['ads_read', 'ads_management'];
-const safeEqual = (a: string, b: string) => {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && crypto.timingSafeEqual(left, right);
-};
-
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing server configuration: ${name}`);
@@ -195,6 +189,22 @@ export function registerMetaOAuthRoutes(
       }
 
       const appSecretProof = crypto.createHmac('sha256', appSecret).update(longPayload.access_token).digest('hex');
+      const permissionsUrl = new URL(`https://graph.facebook.com/${version}/me/permissions`);
+      permissionsUrl.searchParams.set('access_token', longPayload.access_token);
+      permissionsUrl.searchParams.set('appsecret_proof', appSecretProof);
+      const permissionsResponse = await fetch(permissionsUrl, { signal: AbortSignal.timeout(15000) });
+      const permissionsPayload = await permissionsResponse.json() as {
+        data?: Array<{ permission?: string; status?: string }>;
+        error?: { message?: string };
+      };
+      const grantedScopes = (permissionsPayload.data || [])
+        .filter((item) => item.status === 'granted' && typeof item.permission === 'string')
+        .map((item) => item.permission as string);
+      if (!permissionsResponse.ok || REQUIRED_SCOPES.some((scope) => !grantedScopes.includes(scope))) {
+        console.error('Meta permissions validation failed:', permissionsPayload.error?.message || 'required scopes missing');
+        return finish('error', 'required_permissions_not_granted');
+      }
+
       const meUrl = new URL(`https://graph.facebook.com/${version}/me`);
       meUrl.searchParams.set('fields', 'id,name');
       meUrl.searchParams.set('access_token', longPayload.access_token);
@@ -228,7 +238,7 @@ export function registerMetaOAuthRoutes(
       try {
         await storeMetaAccessToken(serviceDb, connection.id, longPayload.access_token, {
           accountLabel: `Meta user: ${String(me.name || me.id).slice(0, 120)} (select an ad account)`,
-          grantedScopes: REQUIRED_SCOPES,
+          grantedScopes,
           tokenExpiresAt: new Date(Date.now() + Number(longPayload.expires_in) * 1000).toISOString(),
         });
       } catch {
