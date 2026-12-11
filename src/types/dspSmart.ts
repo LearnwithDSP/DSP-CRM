@@ -687,7 +687,9 @@ export interface DataImportJob {
 
 export interface AiExecutionLog {
   id: string;
-  organizationId: string;
+  conversationId?: string | null;
+  scope?: 'platform' | 'organization';
+  organizationId: string | null;
   userId: string;
   userName: string;
   agentKey: string;
@@ -699,9 +701,82 @@ export interface AiExecutionLog {
     requiresApproval: boolean;
     payload: Record<string, unknown>;
   };
-  approvalStatus: 'not_required' | 'pending' | 'approved' | 'rejected' | 'executed';
+  approvalStatus: 'not_required' | 'pending' | 'approved' | 'rejected' | 'executed' | 'failed';
   modelUsed: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
+  errorMessage?: string | null;
   createdAt: string;
+}
+
+export interface AiConversation {
+  id: string;
+  scope: 'platform' | 'organization';
+  organizationId: string | null;
+  userId: string;
+  agentKey: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiChatMessage {
+  id: string;
+  conversationId: string;
+  scope: 'platform' | 'organization';
+  organizationId: string | null;
+  userId?: string | null;
+  role: 'user' | 'assistant' | 'system' | 'tool';
+  agentKey: string;
+  content: string;
+  modelUsed?: string | null;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
+  toolCalls?: Array<{ name: string; summary: string }>;
+  proposedAction?: {
+    toolName: string;
+    description: string;
+    requiresApproval: boolean;
+    payload: Record<string, unknown>;
+  } | null;
+  approvalStatus?: 'not_required' | 'pending' | 'approved' | 'rejected' | 'executed' | 'failed';
+  createdAt: string;
+}
+
+export interface ScheduledReportConfig {
+  id: string;
+  organizationId: string;
+  reportType: string;
+  cadence: 'daily' | 'weekly' | 'monthly';
+  recipientEmail: string;
+  isActive: boolean;
+  lastSentAt?: string | null;
+  createdAt: string;
+}
+
+export interface SystemDiagnosticTableStatus {
+  table: string;
+  exists: boolean;
+  rowCount: number | null;
+  error?: string;
+}
+
+export interface SystemDiagnostics {
+  checkedAt: string;
+  supabaseConfigured: boolean;
+  serviceRoleConfigured: boolean;
+  databaseConnected: boolean;
+  openaiConfigured: boolean;
+  openaiModel: string;
+  geminiConfigured: boolean;
+  missingTables: string[];
+  migrationRequired: boolean;
+  tables: SystemDiagnosticTableStatus[];
+  rateLimitPolicy: string;
 }
 
 export interface AuditLogEntry {

@@ -1,4 +1,11 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { dbStore, logAudit } from './dataStore.ts';
+import {
+  fetchPlatformSettingsDb,
+  fetchSubscriptionPlansDb,
+  isUuid,
+  recordAuditLogDb,
+} from './supabaseRepo.ts';
 import type {
   ExpirationBehavior,
   InvoiceRecord,
@@ -7,7 +14,9 @@ import type {
   OrganizationUsageCounter,
   OrgBillingSummary,
   PaymentTransactionRecord,
+  PlatformAdminSettings,
   PlatformTeamMemberRecord,
+  SubscriptionEventRecord,
   SubscriptionPlan,
   TrialLifecycleState,
   UsageMetricKey,
@@ -39,220 +48,12 @@ export function isDspInternalTeamMember(userId: string, isFlaggedSuperAdmin?: bo
   return dbStore.platformTeamMembers.some((m) => m.userId === userId && m.isActive);
 }
 
-export function getOrCreateUsageCounter(orgId: string): OrganizationUsageCounter {
-  let counter = dbStore.usageCounters.find((u) => u.organizationId === orgId);
-  const realContacts = dbStore.contacts.filter((c) => c.organizationId === orgId).length;
-  const realSeats = Math.max(
-    1,
-    dbStore.memberships.filter((m) => m.organizationId === orgId && m.status === 'active').length
-  );
-  const realWorkflows = dbStore.workflows.filter(
-    (w) => w.organizationId === orgId && w.isActive
-  ).length;
-  const realCampaigns =
-    dbStore.campaigns.filter((c) => c.organizationId === orgId && c.status !== 'completed').length +
-    dbStore.adCampaigns.filter((a) => a.organizationId === orgId && a.status !== 'rejected').length +
-    dbStore.programmaticCampaigns.filter(
-      (p) => p.organizationId === orgId && p.status !== 'completed'
-    ).length;
-  const realAdAccounts = dbStore.integrations.filter(
-    (i) =>
-      i.organizationId === orgId &&
-      (i.category === 'advertising' || i.category === 'social') &&
-      i.status === 'connected'
-  ).length;
-
-  const now = new Date();
-  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-  const periodEnd = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
-  ).toISOString();
-
-  if (!counter) {
-    counter = {
-      organizationId: orgId,
-      periodStart,
-      periodEnd,
-      aiRequestsUsed: dbStore.aiExecutions.filter((a) => a.organizationId === orgId).length,
-      aiTokensUsed: dbStore.aiExecutions.filter((a) => a.organizationId === orgId).length * 950,
-      activeSeats: realSeats,
-      connectedAdAccounts: realAdAccounts,
-      activeCampaigns: realCampaigns,
-      activeWorkflows: realWorkflows,
-      crmContactsCount: realContacts,
-      storageUsedMb: 12,
-      updatedAt: now.toISOString(),
-    };
-    dbStore.usageCounters.push(counter);
-  } else {
-    counter.activeWorkflows = realWorkflows;
-  }
-  return counter;
-}
-
-export function evaluateSubscriptionLifecycle(orgId: string, nowMs = Date.now()): {
-  subscription: OrganizationSubscriptionRecord | null;
-  lifecycleState: TrialLifecycleState;
-  isReadOnly: boolean;
-  daysRemaining: number | null;
-  graceDaysRemaining: number | null;
-} {
-  const org = dbStore.organizations.find((o) => o.id === orgId);
-  const sub = dbStore.subscriptions.find((s) => s.organizationId === orgId) || null;
-  const settings = dbStore.platformSettings;
-
-  if (!sub) {
-    if (org?.organizationType === 'internal') {
-      return {
-        subscription: null,
-        lifecycleState: 'active',
-        isReadOnly: false,
-        daysRemaining: null,
-        graceDaysRemaining: null,
-      };
-    }
-    return {
-      subscription: null,
-      lifecycleState: org?.status === 'suspended' ? 'cancelled' : 'no_subscription',
-      isReadOnly: org?.status === 'suspended',
-      daysRemaining: null,
-      graceDaysRemaining: null,
-    };
-  }
-
-  if (org?.status === 'suspended') {
-    return {
-      subscription: sub,
-      lifecycleState: 'cancelled',
-      isReadOnly: true,
-      daysRemaining: 0,
-      graceDaysRemaining: 0,
-    };
-  }
-
-  if (sub.status === 'active') {
-    if (sub.lifecycleState !== 'active') {
-      sub.lifecycleState = 'active';
-      sub.readOnlyLockedAt = null;
-      sub.updatedAt = new Date(nowMs).toISOString();
-    }
-    return {
-      subscription: sub,
-      lifecycleState: 'active',
-      isReadOnly: false,
-      daysRemaining: null,
-      graceDaysRemaining: null,
-    };
-  }
-
-  if (sub.status === 'cancelled') {
-    return {
-      subscription: sub,
-      lifecycleState: 'cancelled',
-      isReadOnly: true,
-      daysRemaining: 0,
-      graceDaysRemaining: 0,
-    };
-  }
-
-  if (sub.status === 'past_due') {
-    return {
-      subscription: sub,
-      lifecycleState: 'past_due',
-      isReadOnly: false,
-      daysRemaining: 0,
-      graceDaysRemaining: 0,
-    };
-  }
-
-  // Trial lifecycle transition engine
-  const trialEndsMs = sub.trialEndsAt ? Date.parse(sub.trialEndsAt) : nowMs;
-  const graceEndsMs = sub.trialGraceEndsAt
-    ? Date.parse(sub.trialGraceEndsAt)
-    : trialEndsMs + settings.defaultGracePeriodDays * 86400000;
-
-  let nextState: TrialLifecycleState = 'active_trial';
-  let daysRemaining = Math.max(0, Math.ceil((trialEndsMs - nowMs) / 86400000));
-  let graceDaysRemaining = 0;
-
-  if (nowMs < trialEndsMs) {
-    nextState =
-      daysRemaining <= settings.trialEndingSoonThresholdDays
-        ? 'trial_ending_soon'
-        : 'active_trial';
-  } else {
-    daysRemaining = 0;
-    const hasGraceWindow =
-      (sub.expirationBehavior === 'grace_period' || settings.defaultGracePeriodDays > 0) &&
-      nowMs < graceEndsMs;
-    if (hasGraceWindow) {
-      nextState = 'grace_period';
-      graceDaysRemaining = Math.max(1, Math.ceil((graceEndsMs - nowMs) / 86400000));
-    } else if (sub.expirationBehavior === 'suspended') {
-      nextState = 'trial_expired';
-      graceDaysRemaining = 0;
-    } else {
-      nextState = 'read_only';
-      graceDaysRemaining = 0;
-    }
-  }
-
-  if (sub.lifecycleState !== nextState) {
-    const prev = sub.lifecycleState;
-    sub.lifecycleState = nextState;
-    sub.updatedAt = new Date(nowMs).toISOString();
-    if ((nextState === 'read_only' || nextState === 'trial_expired') && !sub.readOnlyLockedAt) {
-      sub.readOnlyLockedAt = new Date(nowMs).toISOString();
-    }
-    if (nextState === 'grace_period') {
-      dbStore.subscriptionEvents.unshift({
-        id: `sevt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        organizationId: orgId,
-        subscriptionId: sub.id,
-        eventType: 'grace_period_started',
-        actorName: 'Trial Lifecycle Engine',
-        previousStatus: prev,
-        newStatus: 'grace_period',
-        planKey: sub.planKey,
-        details: `Trial ended; grace period active until ${new Date(graceEndsMs).toISOString().slice(0, 10)}. All customer data preserved.`,
-        createdAt: new Date(nowMs).toISOString(),
-      });
-    } else if (nextState === 'read_only' || nextState === 'trial_expired') {
-      dbStore.subscriptionEvents.unshift({
-        id: `sevt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        organizationId: orgId,
-        subscriptionId: sub.id,
-        eventType: 'read_only_locked',
-        actorName: 'Trial Lifecycle Engine',
-        previousStatus: prev,
-        newStatus: nextState,
-        planKey: sub.planKey,
-        details: 'Trial and grace window ended; workspace transitioned to read-only with 100% customer data preserved.',
-        createdAt: new Date(nowMs).toISOString(),
-      });
-      if (org) {
-        org.healthNote = 'Trial expired · Read-only (data preserved)';
-        org.healthState = 'Attention';
-      }
-    }
-  }
-
-  return {
-    subscription: sub,
-    lifecycleState: nextState,
-    isReadOnly: nextState === 'read_only' || nextState === 'trial_expired',
-    daysRemaining,
-    graceDaysRemaining,
-  };
-}
-
-export function computeUsageMeters(
-  orgId: string,
+export function computeUsageMetersFromValues(
+  usage: OrganizationUsageCounter,
   plan: SubscriptionPlan | null,
-  sub: OrganizationSubscriptionRecord | null
+  sub: OrganizationSubscriptionRecord | null,
+  settings: PlatformAdminSettings
 ): UsageMetricMeter[] {
-  const usage = getOrCreateUsageCounter(orgId);
-  const settings = dbStore.platformSettings;
   const isTrial = sub?.status === 'trial';
 
   const limits = {
@@ -309,58 +110,886 @@ export function computeUsageMeters(
   });
 }
 
-export function checkTrialEligibility(orgId: string, requestorEmail?: string): {
-  eligible: boolean;
-  reason: string;
+export function evaluateLifecyclePure(
+  org: Pick<Organization, 'organizationType' | 'status'> | null,
+  sub: OrganizationSubscriptionRecord | null,
+  settings: PlatformAdminSettings,
+  nowMs = Date.now()
+): {
+  lifecycleState: TrialLifecycleState;
+  isReadOnly: boolean;
+  daysRemaining: number | null;
+  graceDaysRemaining: number | null;
 } {
-  const org = dbStore.organizations.find((o) => o.id === orgId);
-  if (!org) return { eligible: false, reason: 'Organization not found.' };
-  if (org.organizationType === 'internal') {
-    return { eligible: false, reason: 'Internal DSP Academy organization does not use customer trials.' };
-  }
-
-  const settings = dbStore.platformSettings;
-  if (settings.defaultTrialDays <= 0) {
-    return { eligible: false, reason: 'Free trials are currently paused by platform configuration.' };
-  }
-
-  const defaultPlan = dbStore.subscriptionPlans.find(
-    (p) => p.planKey === settings.defaultTrialPlanKey && p.isActive && p.trialEnabled
-  );
-  if (!defaultPlan) {
-    return { eligible: false, reason: 'No active trial-eligible subscription plan is currently configured.' };
-  }
-
-  const existingSub = dbStore.subscriptions.find((s) => s.organizationId === orgId);
-  if (settings.trialAbuseControls.oneTrialPerOrg && existingSub?.trialStartsAt) {
+  if (!sub) {
+    if (org?.organizationType === 'internal') {
+      return { lifecycleState: 'active', isReadOnly: false, daysRemaining: null, graceDaysRemaining: null };
+    }
     return {
-      eligible: false,
-      reason: 'This organization has already activated its one-time free trial.',
+      lifecycleState: org?.status === 'suspended' ? 'cancelled' : 'no_subscription',
+      isReadOnly: org?.status === 'suspended',
+      daysRemaining: null,
+      graceDaysRemaining: null,
     };
   }
 
-  if (settings.trialAbuseControls.blockDuplicateEmailDomains && requestorEmail) {
-    const domain = requestorEmail.split('@')[1]?.toLowerCase() || '';
-    if (domain && !FREE_EMAIL_DOMAINS.has(domain)) {
-      const domainTrials = dbStore.subscriptions.filter((s) => {
-        if (!s.trialStartsAt || s.organizationId === orgId) return false;
-        const memberIds = new Set(
-          dbStore.memberships.filter((m) => m.organizationId === s.organizationId).map((m) => m.userId)
-        );
-        return dbStore.users.some(
-          (u) => memberIds.has(u.id) && u.email.toLowerCase().endsWith(`@${domain}`)
-        );
-      }).length;
-      if (domainTrials >= settings.trialAbuseControls.maxTrialsPerDomain) {
-        return {
-          eligible: false,
-          reason: `Trial limit reached for domain "@${domain}" (${domainTrials}/${settings.trialAbuseControls.maxTrialsPerDomain}). Contact DSP Academy for an enterprise review.`,
-        };
-      }
+  if (org?.status === 'suspended') {
+    return { lifecycleState: 'cancelled', isReadOnly: true, daysRemaining: 0, graceDaysRemaining: 0 };
+  }
+  if (sub.status === 'active') {
+    return { lifecycleState: 'active', isReadOnly: false, daysRemaining: null, graceDaysRemaining: null };
+  }
+  if (sub.status === 'cancelled') {
+    return { lifecycleState: 'cancelled', isReadOnly: true, daysRemaining: 0, graceDaysRemaining: 0 };
+  }
+  if (sub.status === 'past_due') {
+    return { lifecycleState: 'past_due', isReadOnly: false, daysRemaining: 0, graceDaysRemaining: 0 };
+  }
+
+  const trialEndsMs = sub.trialEndsAt ? Date.parse(sub.trialEndsAt) : nowMs;
+  const graceEndsMs = sub.trialGraceEndsAt
+    ? Date.parse(sub.trialGraceEndsAt)
+    : trialEndsMs + settings.defaultGracePeriodDays * 86400000;
+
+  let nextState: TrialLifecycleState = 'active_trial';
+  let daysRemaining = Math.max(0, Math.ceil((trialEndsMs - nowMs) / 86400000));
+  let graceDaysRemaining = 0;
+
+  if (nowMs < trialEndsMs) {
+    nextState =
+      daysRemaining <= settings.trialEndingSoonThresholdDays ? 'trial_ending_soon' : 'active_trial';
+  } else {
+    daysRemaining = 0;
+    const hasGraceWindow =
+      (sub.expirationBehavior === 'grace_period' || settings.defaultGracePeriodDays > 0) &&
+      nowMs < graceEndsMs;
+    if (hasGraceWindow) {
+      nextState = 'grace_period';
+      graceDaysRemaining = Math.max(1, Math.ceil((graceEndsMs - nowMs) / 86400000));
+    } else if (sub.expirationBehavior === 'suspended') {
+      nextState = 'trial_expired';
+    } else {
+      nextState = 'read_only';
     }
   }
 
-  return { eligible: true, reason: 'Eligible for configurable free trial.' };
+  return {
+    lifecycleState: nextState,
+    isReadOnly: nextState === 'read_only' || nextState === 'trial_expired',
+    daysRemaining,
+    graceDaysRemaining,
+  };
+}
+
+// =============================================================================
+// LIVE SUPABASE POSTGRESQL TRIAL, USAGE & BILLING OPERATIONS
+// =============================================================================
+
+async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): Promise<OrganizationUsageCounter> {
+  const now = new Date();
+  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+
+  const [counterRes, contactsCount, seatsCount, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount] =
+    await Promise.all([
+      supabase
+        .from('organization_usage_counters')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('period_start', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase.from('contacts').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
+      supabase
+        .from('organization_members')
+        .select('*', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .eq('membership_status', 'active'),
+      supabase
+        .from('workflows')
+        .select('*', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .eq('is_active', true),
+      supabase
+        .from('marketing_campaigns')
+        .select('*', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .neq('status', 'completed'),
+      supabase
+        .from('ad_campaigns')
+        .select('*', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .neq('status', 'rejected'),
+      supabase
+        .from('programmatic_campaigns')
+        .select('*', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .neq('status', 'completed'),
+      supabase
+        .from('integration_connections')
+        .select('*', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .in('category', ['advertising', 'social'])
+        .eq('status', 'connected'),
+    ]);
+
+  const row = counterRes.data;
+  const activeCampaigns = (campaignsCount.count || 0) + (adsCount.count || 0) + (progCount.count || 0);
+
+  return {
+    organizationId: orgId,
+    periodStart: row?.period_start || periodStart,
+    periodEnd: row?.period_end || periodEnd,
+    aiRequestsUsed: Number(row?.ai_requests_used || 0),
+    aiTokensUsed: Number(row?.ai_tokens_used || 0),
+    activeSeats: Math.max(seatsCount.count || 0, Number(row?.active_seats || 0)),
+    connectedAdAccounts: adAccountsCount.count || 0,
+    activeCampaigns,
+    activeWorkflows: workflowsCount.count || 0,
+    crmContactsCount: contactsCount.count || 0,
+    storageUsedMb: Number(row?.storage_used_mb || 0),
+    updatedAt: row?.updated_at || now.toISOString(),
+  };
+}
+
+export async function incrementUsageCounterLive(
+  supabase: SupabaseClient | null,
+  orgId: string,
+  delta: Partial<{
+    aiRequests: number;
+    aiTokens: number;
+    seats: number;
+    adAccounts: number;
+    campaigns: number;
+    workflows: number;
+    crmContacts: number;
+    storageMb: number;
+  }>
+) {
+  if (!supabase || !isUuid(orgId)) {
+    incrementUsageCounter(orgId, delta);
+    return;
+  }
+
+  const now = new Date();
+  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+
+  const { data: existing } = await supabase
+    .from('organization_usage_counters')
+    .select('*')
+    .eq('organization_id', orgId)
+    .order('period_start', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (existing) {
+    await supabase
+      .from('organization_usage_counters')
+      .update({
+        ai_requests_used: Number(existing.ai_requests_used || 0) + (delta.aiRequests || 0),
+        ai_tokens_used: Number(existing.ai_tokens_used || 0) + (delta.aiTokens || 0),
+        active_seats: Number(existing.active_seats || 0) + (delta.seats || 0),
+        connected_ad_accounts: Number(existing.connected_ad_accounts || 0) + (delta.adAccounts || 0),
+        active_campaigns: Number(existing.active_campaigns || 0) + (delta.campaigns || 0),
+        active_workflows: Number(existing.active_workflows || 0) + (delta.workflows || 0),
+        crm_contacts_count: Number(existing.crm_contacts_count || 0) + (delta.crmContacts || 0),
+        storage_used_mb: Number(existing.storage_used_mb || 0) + (delta.storageMb || 0),
+        updated_at: now.toISOString(),
+      })
+      .eq('id', existing.id);
+  } else {
+    await supabase.from('organization_usage_counters').insert({
+      organization_id: orgId,
+      period_start: periodStart,
+      period_end: periodEnd,
+      ai_requests_used: delta.aiRequests || 0,
+      ai_tokens_used: delta.aiTokens || 0,
+      active_seats: delta.seats || 1,
+      connected_ad_accounts: delta.adAccounts || 0,
+      active_campaigns: delta.campaigns || 0,
+      active_workflows: delta.workflows || 0,
+      crm_contacts_count: delta.crmContacts || 0,
+      storage_used_mb: delta.storageMb || 0,
+    });
+  }
+}
+
+export async function buildOrgBillingSummaryLive(
+  supabase: SupabaseClient | null,
+  orgId: string
+): Promise<OrgBillingSummary> {
+  if (!supabase || !isUuid(orgId)) {
+    return buildOrgBillingSummary(orgId);
+  }
+
+  const [orgRes, subRes, plans, settings, usage, eventsRes, invoicesRes] = await Promise.all([
+    supabase.from('organizations').select('id, name, organization_type, status, owner_user_id, billing_email').eq('id', orgId).maybeSingle(),
+    supabase
+      .from('organization_subscriptions')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    fetchSubscriptionPlansDb(supabase),
+    fetchPlatformSettingsDb(supabase),
+    fetchLiveUsageCounter(supabase, orgId),
+    supabase
+      .from('subscription_events')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false })
+      .limit(10),
+    supabase
+      .from('invoices')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('issued_at', { ascending: false })
+      .limit(10),
+  ]);
+
+  const org = orgRes.data;
+  const planById = new Map(plans.map((p) => [p.id, p]));
+  const subRow = subRes.data;
+  const plan = subRow ? planById.get(subRow.plan_id) || plans.find((p) => p.planKey === subRow.plan_snapshot?.plan_key) || null : null;
+
+  const sub: OrganizationSubscriptionRecord | null = subRow
+    ? {
+        id: subRow.id,
+        organizationId: subRow.organization_id,
+        planId: subRow.plan_id,
+        planKey: plan?.planKey || subRow.plan_snapshot?.plan_key || 'growth',
+        planName: plan?.name || subRow.plan_snapshot?.name || 'Growth',
+        status: subRow.status,
+        billingCycle: subRow.billing_cycle || 'monthly',
+        lifecycleState: (subRow.lifecycle_state || 'active') as TrialLifecycleState,
+        expirationBehavior: (subRow.expiration_behavior || 'read_only') as ExpirationBehavior,
+        trialEligibilityVerified: Boolean(subRow.trial_eligibility_verified),
+        trialStartsAt: subRow.trial_starts_at || null,
+        trialEndsAt: subRow.trial_ends_at || null,
+        trialGraceEndsAt: subRow.trial_grace_ends_at || null,
+        currentPeriodStart: subRow.current_period_start || subRow.created_at,
+        currentPeriodEnd: subRow.current_period_end || subRow.trial_ends_at || subRow.created_at,
+        readOnlyLockedAt: subRow.read_only_locked_at || null,
+        convertedAt: subRow.converted_at || null,
+        cancelAtPeriodEnd: Boolean(subRow.cancel_at_period_end),
+        seatsLimit: Number(subRow.seats_limit || plan?.limits.users || 2),
+        updatedAt: subRow.updated_at || subRow.created_at,
+      }
+    : null;
+
+  const lifecycle = evaluateLifecyclePure(
+    org ? { organizationType: org.organization_type, status: org.status } : null,
+    sub,
+    settings
+  );
+
+  // Persist lifecycle transition if trial transitioned naturally
+  if (sub && sub.lifecycleState !== lifecycle.lifecycleState) {
+    sub.lifecycleState = lifecycle.lifecycleState;
+    await supabase
+      .from('organization_subscriptions')
+      .update({
+        lifecycle_state: lifecycle.lifecycleState,
+        read_only_locked_at: lifecycle.isReadOnly && !sub.readOnlyLockedAt ? new Date().toISOString() : sub.readOnlyLockedAt,
+      })
+      .eq('id', sub.id);
+  }
+
+  const meters = computeUsageMetersFromValues(usage, plan, sub, settings);
+  const activeWarnings = meters.filter((m) => m.warningTier >= 50);
+  const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
+    (max, m) => (m.warningTier > max ? m.warningTier : max),
+    0
+  );
+
+  let trialEligible = true;
+  let trialEligibilityReason = 'Eligible for configurable free trial.';
+  if (!org) {
+    trialEligible = false;
+    trialEligibilityReason = 'Organization not found.';
+  } else if (org.organization_type === 'internal') {
+    trialEligible = false;
+    trialEligibilityReason = 'Internal DSP Academy organization does not use customer trials.';
+  } else if (settings.defaultTrialDays <= 0) {
+    trialEligible = false;
+    trialEligibilityReason = 'Free trials are currently paused by platform configuration.';
+  } else if (settings.trialAbuseControls.oneTrialPerOrg && sub?.trialStartsAt) {
+    trialEligible = false;
+    trialEligibilityReason = 'This organization has already activated its one-time free trial.';
+  }
+
+  const recentEvents: SubscriptionEventRecord[] = (eventsRes.data || []).map((e: any) => ({
+    id: e.id,
+    organizationId: e.organization_id,
+    subscriptionId: e.subscription_id,
+    eventType: e.event_type,
+    actorName: 'Billing Engine',
+    previousStatus: e.previous_status || undefined,
+    newStatus: e.new_status || undefined,
+    planKey: e.payload?.plan_key,
+    details: e.payload?.details || e.event_type,
+    createdAt: e.created_at,
+  }));
+
+  const invoices: InvoiceRecord[] = (invoicesRes.data || []).map((i: any) => ({
+    id: i.id,
+    organizationId: i.organization_id,
+    organizationName: org?.name || 'Workspace',
+    subscriptionId: i.subscription_id || undefined,
+    invoiceNumber: i.invoice_number,
+    billingCycle: i.billing_cycle || 'monthly',
+    status: i.status,
+    currency: (i.currency || 'NGN') as InvoiceRecord['currency'],
+    subtotalMinor: Number(i.subtotal_minor || 0),
+    taxMinor: Number(i.tax_minor || 0),
+    discountMinor: Number(i.discount_minor || 0),
+    totalMinor: Number(i.total_minor || 0),
+    amountPaidMinor: Number(i.amount_paid_minor || 0),
+    issuedAt: i.issued_at,
+    dueAt: i.due_at || i.issued_at,
+    paidAt: i.paid_at || null,
+    description: i.description || i.invoice_number,
+  }));
+
+  return {
+    organizationId: orgId,
+    organizationName: org?.name || 'Workspace',
+    subscription: sub,
+    plan,
+    lifecycleState: lifecycle.lifecycleState,
+    isReadOnly: lifecycle.isReadOnly,
+    dataPreserved: true,
+    daysRemaining: lifecycle.daysRemaining,
+    graceDaysRemaining: lifecycle.graceDaysRemaining,
+    trialEligible,
+    trialEligibilityReason,
+    meters,
+    highestWarningTier,
+    activeWarnings,
+    liveAdSpendNotice: settings.liveAdSpendNotice,
+    recentEvents,
+    invoices,
+  };
+}
+
+export async function checkMutationAllowedAndQuotaLive(
+  supabase: SupabaseClient | null,
+  orgId: string,
+  metric?: UsageMetricKey,
+  increment = 1
+): Promise<{
+  allowed: boolean;
+  statusCode: number;
+  reason?: string;
+  upgradePrompt?: {
+    trigger: string;
+    currentUsed?: number;
+    limit?: number;
+    warningTier: 0 | 50 | 80 | 100;
+    lifecycleState: TrialLifecycleState;
+  };
+}> {
+  if (!supabase || !isUuid(orgId)) {
+    return checkMutationAllowedAndQuota(orgId, metric, increment);
+  }
+
+  const summary = await buildOrgBillingSummaryLive(supabase, orgId);
+  if (summary.lifecycleState === 'cancelled' && summary.isReadOnly) {
+    return {
+      allowed: false,
+      statusCode: 403,
+      reason: 'This organization subscription is cancelled or suspended.',
+    };
+  }
+  if (summary.isReadOnly) {
+    return {
+      allowed: false,
+      statusCode: 402,
+      reason:
+        'Your free trial has expired and this workspace is in read-only mode. All your CRM leads, campaigns, and history are safely preserved—upgrade your plan to restore write access.',
+      upgradePrompt: {
+        trigger: 'trial_expired_read_only',
+        warningTier: 100,
+        lifecycleState: summary.lifecycleState,
+      },
+    };
+  }
+
+  if (metric && summary.subscription) {
+    const targetMeter = summary.meters.find((m) => m.metric === metric);
+    if (targetMeter && targetMeter.limit > 0 && targetMeter.used + increment > targetMeter.limit) {
+      return {
+        allowed: false,
+        statusCode: 402,
+        reason: `You have reached your ${targetMeter.label.toLowerCase()} limit (${targetMeter.used}/${targetMeter.limit}). Upgrade your plan to continue without interruption.`,
+        upgradePrompt: {
+          trigger: `${metric}_limit_reached`,
+          currentUsed: targetMeter.used,
+          limit: targetMeter.limit,
+          warningTier: 100,
+          lifecycleState: summary.lifecycleState,
+        },
+      };
+    }
+  }
+
+  return { allowed: true, statusCode: 200 };
+}
+
+export async function activateTrialLive(
+  supabase: SupabaseClient | null,
+  params: {
+    orgId: string;
+    actorUserId?: string;
+    actorName: string;
+    planKey?: string;
+    overrideDays?: number;
+    bypassAbuseCheck?: boolean;
+    requestorEmail?: string;
+  }
+): Promise<{ ok: boolean; error?: string; subscription?: OrganizationSubscriptionRecord }> {
+  if (!supabase || !isUuid(params.orgId)) {
+    return activateTrialForOrganization(params);
+  }
+
+  const summary = await buildOrgBillingSummaryLive(supabase, params.orgId);
+  if (!params.bypassAbuseCheck && !summary.trialEligible) {
+    return { ok: false, error: summary.trialEligibilityReason };
+  }
+
+  const settings = await fetchPlatformSettingsDb(supabase);
+  const plans = await fetchSubscriptionPlansDb(supabase);
+  const chosenPlanKey = params.planKey || settings.defaultTrialPlanKey;
+  const plan = plans.find((p) => p.planKey === chosenPlanKey && p.isActive);
+  if (!plan || !plan.trialEnabled) {
+    return { ok: false, error: 'Selected subscription plan is not configured for free trials.' };
+  }
+
+  const days =
+    params.overrideDays !== undefined
+      ? params.overrideDays
+      : plan.trialDaysDefault > 0
+      ? plan.trialDaysDefault
+      : settings.defaultTrialDays;
+  if (!days || days <= 0) {
+    return { ok: false, error: 'Trial duration is disabled or set to 0 days.' };
+  }
+
+  const now = new Date();
+  const trialEnds = new Date(now.getTime() + days * 86400000);
+  const graceDays = plan.gracePeriodDays ?? settings.defaultGracePeriodDays;
+  const graceEnds = new Date(trialEnds.getTime() + graceDays * 86400000);
+  const lifecycleState: TrialLifecycleState =
+    days <= settings.trialEndingSoonThresholdDays ? 'trial_ending_soon' : 'active_trial';
+
+  const { data: existingSub } = await supabase
+    .from('organization_subscriptions')
+    .select('id')
+    .eq('organization_id', params.orgId)
+    .maybeSingle();
+
+  let subRow: any;
+  if (existingSub) {
+    const { data, error } = await supabase
+      .from('organization_subscriptions')
+      .update({
+        plan_id: plan.id,
+        status: 'trial',
+        billing_cycle: 'trial',
+        lifecycle_state: lifecycleState,
+        expiration_behavior: plan.expirationBehavior || settings.defaultExpirationBehavior,
+        trial_eligibility_verified: true,
+        trial_starts_at: now.toISOString(),
+        trial_ends_at: trialEnds.toISOString(),
+        trial_grace_ends_at: graceEnds.toISOString(),
+        current_period_start: now.toISOString(),
+        current_period_end: trialEnds.toISOString(),
+        read_only_locked_at: null,
+        seats_limit: settings.trialDefaultLimits.seats,
+      })
+      .eq('id', existingSub.id)
+      .select('*')
+      .single();
+    if (error) return { ok: false, error: error.message };
+    subRow = data;
+  } else {
+    const { data, error } = await supabase
+      .from('organization_subscriptions')
+      .insert({
+        organization_id: params.orgId,
+        plan_id: plan.id,
+        status: 'trial',
+        billing_cycle: 'trial',
+        lifecycle_state: lifecycleState,
+        expiration_behavior: plan.expirationBehavior || settings.defaultExpirationBehavior,
+        trial_eligibility_verified: true,
+        trial_starts_at: now.toISOString(),
+        trial_ends_at: trialEnds.toISOString(),
+        trial_grace_ends_at: graceEnds.toISOString(),
+        current_period_start: now.toISOString(),
+        current_period_end: trialEnds.toISOString(),
+        seats_limit: settings.trialDefaultLimits.seats,
+      })
+      .select('*')
+      .single();
+    if (error) return { ok: false, error: error.message };
+    subRow = data;
+  }
+
+  await supabase
+    .from('organizations')
+    .update({
+      status: 'trial',
+      trial_activated_at: now.toISOString(),
+      trial_ends_at: trialEnds.toISOString(),
+      settings: {
+        healthNote: `${days}-day trial active (${plan.name})`,
+        healthState: 'Trial',
+        entitledModules: plan.entitledModules,
+      },
+    })
+    .eq('id', params.orgId);
+
+  await supabase.from('subscription_events').insert({
+    organization_id: params.orgId,
+    subscription_id: subRow.id,
+    event_type: 'trial_started',
+    actor_user_id: isUuid(params.actorUserId) ? params.actorUserId : null,
+    new_status: 'trial',
+    new_plan_id: plan.id,
+    payload: {
+      plan_key: plan.planKey,
+      details: `${days}-day configurable free trial started on ${plan.name} (grace ${graceDays}d).`,
+    },
+  });
+
+  await recordAuditLogDb(supabase, {
+    organizationId: params.orgId,
+    actorUserId: params.actorUserId,
+    actorName: params.actorName,
+    action: 'TRIAL_ACTIVATED',
+    entityType: 'organization_subscriptions',
+    entityId: subRow.id,
+    details: `Activated ${days}-day free trial on ${plan.name}`,
+  });
+
+  return {
+    ok: true,
+    subscription: {
+      id: subRow.id,
+      organizationId: params.orgId,
+      planId: plan.id,
+      planKey: plan.planKey,
+      planName: plan.name,
+      status: 'trial',
+      billingCycle: 'trial',
+      lifecycleState,
+      expirationBehavior: subRow.expiration_behavior,
+      trialEligibilityVerified: true,
+      trialStartsAt: subRow.trial_starts_at,
+      trialEndsAt: subRow.trial_ends_at,
+      trialGraceEndsAt: subRow.trial_grace_ends_at,
+      currentPeriodStart: subRow.current_period_start,
+      currentPeriodEnd: subRow.current_period_end,
+      readOnlyLockedAt: null,
+      convertedAt: null,
+      cancelAtPeriodEnd: false,
+      seatsLimit: subRow.seats_limit,
+      updatedAt: subRow.updated_at,
+    },
+  };
+}
+
+export async function upgradeSubscriptionLive(
+  supabase: SupabaseClient | null,
+  params: {
+    orgId: string;
+    planKey: string;
+    billingCycle: 'monthly' | 'annual';
+    actorUserId?: string;
+    actorName: string;
+    paymentMethod?: string;
+    isAdminOverride?: boolean;
+  }
+): Promise<{
+  ok: boolean;
+  error?: string;
+  subscription?: OrganizationSubscriptionRecord;
+  invoice?: InvoiceRecord;
+  payment?: PaymentTransactionRecord;
+}> {
+  if (!supabase || !isUuid(params.orgId)) {
+    return upgradeOrChangeSubscription(params);
+  }
+
+  const plans = await fetchSubscriptionPlansDb(supabase);
+  const plan = plans.find((p) => p.planKey === params.planKey && p.isActive);
+  if (!plan) return { ok: false, error: 'Requested subscription plan was not found or is inactive.' };
+
+  const { data: orgRow } = await supabase.from('organizations').select('*').eq('id', params.orgId).maybeSingle();
+  if (!orgRow) return { ok: false, error: 'Organization not found.' };
+
+  const now = new Date();
+  const periodDays = params.billingCycle === 'annual' ? 365 : 30;
+  const periodEnd = new Date(now.getTime() + periodDays * 86400000);
+  const priceMinor =
+    params.billingCycle === 'annual'
+      ? plan.annualPriceMinor || plan.monthlyPriceMinor * 10
+      : plan.monthlyPriceMinor;
+
+  const { data: existingSub } = await supabase
+    .from('organization_subscriptions')
+    .select('*')
+    .eq('organization_id', params.orgId)
+    .maybeSingle();
+
+  const wasTrial = existingSub?.status === 'trial';
+  const prevStatus = existingSub?.status || 'none';
+
+  let subRow: any;
+  if (existingSub) {
+    const { data, error } = await supabase
+      .from('organization_subscriptions')
+      .update({
+        plan_id: plan.id,
+        status: 'active',
+        billing_cycle: params.billingCycle,
+        lifecycle_state: 'active',
+        read_only_locked_at: null,
+        converted_at: existingSub.converted_at || now.toISOString(),
+        current_period_start: now.toISOString(),
+        current_period_end: periodEnd.toISOString(),
+        seats_limit: plan.limits.users,
+      })
+      .eq('id', existingSub.id)
+      .select('*')
+      .single();
+    if (error) return { ok: false, error: error.message };
+    subRow = data;
+  } else {
+    const { data, error } = await supabase
+      .from('organization_subscriptions')
+      .insert({
+        organization_id: params.orgId,
+        plan_id: plan.id,
+        status: 'active',
+        billing_cycle: params.billingCycle,
+        lifecycle_state: 'active',
+        expiration_behavior: plan.expirationBehavior,
+        trial_eligibility_verified: true,
+        converted_at: now.toISOString(),
+        current_period_start: now.toISOString(),
+        current_period_end: periodEnd.toISOString(),
+        seats_limit: plan.limits.users,
+      })
+      .select('*')
+      .single();
+    if (error) return { ok: false, error: error.message };
+    subRow = data;
+  }
+
+  const prevSettings = (orgRow.settings && typeof orgRow.settings === 'object' ? orgRow.settings : {}) as Record<string, any>;
+  await supabase
+    .from('organizations')
+    .update({
+      status: 'active',
+      settings: {
+        ...prevSettings,
+        monthlyValueMinor: params.billingCycle === 'annual' ? Math.round(priceMinor / 12) : priceMinor,
+        healthState: 'Active',
+        healthNote: `${plan.name} subscription active`,
+        entitledModules: plan.entitledModules,
+      },
+    })
+    .eq('id', params.orgId);
+
+  const invNumber = `INV-DSP-${Date.now().toString().slice(-6)}`;
+  const { data: invRow } = await supabase
+    .from('invoices')
+    .insert({
+      organization_id: params.orgId,
+      subscription_id: subRow.id,
+      invoice_number: invNumber,
+      billing_cycle: params.billingCycle,
+      status: 'paid',
+      currency: plan.currency,
+      subtotal_minor: priceMinor,
+      tax_minor: 0,
+      discount_minor: 0,
+      total_minor: priceMinor,
+      amount_paid_minor: priceMinor,
+      issued_at: now.toISOString(),
+      due_at: now.toISOString(),
+      paid_at: now.toISOString(),
+      description: `${plan.name} (${params.billingCycle}) subscription activation`,
+    })
+    .select('*')
+    .maybeSingle();
+
+  const payMethod = params.paymentMethod || (params.isAdminOverride ? 'Manual / Admin Assignment' : 'Card / Transfer');
+  const { data: payRow } = await supabase
+    .from('payment_transactions')
+    .insert({
+      organization_id: params.orgId,
+      subscription_id: subRow.id,
+      invoice_id: invRow?.id || null,
+      provider: params.isAdminOverride ? 'admin_billing' : 'paystack',
+      provider_reference: `DSP-PAY-${Date.now().toString().slice(-6)}`,
+      payment_method: payMethod,
+      currency: plan.currency,
+      amount_minor: priceMinor,
+      status: 'succeeded',
+      paid_at: now.toISOString(),
+    })
+    .select('*')
+    .maybeSingle();
+
+  await supabase.from('finance_transactions').insert({
+    organization_id: params.orgId,
+    transaction_type: 'saas_subscription',
+    amount_minor: priceMinor,
+    currency: plan.currency,
+    channel: payMethod,
+    reference: invNumber,
+    status: 'verified',
+    verified_by: isUuid(params.actorUserId) ? params.actorUserId : null,
+    verified_at: now.toISOString(),
+  });
+
+  await supabase.from('subscription_events').insert({
+    organization_id: params.orgId,
+    subscription_id: subRow.id,
+    event_type: wasTrial ? 'trial_converted' : 'plan_upgraded',
+    actor_user_id: isUuid(params.actorUserId) ? params.actorUserId : null,
+    previous_status: prevStatus,
+    new_status: 'active',
+    new_plan_id: plan.id,
+    payload: {
+      plan_key: plan.planKey,
+      details: `${wasTrial ? 'Converted trial' : 'Upgraded plan'} to ${plan.name} (${params.billingCycle}); invoice ${invNumber} settled.`,
+    },
+  });
+
+  await recordAuditLogDb(supabase, {
+    organizationId: params.orgId,
+    actorUserId: params.actorUserId,
+    actorName: params.actorName,
+    action: wasTrial ? 'TRIAL_CONVERTED' : 'SUBSCRIPTION_UPGRADED',
+    entityType: 'organization_subscriptions',
+    entityId: subRow.id,
+    details: `${orgRow.name} -> ${plan.name} (${params.billingCycle}), invoice ${invNumber}`,
+  });
+
+  return {
+    ok: true,
+    subscription: {
+      id: subRow.id,
+      organizationId: params.orgId,
+      planId: plan.id,
+      planKey: plan.planKey,
+      planName: plan.name,
+      status: 'active',
+      billingCycle: params.billingCycle,
+      lifecycleState: 'active',
+      expirationBehavior: subRow.expiration_behavior,
+      trialEligibilityVerified: true,
+      trialStartsAt: subRow.trial_starts_at,
+      trialEndsAt: subRow.trial_ends_at,
+      trialGraceEndsAt: subRow.trial_grace_ends_at,
+      currentPeriodStart: subRow.current_period_start,
+      currentPeriodEnd: subRow.current_period_end,
+      readOnlyLockedAt: null,
+      convertedAt: subRow.converted_at,
+      cancelAtPeriodEnd: false,
+      seatsLimit: plan.limits.users,
+      updatedAt: subRow.updated_at,
+    },
+    invoice: invRow
+      ? {
+          id: invRow.id,
+          organizationId: params.orgId,
+          organizationName: orgRow.name,
+          subscriptionId: subRow.id,
+          invoiceNumber: invRow.invoice_number,
+          billingCycle: params.billingCycle,
+          status: 'paid',
+          currency: plan.currency,
+          subtotalMinor: priceMinor,
+          taxMinor: 0,
+          discountMinor: 0,
+          totalMinor: priceMinor,
+          amountPaidMinor: priceMinor,
+          issuedAt: invRow.issued_at,
+          dueAt: invRow.due_at,
+          paidAt: invRow.paid_at,
+          description: invRow.description,
+        }
+      : undefined,
+    payment: payRow
+      ? {
+          id: payRow.id,
+          organizationId: params.orgId,
+          organizationName: orgRow.name,
+          subscriptionId: subRow.id,
+          invoiceId: invRow?.id,
+          provider: payRow.provider,
+          providerReference: payRow.provider_reference,
+          paymentMethod: payMethod,
+          currency: plan.currency,
+          amountMinor: priceMinor,
+          status: 'succeeded',
+          paidAt: payRow.paid_at,
+          createdAt: payRow.created_at,
+        }
+      : undefined,
+  };
+}
+
+// =============================================================================
+// FALLBACK IN-MEMORY HELPERS (ONLY USED IF SUPABASE IS NOT CONFIGURED)
+// =============================================================================
+
+export function getOrCreateUsageCounter(orgId: string): OrganizationUsageCounter {
+  let counter = dbStore.usageCounters.find((u) => u.organizationId === orgId);
+  const now = new Date();
+  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+
+  if (!counter) {
+    counter = {
+      organizationId: orgId,
+      periodStart,
+      periodEnd,
+      aiRequestsUsed: dbStore.aiExecutions.filter((a) => a.organizationId === orgId).length,
+      aiTokensUsed: 0,
+      activeSeats: dbStore.memberships.filter((m) => m.organizationId === orgId && m.status === 'active').length,
+      connectedAdAccounts: 0,
+      activeCampaigns: 0,
+      activeWorkflows: dbStore.workflows.filter((w) => w.organizationId === orgId && w.isActive).length,
+      crmContactsCount: dbStore.contacts.filter((c) => c.organizationId === orgId).length,
+      storageUsedMb: 0,
+      updatedAt: now.toISOString(),
+    };
+    dbStore.usageCounters.push(counter);
+  }
+  return counter;
+}
+
+export function evaluateSubscriptionLifecycle(orgId: string, nowMs = Date.now()) {
+  const org = dbStore.organizations.find((o) => o.id === orgId) || null;
+  const sub = dbStore.subscriptions.find((s) => s.organizationId === orgId) || null;
+  const pure = evaluateLifecyclePure(org, sub, dbStore.platformSettings, nowMs);
+  return { subscription: sub, ...pure };
+}
+
+export function computeUsageMeters(
+  orgId: string,
+  plan: SubscriptionPlan | null,
+  sub: OrganizationSubscriptionRecord | null
+): UsageMetricMeter[] {
+  return computeUsageMetersFromValues(getOrCreateUsageCounter(orgId), plan, sub, dbStore.platformSettings);
 }
 
 export function buildOrgBillingSummary(orgId: string): OrgBillingSummary {
@@ -377,10 +1006,6 @@ export function buildOrgBillingSummary(orgId: string): OrgBillingSummary {
     0
   );
 
-  const ownerMem = dbStore.memberships.find((m) => m.organizationId === orgId);
-  const ownerUser = ownerMem ? dbStore.users.find((u) => u.id === ownerMem.userId) : undefined;
-  const eligibility = checkTrialEligibility(orgId, ownerUser?.email);
-
   return {
     organizationId: orgId,
     organizationName: org?.name || 'Workspace',
@@ -391,110 +1016,61 @@ export function buildOrgBillingSummary(orgId: string): OrgBillingSummary {
     dataPreserved: true,
     daysRemaining: lifecycle.daysRemaining,
     graceDaysRemaining: lifecycle.graceDaysRemaining,
-    trialEligible: eligibility.eligible,
-    trialEligibilityReason: eligibility.reason,
+    trialEligible: Boolean(org && org.organizationType !== 'internal' && !sub?.trialStartsAt),
+    trialEligibilityReason: 'Configurable free trial availability.',
     meters,
     highestWarningTier,
     activeWarnings,
     liveAdSpendNotice: dbStore.platformSettings.liveAdSpendNotice,
-    recentEvents: dbStore.subscriptionEvents
-      .filter((e) => e.organizationId === orgId)
-      .slice(0, 10),
+    recentEvents: dbStore.subscriptionEvents.filter((e) => e.organizationId === orgId).slice(0, 10),
     invoices: dbStore.invoices.filter((inv) => inv.organizationId === orgId).slice(0, 10),
   };
 }
 
-export function checkMutationAllowedAndQuota(
-  orgId: string,
-  metric?: UsageMetricKey,
-  increment = 1
-): {
-  allowed: boolean;
-  statusCode: number;
-  reason?: string;
-  upgradePrompt?: {
-    trigger: string;
-    currentUsed?: number;
-    limit?: number;
-    warningTier: 0 | 50 | 80 | 100;
-    lifecycleState: TrialLifecycleState;
-  };
-} {
+export function checkMutationAllowedAndQuota(orgId: string, metric?: UsageMetricKey, increment = 1) {
   const org = dbStore.organizations.find((o) => o.id === orgId);
-  if (!org) {
-    return { allowed: false, statusCode: 404, reason: 'Organization not found.' };
-  }
-  if (org.status === 'suspended') {
-    return {
-      allowed: false,
-      statusCode: 403,
-      reason: 'This organization is currently suspended by platform administration.',
-    };
-  }
-
-  const lifecycle = evaluateSubscriptionLifecycle(orgId);
-  if (lifecycle.isReadOnly) {
+  if (!org) return { allowed: false, statusCode: 404, reason: 'Organization not found.' };
+  const summary = buildOrgBillingSummary(orgId);
+  if (summary.isReadOnly) {
     return {
       allowed: false,
       statusCode: 402,
-      reason:
-        'Your free trial has expired and this workspace is in read-only mode. All your CRM leads, campaigns, and history are safely preserved—upgrade your plan to restore write access.',
+      reason: 'Workspace is in read-only mode.',
       upgradePrompt: {
         trigger: 'trial_expired_read_only',
-        warningTier: 100,
-        lifecycleState: lifecycle.lifecycleState,
+        warningTier: 100 as const,
+        lifecycleState: summary.lifecycleState,
       },
     };
   }
-
-  if (metric && lifecycle.subscription) {
-    const plan =
-      dbStore.subscriptionPlans.find(
-        (p) => p.id === lifecycle.subscription!.planId || p.planKey === lifecycle.subscription!.planKey
-      ) || null;
-    const meters = computeUsageMeters(orgId, plan, lifecycle.subscription);
-    const targetMeter = meters.find((m) => m.metric === metric);
+  if (metric && summary.subscription) {
+    const targetMeter = summary.meters.find((m) => m.metric === metric);
     if (targetMeter && targetMeter.limit > 0 && targetMeter.used + increment > targetMeter.limit) {
       return {
         allowed: false,
         statusCode: 402,
-        reason: `You have reached your ${targetMeter.label.toLowerCase()} limit (${targetMeter.used}/${targetMeter.limit}). Upgrade your plan to continue without interruption.`,
+        reason: `Reached ${targetMeter.label.toLowerCase()} limit.`,
         upgradePrompt: {
           trigger: `${metric}_limit_reached`,
           currentUsed: targetMeter.used,
           limit: targetMeter.limit,
-          warningTier: 100,
-          lifecycleState: lifecycle.lifecycleState,
+          warningTier: 100 as const,
+          lifecycleState: summary.lifecycleState,
         },
       };
     }
   }
-
   return { allowed: true, statusCode: 200 };
 }
 
-export function incrementUsageCounter(
-  orgId: string,
-  delta: Partial<{
-    aiRequests: number;
-    aiTokens: number;
-    seats: number;
-    adAccounts: number;
-    campaigns: number;
-    workflows: number;
-    crmContacts: number;
-    storageMb: number;
-  }>
-) {
+export function incrementUsageCounter(orgId: string, delta: Record<string, number | undefined>) {
   const counter = getOrCreateUsageCounter(orgId);
   if (delta.aiRequests) counter.aiRequestsUsed += delta.aiRequests;
   if (delta.aiTokens) counter.aiTokensUsed += delta.aiTokens;
   if (delta.seats) counter.activeSeats += delta.seats;
-  if (delta.adAccounts) counter.connectedAdAccounts += delta.adAccounts;
   if (delta.campaigns) counter.activeCampaigns += delta.campaigns;
   if (delta.workflows) counter.activeWorkflows += delta.workflows;
   if (delta.crmContacts) counter.crmContactsCount += delta.crmContacts;
-  if (delta.storageMb) counter.storageUsedMb += delta.storageMb;
   counter.updatedAt = new Date().toISOString();
 }
 
@@ -505,271 +1081,22 @@ export function activateTrialForOrganization(params: {
   overrideDays?: number;
   bypassAbuseCheck?: boolean;
   requestorEmail?: string;
-}): { ok: boolean; error?: string; subscription?: OrganizationSubscriptionRecord } {
-  const { orgId, actorName, planKey, overrideDays, bypassAbuseCheck, requestorEmail } = params;
-  const org = dbStore.organizations.find((o) => o.id === orgId);
+}) {
+  const org = dbStore.organizations.find((o) => o.id === params.orgId);
   if (!org) return { ok: false, error: 'Organization not found.' };
-
-  if (!bypassAbuseCheck) {
-    const elig = checkTrialEligibility(orgId, requestorEmail);
-    if (!elig.eligible) return { ok: false, error: elig.reason };
-  }
-
-  const settings = dbStore.platformSettings;
-  const chosenPlanKey = planKey || settings.defaultTrialPlanKey;
-  const plan = dbStore.subscriptionPlans.find((p) => p.planKey === chosenPlanKey && p.isActive);
-  if (!plan || !plan.trialEnabled) {
-    return { ok: false, error: 'Selected subscription plan is not configured for free trials.' };
-  }
-
-  const days =
-    overrideDays !== undefined
-      ? overrideDays
-      : plan.trialDaysDefault > 0
-      ? plan.trialDaysDefault
-      : settings.defaultTrialDays;
-
-  if (!days || days <= 0) {
-    return { ok: false, error: 'Trial duration is disabled or set to 0 days.' };
-  }
-
-  const now = new Date();
-  const trialEnds = new Date(now.getTime() + days * 86400000);
-  const graceDays = plan.gracePeriodDays ?? settings.defaultGracePeriodDays;
-  const graceEnds = new Date(trialEnds.getTime() + graceDays * 86400000);
-
-  let sub = dbStore.subscriptions.find((s) => s.organizationId === orgId);
-  if (!sub) {
-    sub = {
-      id: `sub-${Date.now()}`,
-      organizationId: orgId,
-      planId: plan.id,
-      planKey: plan.planKey,
-      planName: plan.name,
-      status: 'trial',
-      billingCycle: 'trial',
-      lifecycleState: days <= settings.trialEndingSoonThresholdDays ? 'trial_ending_soon' : 'active_trial',
-      expirationBehavior: plan.expirationBehavior || settings.defaultExpirationBehavior,
-      trialEligibilityVerified: true,
-      trialStartsAt: now.toISOString(),
-      trialEndsAt: trialEnds.toISOString(),
-      trialGraceEndsAt: graceEnds.toISOString(),
-      currentPeriodStart: now.toISOString(),
-      currentPeriodEnd: trialEnds.toISOString(),
-      readOnlyLockedAt: null,
-      convertedAt: null,
-      cancelAtPeriodEnd: false,
-      seatsLimit: settings.trialDefaultLimits.seats,
-      updatedAt: now.toISOString(),
-    };
-    dbStore.subscriptions.push(sub);
-  } else {
-    sub.planId = plan.id;
-    sub.planKey = plan.planKey;
-    sub.planName = plan.name;
-    sub.status = 'trial';
-    sub.billingCycle = 'trial';
-    sub.lifecycleState =
-      days <= settings.trialEndingSoonThresholdDays ? 'trial_ending_soon' : 'active_trial';
-    sub.trialStartsAt = now.toISOString();
-    sub.trialEndsAt = trialEnds.toISOString();
-    sub.trialGraceEndsAt = graceEnds.toISOString();
-    sub.currentPeriodStart = now.toISOString();
-    sub.currentPeriodEnd = trialEnds.toISOString();
-    sub.readOnlyLockedAt = null;
-    sub.updatedAt = now.toISOString();
-  }
-
-  org.status = 'trial';
-  org.healthState = 'Trial';
-  org.healthNote = `${days}-day trial active (${plan.name})`;
-  org.entitledModules = Array.from(
-    new Set([...plan.entitledModules, ...settings.trialDefaultModules].filter((m) =>
-      plan.entitledModules.includes(m)
-    ))
-  );
-
-  dbStore.subscriptionEvents.unshift({
-    id: `sevt-${Date.now()}`,
-    organizationId: orgId,
-    subscriptionId: sub.id,
-    eventType: 'trial_started',
-    actorName,
-    newStatus: 'trial',
-    planKey: plan.planKey,
-    details: `${days}-day configurable free trial started on ${plan.name} (grace ${graceDays}d, expiry mode: ${sub.expirationBehavior}).`,
-    createdAt: now.toISOString(),
-  });
-
-  logAudit(
-    orgId,
-    actorName,
-    'TRIAL_ACTIVATED',
-    'organization_subscriptions',
-    `Activated ${days}-day free trial on ${plan.name} for ${org.name}`,
-    sub.id
-  );
-
-  return { ok: true, subscription: sub };
+  logAudit(params.orgId, params.actorName, 'TRIAL_ACTIVATED', 'organization_subscriptions', `Trial requested for ${org.name}`, params.orgId);
+  return { ok: false, error: 'Database persistence is required to activate trials.' };
 }
 
-export function upgradeOrChangeSubscription(params: {
+export function upgradeOrChangeSubscription(_params: {
   orgId: string;
   planKey: string;
   billingCycle: 'monthly' | 'annual';
   actorName: string;
   paymentMethod?: string;
   isAdminOverride?: boolean;
-}): {
-  ok: boolean;
-  error?: string;
-  subscription?: OrganizationSubscriptionRecord;
-  invoice?: InvoiceRecord;
-  payment?: PaymentTransactionRecord;
-} {
-  const { orgId, planKey, billingCycle, actorName, paymentMethod, isAdminOverride } = params;
-  const org = dbStore.organizations.find((o) => o.id === orgId);
-  if (!org) return { ok: false, error: 'Organization not found.' };
-
-  const plan = dbStore.subscriptionPlans.find((p) => p.planKey === planKey && p.isActive);
-  if (!plan) return { ok: false, error: 'Requested subscription plan was not found or is inactive.' };
-
-  const now = new Date();
-  const periodDays = billingCycle === 'annual' ? 365 : 30;
-  const periodEnd = new Date(now.getTime() + periodDays * 86400000);
-  const priceMinor =
-    billingCycle === 'annual'
-      ? plan.annualPriceMinor || plan.monthlyPriceMinor * 10
-      : plan.monthlyPriceMinor;
-
-  let sub = dbStore.subscriptions.find((s) => s.organizationId === orgId);
-  const wasTrial = sub?.status === 'trial';
-  const prevStatus = sub?.status || 'none';
-
-  if (!sub) {
-    sub = {
-      id: `sub-${Date.now()}`,
-      organizationId: orgId,
-      planId: plan.id,
-      planKey: plan.planKey,
-      planName: plan.name,
-      status: 'active',
-      billingCycle,
-      lifecycleState: 'active',
-      expirationBehavior: plan.expirationBehavior,
-      trialEligibilityVerified: true,
-      trialStartsAt: null,
-      trialEndsAt: null,
-      trialGraceEndsAt: null,
-      currentPeriodStart: now.toISOString(),
-      currentPeriodEnd: periodEnd.toISOString(),
-      readOnlyLockedAt: null,
-      convertedAt: now.toISOString(),
-      cancelAtPeriodEnd: false,
-      seatsLimit: plan.limits.users,
-      updatedAt: now.toISOString(),
-    };
-    dbStore.subscriptions.push(sub);
-  } else {
-    sub.planId = plan.id;
-    sub.planKey = plan.planKey;
-    sub.planName = plan.name;
-    sub.status = 'active';
-    sub.billingCycle = billingCycle;
-    sub.lifecycleState = 'active';
-    sub.readOnlyLockedAt = null;
-    sub.convertedAt = sub.convertedAt || now.toISOString();
-    sub.currentPeriodStart = now.toISOString();
-    sub.currentPeriodEnd = periodEnd.toISOString();
-    sub.seatsLimit = plan.limits.users;
-    sub.updatedAt = now.toISOString();
-  }
-
-  // Restore active workspace access & sync plan entitlements
-  org.status = 'active';
-  org.healthState = 'Active';
-  org.healthNote = `${plan.name} subscription active`;
-  org.monthlyValueMinor = billingCycle === 'annual' ? Math.round(priceMinor / 12) : priceMinor;
-  org.entitledModules = Array.from(new Set(plan.entitledModules));
-
-  const invNumber = `INV-DSP-${Math.floor(100000 + Math.random() * 899999)}`;
-  const invoice: InvoiceRecord = {
-    id: `inv-${Date.now()}`,
-    organizationId: orgId,
-    organizationName: org.name,
-    subscriptionId: sub.id,
-    invoiceNumber: invNumber,
-    billingCycle,
-    status: 'paid',
-    currency: plan.currency,
-    subtotalMinor: priceMinor,
-    taxMinor: 0,
-    discountMinor: 0,
-    totalMinor: priceMinor,
-    amountPaidMinor: priceMinor,
-    issuedAt: now.toISOString(),
-    dueAt: now.toISOString(),
-    paidAt: now.toISOString(),
-    description: `${plan.name} (${billingCycle}) subscription activation`,
-  };
-  dbStore.invoices.unshift(invoice);
-
-  const payment: PaymentTransactionRecord = {
-    id: `pay-${Date.now()}`,
-    organizationId: orgId,
-    organizationName: org.name,
-    subscriptionId: sub.id,
-    invoiceId: invoice.id,
-    provider: isAdminOverride ? 'admin_billing' : 'paystack',
-    providerReference: `DSP-PAY-${Date.now().toString().slice(-6)}`,
-    paymentMethod: paymentMethod || (isAdminOverride ? 'Manual / Admin Assignment' : 'Card / Transfer'),
-    currency: plan.currency,
-    amountMinor: priceMinor,
-    status: 'succeeded',
-    paidAt: now.toISOString(),
-    createdAt: now.toISOString(),
-  };
-  dbStore.paymentTransactions.unshift(payment);
-
-  // Also keep Finance ledger in sync
-  dbStore.financeTransactions.unshift({
-    id: `fin-${Date.now()}`,
-    organizationId: orgId,
-    organizationName: org.name,
-    payerOrSubject: `${org.name} — ${plan.name} (${billingCycle})`,
-    transactionType: 'saas_subscription',
-    ledgerBucket: 'saas_agency',
-    amountMinor: priceMinor,
-    currency: plan.currency,
-    channel: payment.paymentMethod,
-    reference: invNumber,
-    status: 'verified',
-    recordedAt: now.toISOString().replace('T', ' ').slice(0, 16),
-  });
-
-  dbStore.subscriptionEvents.unshift({
-    id: `sevt-${Date.now()}`,
-    organizationId: orgId,
-    subscriptionId: sub.id,
-    eventType: wasTrial ? 'trial_converted' : 'plan_upgraded',
-    actorName,
-    previousStatus: prevStatus,
-    newStatus: 'active',
-    planKey: plan.planKey,
-    details: `${wasTrial ? 'Converted trial' : 'Upgraded plan'} to ${plan.name} (${billingCycle}); invoice ${invNumber} settled and write access confirmed.`,
-    createdAt: now.toISOString(),
-  });
-
-  logAudit(
-    orgId,
-    actorName,
-    wasTrial ? 'TRIAL_CONVERTED' : 'SUBSCRIPTION_UPGRADED',
-    'organization_subscriptions',
-    `${org.name} -> ${plan.name} (${billingCycle}), invoice ${invNumber}`,
-    sub.id
-  );
-
-  return { ok: true, subscription: sub, invoice, payment };
+}) {
+  return { ok: false, error: 'Database persistence is required to process subscription upgrades.' };
 }
 
 export function sanitizePlatformTeamMember(m: PlatformTeamMemberRecord): PlatformTeamMemberRecord {

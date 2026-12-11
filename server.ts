@@ -2,29 +2,48 @@ import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   dbStore,
   hashPassword,
   verifyPassword,
-  logAudit,
   getAccessibleOrganizationsForUser,
   canUserAccessOrganization,
   getUserPermissionsForOrganization,
   ROLE_PERMISSIONS,
+  CLIENT_MODULES,
 } from './server/dataStore.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import {
   isPlatformAdminUser,
   isDspInternalTeamMember,
-  buildOrgBillingSummary,
-  checkMutationAllowedAndQuota,
-  incrementUsageCounter,
-  activateTrialForOrganization,
-  upgradeOrChangeSubscription,
-  evaluateSubscriptionLifecycle,
-  getOrCreateUsageCounter,
+  buildOrgBillingSummaryLive,
+  checkMutationAllowedAndQuotaLive,
+  incrementUsageCounterLive,
+  activateTrialLive,
+  upgradeSubscriptionLive,
+  computeUsageMetersFromValues,
+  evaluateLifecyclePure,
 } from './server/trialEngine.ts';
+import {
+  canUserAccessOrganizationDb,
+  ensureClientWorkspaceOnSignupDb,
+  fetchAiConversationsDb,
+  fetchAiMessagesDb,
+  fetchAllPlatformAdminRowsDb,
+  fetchPlatformSettingsDb,
+  fetchScheduledReportsDb,
+  fetchSubscriptionPlansDb,
+  fetchWorkspaceDataDb,
+  getAccessibleOrganizationsDb,
+  getUserPermissionsForOrgDb,
+  isMissingTableError,
+  isUuid,
+  normalizePlatformRole,
+  recordAuditLogDb,
+  resolveOrgRoleId,
+  runSystemDiagnosticsDb,
+} from './server/supabaseRepo.ts';
 import type {
   UserProfile,
   PipelineStageName,
@@ -66,7 +85,7 @@ const isSupabaseServerConfigured = Boolean(
     (SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY)
 );
 
-const supabaseServer = isSupabaseServerConfigured
+const supabaseServer: SupabaseClient | null = isSupabaseServerConfigured
   ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     })
@@ -87,7 +106,7 @@ function buildAllowedOrigins(): Set<string> {
       const parsed = new URL(val);
       origins.add(parsed.origin);
     } catch {
-      // Ignore malformed origin placeholders
+      // ignore malformed URL
     }
   }
   return origins;
@@ -103,13 +122,10 @@ function signSessionToken(user: UserProfile): string {
   const payload: TokenPayload = {
     sub: user.id,
     email: user.email,
-    exp: Date.now() + 1000 * 60 * 60 * 12, // 12 hours
+    exp: Date.now() + 1000 * 60 * 60 * 12,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', SIGNING_SECRET)
-    .update(encoded)
-    .digest('base64url');
+  const sig = crypto.createHmac('sha256', SIGNING_SECRET).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -117,10 +133,7 @@ function verifySessionToken(token: string): TokenPayload | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expected = crypto
-    .createHmac('sha256', SIGNING_SECRET)
-    .update(encoded)
-    .digest('base64url');
+  const expected = crypto.createHmac('sha256', SIGNING_SECRET).update(encoded).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
@@ -135,9 +148,11 @@ function verifySessionToken(token: string): TokenPayload | null {
 
 interface AuthedRequest extends Request {
   user?: UserProfile;
+  authMetadata?: Record<string, any>;
   platformRole?: PlatformTeamRole | null;
   isPlatformAdmin?: boolean;
   isDspInternalTeam?: boolean;
+  dbClient?: SupabaseClient | null;
 }
 
 interface SupabaseProfileRow {
@@ -150,20 +165,6 @@ interface SupabaseProfileRow {
   platform_role: string | null;
 }
 
-function normalizePlatformRole(raw: string | null | undefined): PlatformTeamRole | null {
-  if (
-    raw === 'super_admin' ||
-    raw === 'platform_admin' ||
-    raw === 'dsp_operations' ||
-    raw === 'dsp_account_lead' ||
-    raw === 'dsp_support' ||
-    raw === 'dsp_finance'
-  ) {
-    return raw;
-  }
-  return null;
-}
-
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -171,26 +172,23 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return res.status(401).json({ error: 'Authentication required.' });
   }
 
-  // 1. Check local HMAC session token
+  // 1. Check local HMAC session token (only if Supabase is not configured)
   const localPayload = verifySessionToken(token);
-  if (localPayload) {
+  if (localPayload && !supabaseServer) {
     const foundUser = dbStore.users.find((u) => u.id === localPayload.sub);
     if (!foundUser) {
       return res.status(401).json({ error: 'Session user not found.' });
     }
     const { passwordHash: _, ...safeUser } = foundUser;
-    const platformMember = dbStore.platformTeamMembers.find(
-      (p) => p.userId === safeUser.id && p.isActive
-    );
     req.user = safeUser;
     req.isPlatformAdmin = isPlatformAdminUser(safeUser.id, safeUser.isPlatformSuperAdmin);
     req.isDspInternalTeam = isDspInternalTeamMember(safeUser.id, safeUser.isPlatformSuperAdmin);
-    req.platformRole =
-      platformMember?.platformRole || (safeUser.isPlatformSuperAdmin ? 'super_admin' : null);
+    req.platformRole = safeUser.isPlatformSuperAdmin ? 'super_admin' : null;
+    req.dbClient = null;
     return next();
   }
 
-  // 2. Verify Supabase Auth JWT and resolve live user_profiles + public.is_platform_admin()
+  // 2. Verify Supabase Auth JWT & evaluate live user_profiles + public.is_platform_admin()
   if (supabaseServer) {
     try {
       const { data, error } = await supabaseServer.auth.getUser(token);
@@ -205,7 +203,6 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
         let profile: SupabaseProfileRow | null = null;
         let rpcIsPlatformAdmin = false;
 
-        // Evaluate public.is_platform_admin() and user_profiles using the authenticated user JWT
         const [profileRes, rpcAdminRes] = await Promise.all([
           userSupabase
             .from('user_profiles')
@@ -252,7 +249,6 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
         let resolvedPlatformRole: PlatformTeamRole | null =
           profileRole || (isPlatformAdmin ? 'super_admin' : null);
 
-        // Only query platform_team_members if user did not already qualify via user_profiles / is_platform_admin()
         if (!isPlatformAdmin) {
           const teamRes = await userSupabase
             .from('platform_team_members')
@@ -288,40 +284,19 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
             .toUpperCase() ||
           'U';
 
-        let localUser = dbStore.users.find(
-          (u) =>
-            u.id === authUser.id ||
-            (resolvedEmail && u.email.toLowerCase() === resolvedEmail.toLowerCase())
-        );
-        if (!localUser) {
-          localUser = {
-            id: authUser.id,
-            fullName: resolvedFullName,
-            email: resolvedEmail,
-            avatarInitials: resolvedInitials,
-            isPlatformSuperAdmin: isPlatformAdmin,
-            passwordHash: '',
-          };
-          dbStore.users.push(localUser);
-        } else {
-          localUser.fullName = resolvedFullName;
-          localUser.avatarInitials = resolvedInitials;
-          localUser.isPlatformSuperAdmin = isPlatformAdmin || localUser.isPlatformSuperAdmin;
-        }
-
-        const { passwordHash: _, ...safeUser } = localUser;
-        const effectivePlatformAdmin =
-          isPlatformAdmin || isPlatformAdminUser(safeUser.id, safeUser.isPlatformSuperAdmin);
-        const effectiveInternalTeam =
-          effectivePlatformAdmin ||
-          Boolean(resolvedPlatformRole) ||
-          isDspInternalTeamMember(safeUser.id, safeUser.isPlatformSuperAdmin);
-
-        req.user = safeUser;
-        req.isPlatformAdmin = effectivePlatformAdmin;
-        req.isDspInternalTeam = effectiveInternalTeam;
-        req.platformRole =
-          resolvedPlatformRole || (effectivePlatformAdmin ? 'super_admin' : null);
+        req.user = {
+          id: authUser.id,
+          fullName: resolvedFullName,
+          email: resolvedEmail,
+          avatarInitials: resolvedInitials,
+          isPlatformSuperAdmin: isPlatformAdmin,
+        };
+        req.authMetadata = (authUser.user_metadata || {}) as Record<string, any>;
+        req.isPlatformAdmin = isPlatformAdmin;
+        req.isDspInternalTeam = Boolean(isPlatformAdmin || resolvedPlatformRole);
+        req.platformRole = resolvedPlatformRole || (isPlatformAdmin ? 'super_admin' : null);
+        // Use service role client when present for server-validated writes; otherwise user-scoped JWT client
+        req.dbClient = SUPABASE_SERVICE_ROLE_KEY ? supabaseServer : userSupabase;
         return next();
       }
     } catch (err) {
@@ -333,27 +308,51 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   return res.status(401).json({ error: 'Invalid or expired authentication token.' });
 }
 
-function assertOrgAccess(req: AuthedRequest, res: Response, orgId: string, requiredPerm?: string): boolean {
+async function assertOrgAccess(
+  req: AuthedRequest,
+  res: Response,
+  orgId: string,
+  requiredPerm?: string
+): Promise<boolean> {
   const user = req.user;
   if (!user) {
     res.status(401).json({ error: 'Authentication required.' });
     return false;
   }
+  const db = req.dbClient;
+
   if (orgId === 'all') {
-    if (!req.isPlatformAdmin && !isPlatformAdminUser(user.id, user.isPlatformSuperAdmin)) {
+    if (!req.isPlatformAdmin) {
       res.status(403).json({ error: 'Agency-wide cross-tenant view requires platform administrator privileges.' });
       return false;
     }
     return true;
   }
+
+  if (db) {
+    const allowed = await canUserAccessOrganizationDb(db, user, orgId, Boolean(req.isPlatformAdmin));
+    if (!allowed) {
+      res.status(403).json({ error: 'Access denied: you are not an active member or assigned agency staff for this workspace.' });
+      return false;
+    }
+    if (requiredPerm) {
+      const perms = await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
+      if (!perms.includes('*') && !perms.includes(requiredPerm)) {
+        res.status(403).json({ error: `Permission denied: missing "${requiredPerm}" authorization.` });
+        return false;
+      }
+    }
+    return true;
+  }
+
   if (!canUserAccessOrganization(user, orgId)) {
-    res.status(403).json({ error: 'Access denied: you are not an active member or assigned agency staff for this workspace.' });
+    res.status(403).json({ error: 'Access denied.' });
     return false;
   }
   if (requiredPerm) {
     const perms = getUserPermissionsForOrganization(user, orgId);
     if (!perms.includes('*') && !perms.includes(requiredPerm)) {
-      res.status(403).json({ error: `Permission denied: missing "${requiredPerm}" authorization.` });
+      res.status(403).json({ error: `Permission denied: missing "${requiredPerm}".` });
       return false;
     }
   }
@@ -361,7 +360,7 @@ function assertOrgAccess(req: AuthedRequest, res: Response, orgId: string, requi
 }
 
 function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.user || (!req.isPlatformAdmin && !isPlatformAdminUser(req.user.id, req.user.isPlatformSuperAdmin))) {
+  if (!req.user || !req.isPlatformAdmin) {
     return res.status(403).json({
       error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
     });
@@ -370,7 +369,7 @@ function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunct
 }
 
 function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.user || (!req.isDspInternalTeam && !isDspInternalTeamMember(req.user.id, req.user.isPlatformSuperAdmin))) {
+  if (!req.user || !req.isDspInternalTeam) {
     return res.status(403).json({
       error: 'Access restricted: authorized DSP Academy internal platform personnel required.',
     });
@@ -378,7 +377,6 @@ function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFun
   next();
 }
 
-// Strict SSRF validation for Supabase-to-Supabase source connector
 function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
   const parsed = new URL(rawUrl.trim());
   if (parsed.protocol !== 'https:') {
@@ -424,7 +422,7 @@ export function createApiApp(): express.Express {
   app.use(express.json({ limit: '4mb' }));
 
   // ---------------------------------------------------------------------------
-  // PUBLIC HEALTH & AUTH ENDPOINTS
+  // PUBLIC HEALTH & AUTH STATUS
   // ---------------------------------------------------------------------------
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -432,1124 +430,1570 @@ export function createApiApp(): express.Express {
       product: 'DSP SMART',
       supabaseConfigured: isSupabaseServerConfigured,
       aiProviders: {
-        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
         openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
+        openaiModel: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
       },
     });
   });
 
   app.get('/api/auth/status', (_req, res) => {
     res.json({
-      adminClaimed: dbStore.adminClaimed,
+      adminClaimed: isSupabaseServerConfigured || dbStore.adminClaimed,
       supabaseConfigured: isSupabaseServerConfigured,
-      aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim()),
-      demoUsers: dbStore.users.map((u) => ({
-        email: u.email,
-        fullName: u.fullName,
-        isPlatformSuperAdmin: u.isPlatformSuperAdmin,
-        isPlatformAdmin: isPlatformAdminUser(u.id, u.isPlatformSuperAdmin),
-      })),
+      aiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim()),
     });
   });
 
-  // One-time first-run admin setup/claim route (locks itself once claimed or when ADMIN_PASSCODE is set)
-  app.post('/api/auth/claim-admin', (req, res) => {
-    if (dbStore.adminClaimed) {
-      return res.status(409).json({ error: 'Platform administrator access has already been claimed. Please sign in.' });
-    }
-    const { password, fullName } = req.body || {};
-    if (typeof password !== 'string' || password.length < 8) {
-      return res.status(400).json({ error: 'Choose an administrator password of at least 8 characters.' });
-    }
-    const hash = hashPassword(password);
-    dbStore.users.forEach((u) => {
-      u.passwordHash = hash;
+  app.post('/api/auth/claim-admin', (_req, res) => {
+    return res.status(410).json({
+      error: 'Authentication is managed through Supabase Auth. Sign in with your verified administrator credentials.',
     });
-    if (typeof fullName === 'string' && fullName.trim().length > 1) {
-      const owner = dbStore.users[0];
-      owner.fullName = fullName.trim();
-      owner.avatarInitials = fullName
-        .trim()
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((p) => p[0])
-        .join('')
-        .toUpperCase();
-    }
-    dbStore.adminClaimed = true;
-
-    const owner = dbStore.users[0];
-    const { passwordHash: _, ...safeUser } = owner;
-    const token = signSessionToken(safeUser);
-    logAudit(null, safeUser.fullName, 'ADMIN_CLAIMED', 'user_profiles', 'Initial platform administrator credentials claimed.', safeUser.id);
-    return res.json({ token, user: safeUser });
   });
 
-  app.post('/api/auth/login', (req, res) => {
-    const { email, password } = req.body || {};
-    if (!dbStore.adminClaimed) {
-      return res.status(412).json({ error: 'Initial administrator setup is required before signing in.' });
-    }
-    if (typeof email !== 'string' || typeof password !== 'string') {
-      return res.status(400).json({ error: 'Email and password are required.' });
-    }
-    const user = dbStore.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
-    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
-      return res.status(401).json({ error: 'Invalid email or password.' });
-    }
-    const { passwordHash: _, ...safeUser } = user;
-    const token = signSessionToken(safeUser);
-    logAudit(null, safeUser.fullName, 'USER_LOGIN', 'user_profiles', 'Authenticated via email & password.', safeUser.id);
-    return res.json({ token, user: safeUser });
-  });
-
-  // Self-service SaaS registration: creates user + new isolated client organization
-  app.post('/api/auth/register', (req, res) => {
-    const { fullName, email, password, organizationName, industry } = req.body || {};
-    if (
-      typeof fullName !== 'string' ||
-      typeof email !== 'string' ||
-      typeof password !== 'string' ||
-      typeof organizationName !== 'string'
-    ) {
-      return res.status(400).json({ error: 'Full name, email, password, and organization name are required.' });
-    }
-    if (password.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters.' });
-    }
-    const normalizedEmail = email.trim().toLowerCase();
-    if (dbStore.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
-      return res.status(409).json({ error: 'An account with this email already exists.' });
-    }
-
-    const userId = `usr-${Date.now()}`;
-    const orgId = `org-${Date.now()}`;
-    const initials = fullName
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((x) => x[0])
-      .join('')
-      .toUpperCase();
-
-    const newUser = {
-      id: userId,
-      fullName: fullName.trim(),
-      email: normalizedEmail,
-      avatarInitials: initials || 'U',
-      isPlatformSuperAdmin: false,
-      passwordHash: hashPassword(password),
-    };
-    dbStore.users.push(newUser);
-
-    const slug = organizationName
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
-
-    const defaultModules = dbStore.platformSettings.trialDefaultModules.length > 0
-      ? [...dbStore.platformSettings.trialDefaultModules]
-      : ['crm', 'marketing', 'content', 'ai', 'reports'];
-
-    dbStore.organizations.push({
-      id: orgId,
-      name: organizationName.trim(),
-      slug: `${slug || 'workspace'}-${Date.now().toString().slice(-4)}`,
-      organizationType: 'client',
-      commercialModel: 'self_service',
-      status: 'trial',
-      industry: (industry || 'General Business').trim(),
-      timezone: 'Africa/Lagos',
-      currency: 'NGN',
-      monthlyValueMinor: 0,
-      healthNote: 'Self-service workspace',
-      healthState: 'Trial',
-      entitledModules: defaultModules,
-      autonomyMode: 'draft_and_approve',
-      createdAt: new Date().toISOString(),
-    });
-
-    dbStore.memberships.push({
-      id: `mem-${Date.now()}`,
-      organizationId: orgId,
-      userId,
-      roleKey: 'client_owner',
-      roleLabel: 'Client Owner',
-      permissions: ROLE_PERMISSIONS.client_owner,
-      status: 'active',
-    });
-
-    const trialActivation = activateTrialForOrganization({
-      orgId,
-      actorName: fullName.trim(),
-      requestorEmail: normalizedEmail,
-    });
-
-    const { passwordHash: _, ...safeUser } = newUser;
-    const token = signSessionToken(safeUser);
-    logAudit(
-      orgId,
-      safeUser.fullName,
-      'SAAS_SIGNUP',
-      'organizations',
-      `Self-service workspace "${organizationName}" registered (${trialActivation.ok ? 'trial activated' : trialActivation.error}).`,
-      orgId
-    );
-    return res.status(201).json({
-      token,
-      user: safeUser,
-      defaultOrgId: orgId,
-      trialActivated: trialActivation.ok,
-      trialNotice: trialActivation.ok ? undefined : trialActivation.error,
+  app.post('/api/auth/login', (_req, res) => {
+    return res.status(410).json({
+      error: 'Direct local login is disabled when Supabase Auth is active. Sign in via Supabase Auth.',
     });
   });
 
   // ---------------------------------------------------------------------------
-  // PROTECTED MULTI-TENANT ROUTES
+  // AUTHENTICATED SESSION BOOTSTRAP
   // ---------------------------------------------------------------------------
-  app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
-    const user = req.user!;
-    const accessibleOrgs = getAccessibleOrganizationsForUser(user);
-    const memberships = dbStore.memberships.filter((m) => m.userId === user.id);
-    const assignments = dbStore.agencyAssignments.filter((a) => a.staffUserId === user.id && a.status === 'active');
-    const platformMember = dbStore.platformTeamMembers.find(
-      (p) => p.userId === user.id && p.isActive
-    );
-    const resolvedIsAdmin = Boolean(
-      req.isPlatformAdmin || isPlatformAdminUser(user.id, user.isPlatformSuperAdmin)
-    );
-    const resolvedRole =
-      req.platformRole ||
-      platformMember?.platformRole ||
-      (user.isPlatformSuperAdmin || resolvedIsAdmin ? 'super_admin' : null);
-
-    res.json({
-      user,
-      platformRole: resolvedRole,
-      isPlatformAdmin: resolvedIsAdmin,
-      organizations: accessibleOrgs,
-      memberships,
-      assignments,
-      agents: AI_AGENTS,
-      plans: dbStore.subscriptionPlans.filter((p) => p.isActive),
-    });
-  });
-
-  app.get('/api/workspace/:orgId/bootstrap', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.params.orgId);
-    if (!assertOrgAccess(req, res, orgId)) return;
-
-    const user = req.user!;
-    const isAll = orgId === 'all';
-    const filterByOrg = <T extends { organizationId: string }>(items: T[]) =>
-      isAll ? items : items.filter((item) => item.organizationId === orgId);
-
-    const permissions = isAll
-      ? ['*']
-      : getUserPermissionsForOrganization(user, orgId);
-
-    const canReadFinance = permissions.includes('*') || permissions.includes('finance.read');
-    const billingOrgId = isAll ? 'org-dsp' : orgId;
-    const activeAuditedSession = !isAll
-      ? dbStore.adminWorkspaceAccessLogs.find(
-          (l) =>
-            l.adminUserId === user.id &&
-            l.targetOrganizationId === orgId &&
-            !l.revokedAt &&
-            Date.parse(l.expiresAt) > Date.now()
-        ) || null
-      : null;
-
-    res.json({
-      activeOrganizationId: orgId,
-      permissions,
-      billingSummary: buildOrgBillingSummary(billingOrgId),
-      auditedAccessSession: activeAuditedSession,
-      organizations: getAccessibleOrganizationsForUser(user),
-      contacts: filterByOrg(dbStore.contacts),
-      opportunities: filterByOrg(dbStore.opportunities),
-      activities: filterByOrg(dbStore.activities),
-      tasksAndApprovals: filterByOrg(dbStore.tasksAndApprovals),
-      campaigns: filterByOrg(dbStore.campaigns),
-      inboxThreads: filterByOrg(dbStore.inboxThreads),
-      contentPosts: filterByOrg(dbStore.contentPosts),
-      adCampaigns: filterByOrg(dbStore.adCampaigns),
-      workflows: filterByOrg(dbStore.workflows),
-      integrations: filterByOrg(dbStore.integrations),
-      financeTransactions: canReadFinance ? filterByOrg(dbStore.financeTransactions) : [],
-      students: filterByOrg(dbStore.students),
-      programmaticCampaigns: filterByOrg(dbStore.programmaticCampaigns),
-      publishers: user.isPlatformSuperAdmin
-        ? dbStore.publishers
-        : dbStore.publishers.map((p) => ({ ...p, accruedEarningsMinor: 0, contactEmail: '' })),
-      publisherProperties: dbStore.publisherProperties,
-      publisherPlacements: dbStore.publisherPlacements,
-      supplyPartners: user.isPlatformSuperAdmin
-        ? dbStore.supplyPartners
-        : dbStore.supplyPartners.map((s) => ({ ...s, commercialTerms: 'Configured on platform' })),
-      importJobs: isAll
-        ? dbStore.importJobs
-        : dbStore.importJobs.filter((j) => j.destinationOrgId === orgId),
-      aiExecutions: filterByOrg(dbStore.aiExecutions),
-      agencyAssignments: isAll
-        ? dbStore.agencyAssignments
-        : dbStore.agencyAssignments.filter((a) => a.clientOrgId === orgId || a.agencyOrgId === orgId),
-      teamMembers: dbStore.memberships
-        .filter((m) => isAll || m.organizationId === orgId)
-        .map((m) => {
-          const u = dbStore.users.find((usr) => usr.id === m.userId);
-          return {
-            ...m,
-            fullName: u?.fullName || 'Team Member',
-            email: u?.email || '',
-            avatarInitials: u?.avatarInitials || 'TM',
-          };
-        }),
-      auditLogs: dbStore.auditLogs.filter((a) => isAll || a.organizationId === orgId || a.organizationId === null).slice(0, 40),
-    });
-  });
-
-  // Create new client workspace (Agency Admin / Super Admin)
-  app.post('/api/workspaces', requireAuth, (req: AuthedRequest, res) => {
-    const user = req.user!;
-    if (!user.isPlatformSuperAdmin) {
-      return res.status(403).json({ error: 'Only platform or agency owners can create new client workspaces.' });
-    }
-    const { name, industry, commercialModel, monthlyValueNaira } = req.body || {};
-    if (typeof name !== 'string' || !name.trim()) {
-      return res.status(400).json({ error: 'Organization name is required.' });
-    }
-    const model: CommercialModel = ['agency_managed', 'hybrid', 'self_service'].includes(commercialModel)
-      ? commercialModel
-      : 'agency_managed';
-
-    const orgId = `org-${Date.now()}`;
-    const monthlyValueMinor = Math.max(0, Math.round(Number(monthlyValueNaira || 0) * 100));
-    const newOrg = {
-      id: orgId,
-      name: name.trim(),
-      slug: `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`,
-      organizationType: 'client' as const,
-      commercialModel: model,
-      status: model === 'self_service' ? ('trial' as const) : ('active' as const),
-      industry: (industry || 'General Business').trim(),
-      timezone: 'Africa/Lagos',
-      currency: 'NGN' as const,
-      monthlyValueMinor,
-      healthNote: 'Workspace initialized',
-      healthState: model === 'self_service' ? ('Trial' as const) : ('Active' as const),
-      entitledModules: ['crm', 'marketing', 'content', 'ads', 'inbox', 'ai', 'automation', 'finance', 'integrations', 'reports'],
-      autonomyMode: 'draft_and_approve' as const,
-      createdAt: new Date().toISOString(),
-    };
-    dbStore.organizations.push(newOrg);
-
-    if (model !== 'self_service') {
-      dbStore.agencyAssignments.push({
-        id: `asg-${Date.now()}`,
-        agencyOrgId: 'org-dsp',
-        clientOrgId: orgId,
-        staffUserId: user.id,
-        staffName: user.fullName,
-        assignmentRole: 'Account Manager',
-        relationshipType: model === 'hybrid' ? 'hybrid' : 'managed',
-        status: 'active',
-      });
-    }
-
-    logAudit(orgId, user.fullName, 'WORKSPACE_CREATED', 'organizations', `Created ${model} workspace "${newOrg.name}".`, orgId);
-    res.status(201).json(newOrg);
-  });
-
-  // CRM: Create contact + optional opportunity with duplicate check
-  app.post('/api/crm/opportunities', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') {
-      return res.status(400).json({ error: 'Select a specific workspace before creating a CRM record.' });
-    }
-    if (!assertOrgAccess(req, res, orgId, 'crm.write')) return;
-    const gate = checkMutationAllowedAndQuota(orgId, 'crm_contacts', 1);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({
-        error: gate.reason,
-        upgradeRequired: true,
-        upgradePrompt: gate.upgradePrompt,
-      });
-    }
-
-    const { firstName, lastName, email, phone, company, leadSource, interestedProduct, estimatedValueNaira, nextAction, notes } = req.body || {};
-    if (!firstName || (!email && !phone)) {
-      return res.status(400).json({ error: 'First name and at least an email or phone number are required.' });
-    }
-
-    const normEmail = (email || '').trim().toLowerCase();
-    const normPhone = (phone || '').replace(/\s+/g, '');
-
-    // Deduplicate contact inside active organization ONLY
-    let contact = dbStore.contacts.find(
-      (c) =>
-        c.organizationId === orgId &&
-        ((normEmail && c.email.toLowerCase() === normEmail) ||
-          (normPhone && c.phone.replace(/\s+/g, '') === normPhone))
-    );
-
-    if (!contact) {
-      contact = {
-        id: `ct-${Date.now()}`,
-        organizationId: orgId,
-        firstName: String(firstName).trim(),
-        lastName: String(lastName || '').trim(),
-        email: normEmail,
-        phone: String(phone || '').trim(),
-        company: String(company || '').trim(),
-        position: 'Decision Maker',
-        country: 'Nigeria',
-        city: 'Lagos',
-        leadSource: String(leadSource || 'Website'),
-        tags: [],
-        assignedOwnerName: req.user!.fullName,
-        consentStatus: 'opted_in',
-        notes: String(notes || ''),
-        createdAt: new Date().toISOString(),
-      };
-      dbStore.contacts.unshift(contact);
-    }
-
-    const oppId = `opp-${Date.now()}`;
-    const valueMinor = Math.max(0, Math.round(Number(estimatedValueNaira || 0) * 100));
-    const opportunity = {
-      id: oppId,
-      organizationId: orgId,
-      contactId: contact.id,
-      contactName: `${contact.firstName} ${contact.lastName}`.trim(),
-      contactEmail: contact.email,
-      contactPhone: contact.phone,
-      title: String(interestedProduct || 'Growth Engagement'),
-      interestedProduct: String(interestedProduct || 'Growth Engagement'),
-      leadSource: String(leadSource || 'Website'),
-      qualificationStatus: 'pending' as const,
-      leadScore: 72,
-      assignedOwnerName: req.user!.fullName,
-      stageName: 'New Lead' as PipelineStageName,
-      nextFollowUp: new Date(Date.now() + 86400000).toISOString().split('T')[0],
-      nextAction: String(nextAction || 'Initial qualification call'),
-      estimatedValueMinor: valueMinor,
-      currency: 'NGN' as const,
-      notes: String(notes || ''),
-      createdAt: new Date().toISOString(),
-    };
-    dbStore.opportunities.unshift(opportunity);
-
-    dbStore.activities.unshift({
-      id: `act-${Date.now()}`,
-      organizationId: orgId,
-      contactId: contact.id,
-      opportunityId: oppId,
-      actorName: req.user!.fullName,
-      activityType: 'note',
-      title: 'Lead & opportunity created',
-      details: `${opportunity.contactName} · ${opportunity.title}`,
-      createdAt: new Date().toISOString(),
-    });
-
-    logAudit(orgId, req.user!.fullName, 'OPPORTUNITY_CREATED', 'opportunities', `Created lead for ${opportunity.contactName}`, oppId);
-    incrementUsageCounter(orgId, { crmContacts: 1 });
-    res.status(201).json({ contact, opportunity });
-  });
-
-  app.patch('/api/crm/opportunities/:id/stage', requireAuth, (req: AuthedRequest, res) => {
-    const opp = dbStore.opportunities.find((o) => o.id === req.params.id);
-    if (!opp) return res.status(404).json({ error: 'Opportunity not found.' });
-    if (!assertOrgAccess(req, res, opp.organizationId, 'crm.write')) return;
-    const gate = checkMutationAllowedAndQuota(opp.organizationId);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
-
-    const { stageName, nextAction } = req.body || {};
-    const validStages: PipelineStageName[] = [
-      'New Lead',
-      'Contacted',
-      'Qualified',
-      'Consultation/Demo',
-      'Proposal Sent',
-      'Negotiation',
-      'Won',
-      'Lost',
-      'Nurturing',
-    ];
-    if (!validStages.includes(stageName)) {
-      return res.status(400).json({ error: 'Invalid pipeline stage.' });
-    }
-    const prev = opp.stageName;
-    opp.stageName = stageName;
-    if (nextAction) opp.nextAction = String(nextAction);
-
-    dbStore.activities.unshift({
-      id: `act-${Date.now()}`,
-      organizationId: opp.organizationId,
-      contactId: opp.contactId,
-      opportunityId: opp.id,
-      actorName: req.user!.fullName,
-      activityType: 'status_change',
-      title: `Stage changed: ${prev} -> ${stageName}`,
-      details: `Updated by ${req.user!.fullName}`,
-      createdAt: new Date().toISOString(),
-    });
-
-    logAudit(opp.organizationId, req.user!.fullName, 'STAGE_UPDATED', 'opportunities', `${opp.contactName}: ${prev} -> ${stageName}`, opp.id);
-    res.json(opp);
-  });
-
-  // Tasks & Approvals
-  app.patch('/api/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
-    const item = dbStore.tasksAndApprovals.find((t) => t.id === req.params.id);
-    if (!item) return res.status(404).json({ error: 'Item not found.' });
-    if (!assertOrgAccess(req, res, item.organizationId)) return;
-
-    const { status } = req.body || {};
-    if (!['pending', 'in_progress', 'approved', 'rejected', 'completed'].includes(status)) {
-      return res.status(400).json({ error: 'Invalid status.' });
-    }
-    if (item.itemKind === 'approval' && ['approved', 'rejected'].includes(status)) {
-      const perms = getUserPermissionsForOrganization(req.user!, item.organizationId);
-      if (!perms.includes('*') && !perms.includes('approvals.review')) {
-        return res.status(403).json({ error: 'You do not have approval sign-off permissions for this workspace.' });
-      }
-    }
-    item.status = status;
-    logAudit(item.organizationId, req.user!.fullName, `TASK_${status.toUpperCase()}`, 'tasks_and_approvals', item.title, item.id);
-    res.json(item);
-  });
-
-  // Marketing Campaigns
-  app.post('/api/marketing/campaigns', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
-    if (!assertOrgAccess(req, res, orgId, 'marketing.write')) return;
-    const gate = checkMutationAllowedAndQuota(orgId, 'campaigns', 1);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
-
-    const { name, channel, audienceSegment, subjectOrTemplate, bodyContent } = req.body || {};
-    if (!name || !channel) return res.status(400).json({ error: 'Campaign name and channel are required.' });
-
-    const campaign = {
-      id: `cmp-${Date.now()}`,
-      organizationId: orgId,
-      name: String(name).trim(),
-      channel: channel as 'email' | 'whatsapp' | 'multi_channel',
-      status: 'pending_approval' as const,
-      audienceSegment: String(audienceSegment || 'Opted-in Contacts'),
-      subjectOrTemplate: String(subjectOrTemplate || ''),
-      bodyContent: String(bodyContent || ''),
-      sentCount: 0,
-      deliveredCount: 0,
-      clicksOrReplies: 0,
-      createdAt: new Date().toISOString(),
-    };
-    dbStore.campaigns.unshift(campaign);
-
-    const org = dbStore.organizations.find((o) => o.id === orgId);
-    dbStore.tasksAndApprovals.unshift({
-      id: `ta-cmp-${Date.now()}`,
-      organizationId: orgId,
-      organizationName: org?.name || 'Workspace',
-      itemKind: 'approval',
-      category: 'Marketing',
-      title: `Approve ${campaign.channel.toUpperCase()} campaign: ${campaign.name}`,
-      description: `Consent-checked audience: ${campaign.audienceSegment}. Requires approval before provider dispatch.`,
-      assignedToName: req.user!.fullName,
-      dueLabel: 'Pending sign-off',
-      priority: 'high',
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    });
-
-    logAudit(orgId, req.user!.fullName, 'CAMPAIGN_DRAFTED', 'marketing_campaigns', campaign.name, campaign.id);
-    incrementUsageCounter(orgId, { campaigns: 1 });
-    res.status(201).json(campaign);
-  });
-
-  // Unified Inbox message recording (never fakes external delivery when provider unconfigured)
-  app.post('/api/inbox/threads/:id/messages', requireAuth, (req: AuthedRequest, res) => {
-    const thread = dbStore.inboxThreads.find((t) => t.id === req.params.id);
-    if (!thread) return res.status(404).json({ error: 'Conversation thread not found.' });
-    if (!assertOrgAccess(req, res, thread.organizationId, 'inbox.write')) return;
-    const gate = checkMutationAllowedAndQuota(thread.organizationId);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
-
-    const { body } = req.body || {};
-    if (typeof body !== 'string' || !body.trim()) {
-      return res.status(400).json({ error: 'Message body is required.' });
-    }
-    if (thread.status === 'opted_out') {
-      return res.status(422).json({ error: 'Contact has opted out. Outbound messaging is blocked.' });
-    }
-
-    const msg = {
-      id: `msg-${Date.now()}`,
-      direction: 'outbound' as const,
-      senderName: req.user!.fullName,
-      body: body.trim(),
-      deliveryStatus: 'pending_provider' as const,
-      createdAt: new Date().toISOString(),
-    };
-    thread.messages.push(msg);
-    thread.preview = body.trim().slice(0, 60);
-    thread.timeLabel = 'Just now';
-
-    logAudit(thread.organizationId, req.user!.fullName, 'INBOX_MESSAGE_QUEUED', 'inbox_messages', `Queued ${thread.channel} message (awaiting provider API dispatch)`, msg.id);
-    res.status(201).json({
-      message: msg,
-      providerNotice: 'Saved to thread as pending_provider. Live external dispatch activates once provider webhook/token credentials are configured in Integrations.',
-    });
-  });
-
-  // Content Studio
-  app.post('/api/content/posts', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
-    if (!assertOrgAccess(req, res, orgId, 'content.write')) return;
-    const gate = checkMutationAllowedAndQuota(orgId);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
-
-    const { platform, format, title, caption, dayLabel } = req.body || {};
-    if (!title || !platform) return res.status(400).json({ error: 'Title and platform are required.' });
-    const org = dbStore.organizations.find((o) => o.id === orgId);
-
-    const post = {
-      id: `cnt-${Date.now()}`,
-      organizationId: orgId,
-      organizationName: org?.name || 'Workspace',
-      platform,
-      format: format || 'static',
-      title: String(title).trim(),
-      caption: String(caption || ''),
-      hashtags: [],
-      dayLabel: String(dayLabel || 'Fri 11'),
-      status: 'awaiting_approval' as const,
-    };
-    dbStore.contentPosts.unshift(post);
-    logAudit(orgId, req.user!.fullName, 'CONTENT_CREATED', 'content_posts', `${post.platform} ${post.format}: ${post.title}`, post.id);
-    res.status(201).json(post);
-  });
-
-  // Advertising proposals (human approval gate enforced)
-  app.post('/api/ads/campaigns', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
-    if (!assertOrgAccess(req, res, orgId, 'ads.write')) return;
-    const gate = checkMutationAllowedAndQuota(orgId, 'campaigns', 1);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
-
-    const { platform, campaignName, objective, dailyBudgetNaira } = req.body || {};
-    if (!campaignName || !platform) return res.status(400).json({ error: 'Campaign name and platform are required.' });
-    const org = dbStore.organizations.find((o) => o.id === orgId);
-
-    const ad = {
-      id: `ad-${Date.now()}`,
-      organizationId: orgId,
-      organizationName: org?.name || 'Workspace',
-      platform,
-      campaignName: String(campaignName).trim(),
-      objective: String(objective || 'Lead Generation'),
-      dailyBudgetMinor: Math.max(0, Math.round(Number(dailyBudgetNaira || 10000) * 100)),
-      reportedSpendMinor: 0,
-      currency: 'NGN' as const,
-      trackedConversions: 0,
-      status: 'pending_approval' as const,
-    };
-    dbStore.adCampaigns.unshift(ad);
-
-    dbStore.tasksAndApprovals.unshift({
-      id: `ta-ad-${Date.now()}`,
-      organizationId: orgId,
-      organizationName: org?.name || 'Workspace',
-      itemKind: 'approval',
-      category: 'Advertising',
-      title: `Approve ad proposal: ${ad.campaignName}`,
-      description: `Platform: ${ad.platform} · Daily budget: ₦${(ad.dailyBudgetMinor / 100).toLocaleString()}`,
-      assignedToName: req.user!.fullName,
-      dueLabel: 'Requires approval',
-      priority: 'high',
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    });
-
-    logAudit(orgId, req.user!.fullName, 'AD_PROPOSAL_CREATED', 'ad_campaigns', ad.campaignName, ad.id);
-    incrementUsageCounter(orgId, { campaigns: 1 });
-    res.status(201).json(ad);
-  });
-
-  app.patch('/api/ads/campaigns/:id/approve', requireAuth, (req: AuthedRequest, res) => {
-    const ad = dbStore.adCampaigns.find((a) => a.id === req.params.id);
-    if (!ad) return res.status(404).json({ error: 'Ad campaign not found.' });
-    if (!assertOrgAccess(req, res, ad.organizationId, 'approvals.review')) return;
-
-    ad.status = 'approved';
-    logAudit(ad.organizationId, req.user!.fullName, 'AD_PROPOSAL_APPROVED', 'ad_campaigns', ad.campaignName, ad.id);
-    res.json(ad);
-  });
-
-  // Central AI Brain Orchestrator
-  app.post('/api/ai/orchestrate', requireAuth, async (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    const targetOrgId = orgId === 'all' ? 'org-dsp' : orgId;
-    if (!targetOrgId || !assertOrgAccess(req, res, targetOrgId, 'ai.use')) return;
-    const gate = checkMutationAllowedAndQuota(targetOrgId, 'ai_requests', 1);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
-
-    const org = dbStore.organizations.find((o) => o.id === targetOrgId);
-    if (!org) return res.status(404).json({ error: 'Workspace not found.' });
-
-    const { agentKey, prompt } = req.body || {};
-    if (typeof prompt !== 'string' || !prompt.trim()) {
-      return res.status(400).json({ error: 'Please provide a prompt for DSP AI Brain.' });
-    }
-
+  app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
-      const execution = await runAiOrchestrator({
+      const user = req.user!;
+      const db = req.dbClient;
+
+      if (db) {
+        let accessibleOrgs = await getAccessibleOrganizationsDb(db, user, Boolean(req.isPlatformAdmin));
+
+        // If newly registered client user has zero org memberships yet and has organization_name metadata, provision workspace
+        if (!req.isPlatformAdmin && accessibleOrgs.length === 0 && req.authMetadata?.organization_name) {
+          await ensureClientWorkspaceOnSignupDb(db, {
+            id: user.id,
+            email: user.email,
+            fullName: user.fullName,
+            organizationName: String(req.authMetadata.organization_name),
+            industry: req.authMetadata.industry ? String(req.authMetadata.industry) : undefined,
+          });
+          accessibleOrgs = await getAccessibleOrganizationsDb(db, user, false);
+        }
+
+        const [memsRes, asgRes, plans] = await Promise.all([
+          db.from('organization_members').select('*, organization_roles(role_key, name)').eq('user_id', user.id),
+          db.from('agency_staff_assignments').select('*').eq('staff_user_id', user.id).eq('status', 'active'),
+          fetchSubscriptionPlansDb(db),
+        ]);
+
+        const memberships = (memsRes.data || []).map((m: any) => {
+          const rk = m.organization_roles?.role_key || 'client_owner';
+          return {
+            id: m.id,
+            organizationId: m.organization_id,
+            userId: m.user_id,
+            roleKey: rk,
+            roleLabel: m.organization_roles?.name || rk.replace(/_/g, ' '),
+            permissions: ROLE_PERMISSIONS[rk as keyof typeof ROLE_PERMISSIONS] || ROLE_PERMISSIONS.client_owner,
+            status: m.membership_status,
+          };
+        });
+
+        const assignments = (asgRes.data || []).map((a: any) => ({
+          id: a.id,
+          agencyOrgId: a.agency_organization_id,
+          clientOrgId: a.client_organization_id,
+          staffUserId: a.staff_user_id,
+          staffName: user.fullName,
+          assignmentRole: a.assignment_role,
+          relationshipType: 'managed',
+          status: a.status,
+        }));
+
+        return res.json({
+          user,
+          platformRole: req.platformRole || null,
+          isPlatformAdmin: Boolean(req.isPlatformAdmin),
+          organizations: accessibleOrgs,
+          memberships,
+          assignments,
+          agents: AI_AGENTS,
+          plans: plans.filter((p) => p.isActive),
+        });
+      }
+
+      return res.json({
+        user,
+        platformRole: req.platformRole || null,
+        isPlatformAdmin: Boolean(req.isPlatformAdmin),
+        organizations: getAccessibleOrganizationsForUser(user),
+        memberships: [],
+        assignments: [],
+        agents: AI_AGENTS,
+        plans: [],
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/workspace/:orgId/bootstrap', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const orgId = String(req.params.orgId);
+      if (!(await assertOrgAccess(req, res, orgId))) return;
+
+      const user = req.user!;
+      const db = req.dbClient;
+      if (!db) {
+        return res.status(503).json({ error: 'Supabase database connection is not configured on the server.' });
+      }
+
+      const isAll = orgId === 'all';
+      const permissions = isAll
+        ? ['*']
+        : await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
+      const canReadFinance = permissions.includes('*') || permissions.includes('finance.read');
+
+      const workspaceData = await fetchWorkspaceDataDb(
+        db,
+        orgId,
+        user,
+        Boolean(req.isPlatformAdmin),
+        canReadFinance
+      );
+
+      const billingTargetOrgId = isAll ? workspaceData.organizations[0]?.id || '' : orgId;
+      const billingSummary = billingTargetOrgId
+        ? await buildOrgBillingSummaryLive(db, billingTargetOrgId)
+        : await buildOrgBillingSummaryLive(null, 'all');
+
+      res.json({
+        activeOrganizationId: orgId,
+        permissions,
+        billingSummary,
+        ...workspaceData,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Create new client workspace (Platform Admin)
+  app.post('/api/workspaces', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const user = req.user!;
+      const { name, industry, commercialModel, monthlyValueNaira } = req.body || {};
+      if (typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ error: 'Organization name is required.' });
+      }
+      const model: CommercialModel = ['agency_managed', 'hybrid', 'self_service'].includes(commercialModel)
+        ? commercialModel
+        : 'agency_managed';
+      const monthlyValueMinor = Math.max(0, Math.round(Number(monthlyValueNaira || 0) * 100));
+      const slug = `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
+
+      const { data: orgRow, error } = await db
+        .from('organizations')
+        .insert({
+          name: name.trim(),
+          slug,
+          organization_type: 'client',
+          commercial_model: model,
+          status: model === 'self_service' ? 'trial' : 'active',
+          industry: (industry || 'General Business').trim(),
+          timezone: 'Africa/Lagos',
+          currency: 'NGN',
+          owner_user_id: user.id,
+          settings: {
+            monthlyValueMinor,
+            healthNote: 'Workspace initialized',
+            healthState: model === 'self_service' ? 'Trial' : 'Active',
+            entitledModules: CLIENT_MODULES,
+            autonomyMode: 'draft_and_approve',
+          },
+        })
+        .select('*')
+        .single();
+
+      if (error || !orgRow) {
+        return res.status(400).json({ error: error?.message || 'Failed to create organization.' });
+      }
+
+      try {
+        await db.rpc('seed_default_organization_roles', { target_org_id: orgRow.id });
+      } catch {
+        // non-blocking
+      }
+
+      await recordAuditLogDb(db, {
+        organizationId: orgRow.id,
+        actorUserId: user.id,
+        actorName: user.fullName,
+        action: 'WORKSPACE_CREATED',
+        entityType: 'organizations',
+        entityId: orgRow.id,
+        details: `Created ${model} workspace "${orgRow.name}".`,
+      });
+
+      res.status(201).json({
+        id: orgRow.id,
+        name: orgRow.name,
+        slug: orgRow.slug,
+        organizationType: orgRow.organization_type,
+        commercialModel: orgRow.commercial_model,
+        status: orgRow.status,
+        industry: orgRow.industry,
+        timezone: orgRow.timezone,
+        currency: orgRow.currency,
+        monthlyValueMinor,
+        healthNote: 'Workspace initialized',
+        healthState: model === 'self_service' ? 'Trial' : 'Active',
+        entitledModules: CLIENT_MODULES,
+        autonomyMode: 'draft_and_approve',
+        createdAt: orgRow.created_at,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // CRM: CONTACTS & OPPORTUNITIES
+  // ---------------------------------------------------------------------------
+  app.post('/api/crm/opportunities', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) {
+        return res.status(400).json({ error: 'Select a specific workspace before creating a CRM record.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'crm.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'crm_contacts', 1);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({
+          error: gate.reason,
+          upgradeRequired: true,
+          upgradePrompt: gate.upgradePrompt,
+        });
+      }
+
+      const { firstName, lastName, email, phone, company, leadSource, interestedProduct, estimatedValueNaira, nextAction, notes } = req.body || {};
+      if (!firstName || (!email && !phone)) {
+        return res.status(400).json({ error: 'First name and at least an email or phone number are required.' });
+      }
+
+      const normEmail = String(email || '').trim().toLowerCase();
+      const normPhone = String(phone || '').trim();
+
+      // Deduplicate contact inside active organization ONLY
+      let existingContact: any = null;
+      if (normEmail) {
+        const { data } = await db
+          .from('contacts')
+          .select('*')
+          .eq('organization_id', orgId)
+          .ilike('email', normEmail)
+          .maybeSingle();
+        existingContact = data;
+      }
+
+      let contactRow = existingContact;
+      if (!contactRow) {
+        const { data, error } = await db
+          .from('contacts')
+          .insert({
+            organization_id: orgId,
+            first_name: String(firstName).trim(),
+            last_name: String(lastName || '').trim(),
+            email: normEmail || null,
+            phone: normPhone || null,
+            company: String(company || '').trim() || null,
+            position: 'Decision Maker',
+            country: 'Nigeria',
+            city: 'Lagos',
+            lead_source: String(leadSource || 'Website'),
+            assigned_owner_id: req.user!.id,
+            consent_status: 'opted_in',
+            notes: String(notes || '') || null,
+          })
+          .select('*')
+          .single();
+        if (error || !data) {
+          return res.status(400).json({ error: error?.message || 'Failed to save CRM contact.' });
+        }
+        contactRow = data;
+        await incrementUsageCounterLive(db, orgId, { crmContacts: 1 });
+      }
+
+      const valueMinor = Math.max(0, Math.round(Number(estimatedValueNaira || 0) * 100));
+      const { data: oppRow, error: oppErr } = await db
+        .from('opportunities')
+        .insert({
+          organization_id: orgId,
+          contact_id: contactRow.id,
+          title: String(interestedProduct || 'Growth Engagement'),
+          interested_product: String(interestedProduct || 'Growth Engagement'),
+          lead_source: String(leadSource || 'Website'),
+          qualification_status: 'pending',
+          lead_score: 72,
+          assigned_to: req.user!.id,
+          stage_name: 'New Lead',
+          next_follow_up: new Date(Date.now() + 86400000).toISOString(),
+          next_action: String(nextAction || 'Initial qualification call'),
+          estimated_value_minor: valueMinor,
+          currency: 'NGN',
+          notes: String(notes || '') || null,
+        })
+        .select('*')
+        .single();
+
+      if (oppErr || !oppRow) {
+        return res.status(400).json({ error: oppErr?.message || 'Failed to save CRM opportunity.' });
+      }
+
+      const fullContactName = `${contactRow.first_name} ${contactRow.last_name || ''}`.trim();
+      await db.from('crm_activities').insert({
+        organization_id: orgId,
+        contact_id: contactRow.id,
+        opportunity_id: oppRow.id,
+        actor_id: req.user!.id,
+        activity_type: 'note',
+        title: 'Lead & opportunity created',
+        details: `${fullContactName} · ${oppRow.title}`,
+      });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'OPPORTUNITY_CREATED',
+        entityType: 'opportunities',
+        entityId: oppRow.id,
+        details: `Created lead for ${fullContactName}`,
+      });
+
+      res.status(201).json({ contact: contactRow, opportunity: oppRow });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/crm/opportunities/:id/stage', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: opp } = await db
+        .from('opportunities')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (!opp) return res.status(404).json({ error: 'Opportunity not found.' });
+      if (!(await assertOrgAccess(req, res, opp.organization_id, 'crm.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, opp.organization_id);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const { stageName, nextAction } = req.body || {};
+      const validStages: PipelineStageName[] = [
+        'New Lead',
+        'Contacted',
+        'Qualified',
+        'Consultation/Demo',
+        'Proposal Sent',
+        'Negotiation',
+        'Won',
+        'Lost',
+        'Nurturing',
+      ];
+      if (!validStages.includes(stageName)) {
+        return res.status(400).json({ error: 'Invalid pipeline stage.' });
+      }
+
+      const prev = opp.stage_name;
+      const updatePayload: Record<string, any> = { stage_name: stageName };
+      if (nextAction) updatePayload.next_action = String(nextAction);
+
+      const { data: updated, error } = await db
+        .from('opportunities')
+        .update(updatePayload)
+        .eq('id', opp.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await db.from('crm_activities').insert({
+        organization_id: opp.organization_id,
+        contact_id: opp.contact_id,
+        opportunity_id: opp.id,
+        actor_id: req.user!.id,
+        activity_type: 'status_change',
+        title: `Stage changed: ${prev} -> ${stageName}`,
+        details: `Updated by ${req.user!.fullName}`,
+      });
+
+      await recordAuditLogDb(db, {
+        organizationId: opp.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'STAGE_UPDATED',
+        entityType: 'opportunities',
+        entityId: opp.id,
+        details: `${opp.title}: ${prev} -> ${stageName}`,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // TASKS & APPROVALS
+  // ---------------------------------------------------------------------------
+  app.patch('/api/tasks/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: item } = await db
+        .from('tasks_and_approvals')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (!item) return res.status(404).json({ error: 'Item not found.' });
+      if (!(await assertOrgAccess(req, res, item.organization_id))) return;
+
+      const { status } = req.body || {};
+      if (!['pending', 'in_progress', 'approved', 'rejected', 'completed'].includes(status)) {
+        return res.status(400).json({ error: 'Invalid status.' });
+      }
+      if (item.item_kind === 'approval' && ['approved', 'rejected'].includes(status)) {
+        const perms = await getUserPermissionsForOrgDb(db, req.user!, item.organization_id, Boolean(req.isPlatformAdmin));
+        if (!perms.includes('*') && !perms.includes('approvals.review')) {
+          return res.status(403).json({ error: 'You do not have approval sign-off permissions for this workspace.' });
+        }
+      }
+
+      const { data: updated, error } = await db
+        .from('tasks_and_approvals')
+        .update({
+          status,
+          reviewed_by: req.user!.id,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', item.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: item.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: `TASK_${status.toUpperCase()}`,
+        entityType: 'tasks_and_approvals',
+        entityId: item.id,
+        details: item.title,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // MARKETING, INBOX, CONTENT STUDIO, PAID ADS
+  // ---------------------------------------------------------------------------
+  app.post('/api/marketing/campaigns', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'marketing.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'campaigns', 1);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const { name, channel, audienceSegment, subjectOrTemplate, bodyContent } = req.body || {};
+      if (!name || !channel) return res.status(400).json({ error: 'Campaign name and channel are required.' });
+
+      const { data: campaign, error } = await db
+        .from('marketing_campaigns')
+        .insert({
+          organization_id: orgId,
+          name: String(name).trim(),
+          channel,
+          status: 'pending_approval',
+          audience_segment: String(audienceSegment || 'Opted-in Contacts'),
+          subject_or_template: String(subjectOrTemplate || ''),
+          body_content: String(bodyContent || ''),
+          created_by: req.user!.id,
+        })
+        .select('*')
+        .single();
+      if (error || !campaign) return res.status(400).json({ error: error?.message || 'Failed to save campaign.' });
+
+      await db.from('tasks_and_approvals').insert({
+        organization_id: orgId,
+        item_kind: 'approval',
+        category: 'Marketing',
+        title: `Approve ${String(channel).toUpperCase()} campaign: ${campaign.name}`,
+        description: `Consent-checked audience: ${campaign.audience_segment}. Requires approval before provider dispatch.`,
+        assigned_to: req.user!.id,
+        related_entity_type: 'marketing_campaigns',
+        related_entity_id: campaign.id,
+        priority: 'high',
+        status: 'pending',
+      });
+
+      await incrementUsageCounterLive(db, orgId, { campaigns: 1 });
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'CAMPAIGN_DRAFTED',
+        entityType: 'marketing_campaigns',
+        entityId: campaign.id,
+        details: campaign.name,
+      });
+
+      res.status(201).json(campaign);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inbox/threads/:id/messages', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: thread } = await db
+        .from('inbox_threads')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (!thread) return res.status(404).json({ error: 'Conversation thread not found.' });
+      if (!(await assertOrgAccess(req, res, thread.organization_id, 'inbox.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, thread.organization_id);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const { body } = req.body || {};
+      if (typeof body !== 'string' || !body.trim()) {
+        return res.status(400).json({ error: 'Message body is required.' });
+      }
+      if (thread.status === 'opted_out') {
+        return res.status(422).json({ error: 'Contact has opted out. Outbound messaging is blocked.' });
+      }
+
+      const { data: msg, error } = await db
+        .from('inbox_messages')
+        .insert({
+          organization_id: thread.organization_id,
+          thread_id: thread.id,
+          direction: 'outbound',
+          sender_name: req.user!.fullName,
+          body: body.trim(),
+          delivery_status: 'pending_provider',
+        })
+        .select('*')
+        .single();
+      if (error || !msg) return res.status(400).json({ error: error?.message || 'Failed to save message.' });
+
+      await db
+        .from('inbox_threads')
+        .update({ last_message_at: new Date().toISOString() })
+        .eq('id', thread.id);
+
+      await recordAuditLogDb(db, {
+        organizationId: thread.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'INBOX_MESSAGE_QUEUED',
+        entityType: 'inbox_messages',
+        entityId: msg.id,
+        details: `Queued ${thread.channel} message (awaiting provider API dispatch)`,
+      });
+
+      res.status(201).json({
+        message: msg,
+        providerNotice: 'Saved to thread as pending_provider. Live external dispatch activates once provider webhook/token credentials are configured in Integrations.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/content/posts', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'content.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const { platform, format, title, caption, dayLabel } = req.body || {};
+      if (!title || !platform) return res.status(400).json({ error: 'Title and platform are required.' });
+
+      const scheduledFor = dayLabel && !Number.isNaN(Date.parse(String(dayLabel)))
+        ? new Date(String(dayLabel)).toISOString()
+        : null;
+
+      const { data: post, error } = await db
+        .from('content_posts')
+        .insert({
+          organization_id: orgId,
+          platform,
+          format: format || 'static',
+          title: String(title).trim(),
+          caption: String(caption || ''),
+          hashtags: [],
+          scheduled_for: scheduledFor,
+          status: 'awaiting_approval',
+          created_by: req.user!.id,
+        })
+        .select('*')
+        .single();
+      if (error || !post) return res.status(400).json({ error: error?.message || 'Failed to save content post.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'CONTENT_CREATED',
+        entityType: 'content_posts',
+        entityId: post.id,
+        details: `${post.platform} ${post.format}: ${post.title}`,
+      });
+      res.status(201).json(post);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/ads/campaigns', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'ads.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'campaigns', 1);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const { platform, campaignName, objective, dailyBudgetNaira } = req.body || {};
+      if (!campaignName || !platform) return res.status(400).json({ error: 'Campaign name and platform are required.' });
+      const dailyBudgetMinor = Math.max(0, Math.round(Number(dailyBudgetNaira || 10000) * 100));
+
+      const { data: ad, error } = await db
+        .from('ad_campaigns')
+        .insert({
+          organization_id: orgId,
+          platform,
+          campaign_name: String(campaignName).trim(),
+          objective: String(objective || 'Lead Generation'),
+          daily_budget_minor: dailyBudgetMinor,
+          reported_spend_minor: 0,
+          currency: 'NGN',
+          tracked_conversions: 0,
+          status: 'pending_approval',
+        })
+        .select('*')
+        .single();
+      if (error || !ad) return res.status(400).json({ error: error?.message || 'Failed to save ad campaign proposal.' });
+
+      await db.from('tasks_and_approvals').insert({
+        organization_id: orgId,
+        item_kind: 'approval',
+        category: 'Advertising',
+        title: `Approve ad proposal: ${ad.campaign_name}`,
+        description: `Platform: ${ad.platform} · Daily budget: ₦${(dailyBudgetMinor / 100).toLocaleString()}`,
+        assigned_to: req.user!.id,
+        related_entity_type: 'ad_campaigns',
+        related_entity_id: ad.id,
+        priority: 'high',
+        status: 'pending',
+      });
+
+      await incrementUsageCounterLive(db, orgId, { campaigns: 1 });
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'AD_PROPOSAL_CREATED',
+        entityType: 'ad_campaigns',
+        entityId: ad.id,
+        details: ad.campaign_name,
+      });
+      res.status(201).json(ad);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/ads/campaigns/:id/approve', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: ad } = await db.from('ad_campaigns').select('*').eq('id', req.params.id).maybeSingle();
+      if (!ad) return res.status(404).json({ error: 'Ad campaign not found.' });
+      if (!(await assertOrgAccess(req, res, ad.organization_id, 'approvals.review'))) return;
+
+      const { data: updated, error } = await db
+        .from('ad_campaigns')
+        .update({ status: 'approved', approved_by: req.user!.id })
+        .eq('id', ad.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: ad.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'AD_PROPOSAL_APPROVED',
+        entityType: 'ad_campaigns',
+        entityId: ad.id,
+        details: ad.campaign_name,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // CENTRAL OPENAI GPT AI BRAIN (DUAL SCOPE: PLATFORM ADMIN & WORKSPACE)
+  // ---------------------------------------------------------------------------
+  app.get('/api/ai/conversations', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.json({ conversations: [] });
+      const scope = req.query.scope === 'platform' ? 'platform' : 'organization';
+      if (scope === 'platform' && !req.isPlatformAdmin) {
+        return res.status(403).json({ error: 'Platform AI conversation access requires platform administrator privileges.' });
+      }
+      const orgId = typeof req.query.orgId === 'string' ? req.query.orgId : null;
+      if (scope === 'organization' && orgId && orgId !== 'all') {
+        if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
+      }
+      const conversations = await fetchAiConversationsDb(db, {
+        scope,
+        organizationId: scope === 'organization' && orgId && isUuid(orgId) ? orgId : null,
+        userId: req.user!.id,
+      });
+      res.json({ conversations });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/ai/conversations/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db || !isUuid(req.params.id)) return res.json({ messages: [] });
+      const { data: conv } = await db
+        .from('ai_conversations')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (!conv) return res.status(404).json({ error: 'Conversation not found.' });
+      if (conv.scope === 'platform' && !req.isPlatformAdmin) {
+        return res.status(403).json({ error: 'Platform administrator privilege required.' });
+      }
+      if (conv.scope === 'organization' && conv.organization_id) {
+        if (!(await assertOrgAccess(req, res, conv.organization_id, 'ai.use'))) return;
+      }
+      const messages = await fetchAiMessagesDb(db, conv.id);
+      res.json({ conversation: conv, messages });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/ai/orchestrate', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      const { agentKey, prompt, scope: requestedScope, conversationId } = req.body || {};
+      const scope: 'platform' | 'organization' = requestedScope === 'platform' ? 'platform' : 'organization';
+
+      if (typeof prompt !== 'string' || !prompt.trim()) {
+        return res.status(400).json({ error: 'Please provide a prompt for DSP AI Brain.' });
+      }
+
+      if (scope === 'platform') {
+        if (!req.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform AI Copilot requires Super Admin / Platform Admin authorization.' });
+        }
+        const result = await runAiOrchestrator({
+          supabase: db || null,
+          user: req.user!,
+          scope: 'platform',
+          organization: null,
+          agentKey: String(agentKey || 'orchestrator'),
+          prompt: prompt.trim(),
+          conversationId: typeof conversationId === 'string' ? conversationId : null,
+        });
+        return res.json({
+          ...result.execution,
+          conversationId: result.conversationId,
+          toolCalls: result.toolCalls,
+          persistenceWarning: result.persistenceWarning,
+        });
+      }
+
+      const rawOrgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      let targetOrgId = rawOrgId;
+      if ((!targetOrgId || targetOrgId === 'all') && db) {
+        const orgs = await getAccessibleOrganizationsDb(db, req.user!, Boolean(req.isPlatformAdmin));
+        targetOrgId = orgs[0]?.id || '';
+      }
+      if (!targetOrgId || !isUuid(targetOrgId)) {
+        return res.status(400).json({ error: 'Select or create a valid organization workspace before running Workspace AI.' });
+      }
+      if (!(await assertOrgAccess(req, res, targetOrgId, 'ai.use'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db || null, targetOrgId, 'ai_requests', 1);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const accessibleOrgs = db
+        ? await getAccessibleOrganizationsDb(db, req.user!, Boolean(req.isPlatformAdmin))
+        : [];
+      const org = accessibleOrgs.find((o) => o.id === targetOrgId);
+      if (!org) return res.status(404).json({ error: 'Workspace not found.' });
+
+      const result = await runAiOrchestrator({
+        supabase: db || null,
         user: req.user!,
+        scope: 'organization',
         organization: org,
         agentKey: String(agentKey || 'orchestrator'),
         prompt: prompt.trim(),
+        conversationId: typeof conversationId === 'string' ? conversationId : null,
       });
-      incrementUsageCounter(targetOrgId, { aiRequests: 1, aiTokens: 1200 });
-      res.json(execution);
+
+      await incrementUsageCounterLive(db || null, targetOrgId, {
+        aiRequests: 1,
+        aiTokens: result.execution.totalTokens || 0,
+      });
+
+      res.json({
+        ...result.execution,
+        conversationId: result.conversationId,
+        toolCalls: result.toolCalls,
+        persistenceWarning: result.persistenceWarning,
+      });
     } catch (err: any) {
-      res.status(503).json({ error: err?.message || 'AI execution failed.' });
+      const status = err?.status || 503;
+      res.status(status).json({ error: err?.message || 'AI execution failed.' });
     }
-  });
-
-  // Automations
-  app.post('/api/automations/:id/toggle', requireAuth, (req: AuthedRequest, res) => {
-    const wf = dbStore.workflows.find((w) => w.id === req.params.id);
-    if (!wf) return res.status(404).json({ error: 'Workflow not found.' });
-    if (!assertOrgAccess(req, res, wf.organizationId)) return;
-    const gate = checkMutationAllowedAndQuota(
-      wf.organizationId,
-      !wf.isActive ? 'workflows' : undefined,
-      !wf.isActive ? 1 : 0
-    );
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
-    wf.isActive = !wf.isActive;
-    wf.status = wf.isActive ? 'Active' : 'Paused';
-    logAudit(wf.organizationId, req.user!.fullName, 'WORKFLOW_TOGGLED', 'workflows', `${wf.name} -> ${wf.status}`, wf.id);
-    res.json(wf);
   });
 
   // ---------------------------------------------------------------------------
-  // PROGRAMMATIC DSP, PUBLISHER NETWORK, INVENTORY & SUPPLY PARTNERS (v3.0)
+  // AUTOMATIONS
   // ---------------------------------------------------------------------------
-  app.post('/api/programmatic/campaigns', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific advertiser workspace.' });
-    if (!assertOrgAccess(req, res, orgId, 'ads.write')) return;
-    const gate = checkMutationAllowedAndQuota(orgId, 'campaigns', 1);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-    }
+  app.post('/api/automations/:id/toggle', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
 
-    const {
-      name,
-      objective,
-      supplyRoute,
-      biddingStrategy,
-      bidCpmMajor,
-      budgetCeilingMajor,
-      dailyCapMajor,
-      currency,
-      targetCountries,
-      allowedFormats,
-      frequencyCapPerDay,
-    } = req.body || {};
+      const { data: wf } = await db.from('workflows').select('*').eq('id', req.params.id).maybeSingle();
+      if (!wf) return res.status(404).json({ error: 'Workflow not found.' });
+      if (!(await assertOrgAccess(req, res, wf.organization_id))) return;
 
-    if (!name || !budgetCeilingMajor || !bidCpmMajor) {
-      return res.status(400).json({ error: 'Campaign name, budget ceiling, and CPM bid are required.' });
-    }
-    const org = dbStore.organizations.find((o) => o.id === orgId);
-    const validCurrency: CurrencyCode = ['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency)
-      ? currency
-      : org?.currency || 'NGN';
-    const budgetCeilingMinor = Math.max(10000, Math.round(Number(budgetCeilingMajor) * 100));
-    const dailyCapMinor = Math.min(
-      budgetCeilingMinor,
-      Math.max(10000, Math.round(Number(dailyCapMajor || budgetCeilingMajor / 10) * 100))
-    );
-    const bidCpmMinor = Math.max(1000, Math.round(Number(bidCpmMajor) * 100));
-
-    const campaign = {
-      id: `prg-${Date.now()}`,
-      organizationId: orgId,
-      organizationName: org?.name || 'Workspace',
-      name: String(name).trim(),
-      objective: String(objective || 'Qualified enquiries & conversions'),
-      supplyRoute: (['direct', 'exchange', 'direct_and_exchange'].includes(supplyRoute)
-        ? supplyRoute
-        : 'direct_and_exchange') as SupplyRoute,
-      biddingStrategy: (['fixed_cpm', 'max_cpm', 'manual', 'rule_based'].includes(biddingStrategy)
-        ? biddingStrategy
-        : 'fixed_cpm') as BiddingStrategy,
-      bidCpmMinor,
-      budgetCeilingMinor,
-      dailyCapMinor,
-      spentMinor: 0,
-      currency: validCurrency,
-      targetCountries: Array.isArray(targetCountries) && targetCountries.length > 0 ? targetCountries : ['NG'],
-      allowedFormats: (Array.isArray(allowedFormats) && allowedFormats.length > 0
-        ? allowedFormats
-        : ['display', 'native']) as AdFormatKey[],
-      frequencyCapPerDay: Math.max(1, Number(frequencyCapPerDay || 3)),
-      impressionsDelivered: 0,
-      clicksRecorded: 0,
-      trackedConversions: 0,
-      brandSafetyTier: 'strict' as const,
-      status: 'pending_approval' as const,
-      createdAt: new Date().toISOString(),
-    };
-    dbStore.programmaticCampaigns.unshift(campaign);
-
-    dbStore.tasksAndApprovals.unshift({
-      id: `ta-prg-${Date.now()}`,
-      organizationId: orgId,
-      organizationName: org?.name || 'Workspace',
-      itemKind: 'approval',
-      category: 'Programmatic DSP',
-      title: `Approve programmatic campaign: ${campaign.name}`,
-      description: `Ceiling: ${validCurrency} ${(budgetCeilingMinor / 100).toLocaleString()} · Max CPM: ${(bidCpmMinor / 100).toLocaleString()} · Route: ${campaign.supplyRoute}`,
-      assignedToName: req.user!.fullName,
-      dueLabel: 'Launch gate',
-      priority: 'high',
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    });
-
-    logAudit(orgId, req.user!.fullName, 'PROGRAMMATIC_CAMPAIGN_PROPOSED', 'programmatic_campaigns', campaign.name, campaign.id);
-    res.status(201).json(campaign);
-  });
-
-  app.patch('/api/programmatic/campaigns/:id/approve', requireAuth, (req: AuthedRequest, res) => {
-    const camp = dbStore.programmaticCampaigns.find((c) => c.id === req.params.id);
-    if (!camp) return res.status(404).json({ error: 'Programmatic campaign not found.' });
-    if (!assertOrgAccess(req, res, camp.organizationId, 'approvals.review')) return;
-    camp.status = 'delivering';
-    logAudit(camp.organizationId, req.user!.fullName, 'PROGRAMMATIC_CAMPAIGN_APPROVED', 'programmatic_campaigns', camp.name, camp.id);
-    res.json(camp);
-  });
-
-  app.patch('/api/programmatic/campaigns/:id/status', requireAuth, (req: AuthedRequest, res) => {
-    const camp = dbStore.programmaticCampaigns.find((c) => c.id === req.params.id);
-    if (!camp) return res.status(404).json({ error: 'Programmatic campaign not found.' });
-    if (!assertOrgAccess(req, res, camp.organizationId, 'ads.write')) return;
-    const { status } = req.body || {};
-    if (camp.status === 'pending_approval') {
-      return res.status(422).json({ error: 'Campaign requires approval before delivery toggle.' });
-    }
-    if (status === 'paused' || status === 'delivering') {
-      camp.status = status;
-    }
-    logAudit(camp.organizationId, req.user!.fullName, 'PROGRAMMATIC_CAMPAIGN_STATUS', 'programmatic_campaigns', `${camp.name} -> ${camp.status}`, camp.id);
-    res.json(camp);
-  });
-
-  // Deterministic, non-AI OpenRTB preflight decision simulator (demonstrates sub-ms policy rules without calling LLM)
-  app.post('/api/programmatic/openrtb/preflight', requireAuth, (req: AuthedRequest, res) => {
-    const { campaignId, bidFloorMajor, country, format, placementVerified } = req.body || {};
-    const camp = dbStore.programmaticCampaigns.find((c) => c.id === campaignId);
-    if (!camp) return res.status(404).json({ error: 'Campaign not found.' });
-    if (!assertOrgAccess(req, res, camp.organizationId)) return;
-
-    const floorMinor = Math.round(Number(bidFloorMajor || 0) * 100);
-    const remainingBudgetMinor = camp.budgetCeilingMinor - camp.spentMinor;
-    const checks = [
-      { check: 'Campaign approved & active', passed: camp.status === 'delivering' || camp.status === 'approved' },
-      { check: 'Remaining budget > 0', passed: remainingBudgetMinor > 0 },
-      { check: 'Verified publisher/supply property', passed: Boolean(placementVerified) },
-      { check: `Geo eligible (${String(country || 'NG')})`, passed: camp.targetCountries.includes(String(country || 'NG')) },
-      { check: `Format allowed (${String(format || 'display')})`, passed: camp.allowedFormats.includes(String(format || 'display') as AdFormatKey) },
-      { check: 'Bid CPM >= Floor price', passed: camp.bidCpmMinor >= floorMinor },
-    ];
-    const willBid = checks.every((c) => c.passed);
-    res.json({
-      decision: willBid ? 'BID' : 'NO_BID',
-      bidPriceMinor: willBid ? Math.min(camp.bidCpmMinor, Math.max(floorMinor + 500, floorMinor)) : 0,
-      currency: camp.currency,
-      checks,
-      note: 'Deterministic bidder policy check executed in-memory with zero LLM inference on the auction path.',
-    });
-  });
-
-  // Publisher Network Onboarding & Verification
-  app.post('/api/programmatic/publishers', requireAuth, (req: AuthedRequest, res) => {
-    const { name, marketCountry, currency, contactEmail, domainOrBundle, propertyType } = req.body || {};
-    if (!name || !contactEmail || !domainOrBundle) {
-      return res.status(400).json({ error: 'Publisher name, email, and domain/app bundle are required.' });
-    }
-    const pubId = `pub-${Date.now()}`;
-    const validCurrency: CurrencyCode = ['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency) ? currency : 'NGN';
-    const pub = {
-      id: pubId,
-      name: String(name).trim(),
-      marketCountry: String(marketCountry || 'Nigeria'),
-      currency: validCurrency,
-      contactEmail: String(contactEmail).trim().toLowerCase(),
-      verificationStatus: 'pending_verification' as const,
-      payoutStatus: 'on_hold' as const,
-      accruedEarningsMinor: 0,
-      propertiesCount: 1,
-      createdAt: new Date().toISOString(),
-    };
-    dbStore.publishers.unshift(pub);
-
-    const prop = {
-      id: `prop-${Date.now()}`,
-      publisherId: pubId,
-      publisherName: pub.name,
-      domainOrBundle: String(domainOrBundle).trim().toLowerCase(),
-      propertyType: (['website', 'mobile_app', 'video_channel', 'dooh_screen'].includes(propertyType)
-        ? propertyType
-        : 'website') as 'website' | 'mobile_app' | 'video_channel' | 'dooh_screen',
-      marketCountry: pub.marketCountry,
-      verificationMethod: 'dns_txt' as const,
-      verificationStatus: 'pending' as const,
-      adsTxtVerified: false,
-      supportedFormats: ['display', 'native'] as AdFormatKey[],
-      eligibility: 'review' as const,
-    };
-    dbStore.publisherProperties.unshift(prop);
-
-    logAudit(null, req.user!.fullName, 'PUBLISHER_ONBOARDED', 'publisher_organizations', `${pub.name} (${prop.domainOrBundle}) queued for ownership verification.`, pubId);
-    res.status(201).json({ publisher: pub, property: prop });
-  });
-
-  app.patch('/api/programmatic/publishers/:id/verify', requireAuth, (req: AuthedRequest, res) => {
-    if (!req.user!.isPlatformSuperAdmin) {
-      return res.status(403).json({ error: 'Only platform administrators can verify publisher ownership.' });
-    }
-    const pub = dbStore.publishers.find((p) => p.id === req.params.id);
-    if (!pub) return res.status(404).json({ error: 'Publisher not found.' });
-    pub.verificationStatus = 'verified';
-    pub.payoutStatus = 'ready';
-    dbStore.publisherProperties
-      .filter((pr) => pr.publisherId === pub.id)
-      .forEach((pr) => {
-        pr.verificationStatus = 'verified';
-        pr.adsTxtVerified = true;
-        pr.eligibility = 'eligible';
-      });
-    logAudit(null, req.user!.fullName, 'PUBLISHER_VERIFIED', 'publisher_organizations', `Verified ownership & ads.txt for ${pub.name}`, pub.id);
-    res.json(pub);
-  });
-
-  app.post('/api/programmatic/placements', requireAuth, (req: AuthedRequest, res) => {
-    const { propertyId, placementCode, name, format, dimensions, floorPriceMajor } = req.body || {};
-    const prop = dbStore.publisherProperties.find((p) => p.id === propertyId);
-    if (!prop) return res.status(404).json({ error: 'Publisher property not found.' });
-    const pub = dbStore.publishers.find((p) => p.id === prop.publisherId);
-    if (!name || !placementCode) {
-      return res.status(400).json({ error: 'Placement code and name are required.' });
-    }
-    const placement = {
-      id: `plc-${Date.now()}`,
-      propertyId: prop.id,
-      propertyDomain: prop.domainOrBundle,
-      publisherName: prop.publisherName,
-      placementCode: String(placementCode).trim(),
-      name: String(name).trim(),
-      format: (format || 'display') as AdFormatKey,
-      dimensions: String(dimensions || '300x250'),
-      floorPriceMinor: Math.max(0, Math.round(Number(floorPriceMajor || 1000) * 100)),
-      currency: pub?.currency || 'NGN',
-      status: prop.verificationStatus === 'verified' ? ('approved' as const) : ('pending_review' as const),
-    };
-    dbStore.publisherPlacements.unshift(placement);
-    logAudit(null, req.user!.fullName, 'PLACEMENT_CREATED', 'publisher_placements', `${prop.domainOrBundle} · ${placement.placementCode}`, placement.id);
-    res.status(201).json(placement);
-  });
-
-  app.post('/api/programmatic/supply-partners', requireAuth, (req: AuthedRequest, res) => {
-    if (!req.user!.isPlatformSuperAdmin) {
-      return res.status(403).json({ error: 'Only platform administrators can register SSP or exchange partners.' });
-    }
-    const { name, partnerType, integrationType, markets, currency, commercialTerms, timeoutMs, qpsLimit } = req.body || {};
-    if (!name) return res.status(400).json({ error: 'Partner name is required.' });
-    const partner = {
-      id: `sup-${Date.now()}`,
-      name: String(name).trim(),
-      partnerType: (partnerType || 'ssp') as any,
-      integrationType: (integrationType || 'openrtb_2_5') as any,
-      markets: Array.isArray(markets) && markets.length > 0 ? markets : ['NG'],
-      currency: (['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency) ? currency : 'NGN') as CurrencyCode,
-      supportedFormats: ['display', 'native'] as AdFormatKey[],
-      commercialTerms: String(commercialTerms || 'CPM net cost + transparent platform fee'),
-      healthStatus: 'attention' as const,
-      timeoutMs: Math.max(30, Number(timeoutMs || 120)),
-      qpsLimit: Math.max(50, Number(qpsLimit || 500)),
-    };
-    dbStore.supplyPartners.unshift(partner);
-    logAudit(null, req.user!.fullName, 'SUPPLY_PARTNER_ADDED', 'supply_partners', `${partner.name} (${partner.integrationType})`, partner.id);
-    res.status(201).json(partner);
-  });
-
-  // Finance (integer minor units, separated buckets & multi-currency)
-  app.post('/api/finance/transactions', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
-    if (!assertOrgAccess(req, res, orgId, 'finance.write')) return;
-
-    const { payerOrSubject, transactionType, ledgerBucket, currency, amountNaira, channel, reference } = req.body || {};
-    if (!payerOrSubject || !amountNaira || !reference) {
-      return res.status(400).json({ error: 'Payer, amount, and transaction reference are required.' });
-    }
-    const org = dbStore.organizations.find((o) => o.id === orgId);
-    const amountMinor = Math.max(0, Math.round(Number(amountNaira) * 100));
-    const validCurrency: CurrencyCode = ['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency)
-      ? currency
-      : org?.currency || 'NGN';
-
-    const tx = {
-      id: `fin-${Date.now()}`,
-      organizationId: orgId,
-      organizationName: org?.name || 'Workspace',
-      payerOrSubject: String(payerOrSubject).trim(),
-      transactionType: (transactionType || 'payment') as any,
-      ledgerBucket: (ledgerBucket || 'saas_agency') as any,
-      amountMinor,
-      currency: validCurrency,
-      channel: String(channel || 'Bank Transfer'),
-      reference: String(reference).trim(),
-      status: 'pending' as const,
-      recordedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
-    };
-    dbStore.financeTransactions.unshift(tx);
-    logAudit(orgId, req.user!.fullName, 'FINANCE_TX_RECORDED', 'finance_transactions', `${tx.payerOrSubject} (${tx.reference})`, tx.id);
-    res.status(201).json(tx);
-  });
-
-  app.patch('/api/finance/transactions/:id/verify', requireAuth, (req: AuthedRequest, res) => {
-    const tx = dbStore.financeTransactions.find((f) => f.id === req.params.id);
-    if (!tx) return res.status(404).json({ error: 'Transaction not found.' });
-    if (!assertOrgAccess(req, res, tx.organizationId, 'finance.write')) return;
-    tx.status = 'verified';
-    logAudit(tx.organizationId, req.user!.fullName, 'FINANCE_TX_VERIFIED', 'finance_transactions', `Verified ${tx.reference}`, tx.id);
-    res.json(tx);
-  });
-
-  // ---------------------------------------------------------------------------
-  // DATA IMPORT & MIGRATION CENTRE (Part 19)
-  // ---------------------------------------------------------------------------
-  app.post('/api/imports/csv', requireAuth, (req: AuthedRequest, res) => {
-    const { destinationOrgId, targetTable, behavior, sourceLabel, rows } = req.body || {};
-    if (!destinationOrgId || !assertOrgAccess(req, res, destinationOrgId, 'crm.write')) return;
-    if (!Array.isArray(rows) || rows.length === 0) {
-      return res.status(400).json({ error: 'No import rows provided.' });
-    }
-    const gate = checkMutationAllowedAndQuota(destinationOrgId, 'crm_contacts', rows.length);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({
-        error: gate.reason,
-        upgradeRequired: true,
-        upgradePrompt: gate.upgradePrompt,
-      });
-    }
-
-    const jobId = `imp-${Date.now()}`;
-    let inserted = 0;
-    let skippedDuplicates = 0;
-    let failed = 0;
-
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i] || {};
-      const firstName = String(r.firstName || r.first_name || r.name || '').trim();
-      const email = String(r.email || '').trim().toLowerCase();
-      const phone = String(r.phone || '').trim();
-      if (!firstName || (!email && !phone)) {
-        failed++;
-        continue;
-      }
-      const sourceRecordId = String(r.id || r.source_record_id || `${sourceLabel || 'csv'}-${i}`);
-      const duplicate = dbStore.contacts.find(
-        (c) =>
-          c.organizationId === destinationOrgId &&
-          ((c.sourceSystem === 'csv' && c.sourceRecordId === sourceRecordId) ||
-            (email && c.email.toLowerCase() === email) ||
-            (phone && c.phone === phone))
+      const gate = await checkMutationAllowedAndQuotaLive(
+        db,
+        wf.organization_id,
+        !wf.is_active ? 'workflows' : undefined,
+        !wf.is_active ? 1 : 0
       );
-
-      if (duplicate) {
-        if (behavior === 'update_matched') {
-          duplicate.firstName = firstName;
-          if (r.company) duplicate.company = String(r.company);
-          inserted++;
-        } else {
-          skippedDuplicates++;
-        }
-        continue;
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
       }
 
-      dbStore.contacts.unshift({
-        id: `ct-imp-${Date.now()}-${i}`,
-        organizationId: destinationOrgId,
-        firstName,
-        lastName: String(r.lastName || r.last_name || '').trim(),
-        email,
-        phone,
-        company: String(r.company || '').trim(),
-        position: String(r.position || 'Imported Contact'),
-        country: String(r.country || 'Nigeria'),
-        city: String(r.city || ''),
-        leadSource: String(r.leadSource || r.source || 'CSV Import'),
-        tags: ['Imported'],
-        assignedOwnerName: req.user!.fullName,
-        consentStatus: 'opted_in',
-        notes: `Imported via job ${jobId}`,
-        sourceSystem: 'csv',
-        sourceRecordId,
-        createdAt: new Date().toISOString(),
-      });
-      inserted++;
-    }
+      const nextActive = !wf.is_active;
+      const { data: updated, error } = await db
+        .from('workflows')
+        .update({ is_active: nextActive })
+        .eq('id', wf.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
 
-    const job = {
-      id: jobId,
-      destinationOrgId,
-      sourceType: 'csv' as const,
-      sourceLabel: String(sourceLabel || 'CSV Upload'),
-      targetTable: String(targetTable || 'contacts'),
-      behavior: (behavior || 'skip_duplicates') as 'insert_new' | 'skip_duplicates' | 'update_matched',
-      status: 'completed' as const,
-      totalRows: rows.length,
-      insertedRows: inserted,
-      skippedDuplicates,
-      failedRows: failed,
-      createdAt: new Date().toISOString(),
-    };
-    dbStore.importJobs.unshift(job);
-    if (inserted > 0) {
-      incrementUsageCounter(destinationOrgId, { crmContacts: inserted });
+      await recordAuditLogDb(db, {
+        organizationId: wf.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'WORKFLOW_TOGGLED',
+        entityType: 'workflows',
+        entityId: wf.id,
+        details: `${wf.name} -> ${nextActive ? 'Active' : 'Paused'}`,
+      });
+      res.json({ ...updated, isActive: nextActive, status: nextActive ? 'Active' : 'Paused' });
+    } catch (err) {
+      next(err);
     }
-    logAudit(destinationOrgId, req.user!.fullName, 'DATA_IMPORT_COMPLETED', 'data_import_jobs', `Imported ${inserted}/${rows.length} rows (${skippedDuplicates} duplicates skipped).`, jobId);
-    res.status(201).json(job);
   });
 
-  // Read-only Supabase-to-Supabase connector (validates SSRF, never mutates source DB, never returns key)
-  app.post('/api/imports/supabase/inspect', requireAuth, async (req: AuthedRequest, res) => {
-    if (!req.user!.isPlatformSuperAdmin) {
-      return res.status(403).json({ error: 'Only platform administrators can inspect external Supabase source connections.' });
+  // ---------------------------------------------------------------------------
+  // PROGRAMMATIC DSP, PUBLISHERS, INVENTORY & SUPPLY PARTNERS
+  // ---------------------------------------------------------------------------
+  app.post('/api/programmatic/campaigns', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific advertiser workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'ads.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'campaigns', 1);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const {
+        name,
+        objective,
+        supplyRoute,
+        biddingStrategy,
+        bidCpmMajor,
+        budgetCeilingMajor,
+        dailyCapMajor,
+        currency,
+        targetCountries,
+        allowedFormats,
+        frequencyCapPerDay,
+      } = req.body || {};
+
+      if (!name || !budgetCeilingMajor || !bidCpmMajor) {
+        return res.status(400).json({ error: 'Campaign name, budget ceiling, and CPM bid are required.' });
+      }
+      const validCurrency: CurrencyCode = ['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency) ? currency : 'NGN';
+      const budgetCeilingMinor = Math.max(10000, Math.round(Number(budgetCeilingMajor) * 100));
+      const dailyCapMinor = Math.min(
+        budgetCeilingMinor,
+        Math.max(10000, Math.round(Number(dailyCapMajor || budgetCeilingMajor / 10) * 100))
+      );
+      const bidCpmMinor = Math.max(1000, Math.round(Number(bidCpmMajor) * 100));
+
+      const validRoute: SupplyRoute = ['direct', 'exchange', 'direct_and_exchange'].includes(supplyRoute)
+        ? supplyRoute
+        : 'direct_and_exchange';
+      const validBidding: BiddingStrategy = ['fixed_cpm', 'max_cpm', 'manual', 'rule_based'].includes(biddingStrategy)
+        ? biddingStrategy
+        : 'fixed_cpm';
+
+      const { data: camp, error } = await db
+        .from('programmatic_campaigns')
+        .insert({
+          organization_id: orgId,
+          name: String(name).trim(),
+          objective: String(objective || 'Qualified enquiries & conversions'),
+          supply_route: validRoute,
+          bidding_strategy: validBidding,
+          bid_cpm_minor: bidCpmMinor,
+          budget_ceiling_minor: budgetCeilingMinor,
+          daily_cap_minor: dailyCapMinor,
+          spent_minor: 0,
+          currency: validCurrency,
+          target_countries: Array.isArray(targetCountries) && targetCountries.length > 0 ? targetCountries : ['NG'],
+          allowed_formats: (Array.isArray(allowedFormats) && allowedFormats.length > 0
+            ? allowedFormats
+            : ['display', 'native']) as AdFormatKey[],
+          frequency_cap_per_day: Math.max(1, Number(frequencyCapPerDay || 3)),
+          brand_safety_tier: 'strict',
+          status: 'pending_approval',
+          created_by: req.user!.id,
+        })
+        .select('*')
+        .single();
+      if (error || !camp) return res.status(400).json({ error: error?.message || 'Failed to save programmatic campaign.' });
+
+      await db.from('tasks_and_approvals').insert({
+        organization_id: orgId,
+        item_kind: 'approval',
+        category: 'Programmatic DSP',
+        title: `Approve programmatic campaign: ${camp.name}`,
+        description: `Ceiling: ${validCurrency} ${(budgetCeilingMinor / 100).toLocaleString()} · Max CPM: ${(bidCpmMinor / 100).toLocaleString()} · Route: ${validRoute}`,
+        assigned_to: req.user!.id,
+        related_entity_type: 'programmatic_campaigns',
+        related_entity_id: camp.id,
+        priority: 'high',
+        status: 'pending',
+      });
+
+      await incrementUsageCounterLive(db, orgId, { campaigns: 1 });
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PROGRAMMATIC_CAMPAIGN_PROPOSED',
+        entityType: 'programmatic_campaigns',
+        entityId: camp.id,
+        details: camp.name,
+      });
+      res.status(201).json(camp);
+    } catch (err) {
+      next(err);
     }
+  });
+
+  app.patch('/api/programmatic/campaigns/:id/approve', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: camp } = await db.from('programmatic_campaigns').select('*').eq('id', req.params.id).maybeSingle();
+      if (!camp) return res.status(404).json({ error: 'Programmatic campaign not found.' });
+      if (!(await assertOrgAccess(req, res, camp.organization_id, 'approvals.review'))) return;
+
+      const { data: updated, error } = await db
+        .from('programmatic_campaigns')
+        .update({ status: 'delivering' })
+        .eq('id', camp.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: camp.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PROGRAMMATIC_CAMPAIGN_APPROVED',
+        entityType: 'programmatic_campaigns',
+        entityId: camp.id,
+        details: camp.name,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/programmatic/campaigns/:id/status', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: camp } = await db.from('programmatic_campaigns').select('*').eq('id', req.params.id).maybeSingle();
+      if (!camp) return res.status(404).json({ error: 'Programmatic campaign not found.' });
+      if (!(await assertOrgAccess(req, res, camp.organization_id, 'ads.write'))) return;
+      if (camp.status === 'pending_approval') {
+        return res.status(422).json({ error: 'Campaign requires approval before delivery toggle.' });
+      }
+      const { status } = req.body || {};
+      const nextStatus = status === 'paused' || status === 'delivering' ? status : camp.status;
+
+      const { data: updated, error } = await db
+        .from('programmatic_campaigns')
+        .update({ status: nextStatus })
+        .eq('id', camp.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: camp.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PROGRAMMATIC_CAMPAIGN_STATUS',
+        entityType: 'programmatic_campaigns',
+        entityId: camp.id,
+        details: `${camp.name} -> ${nextStatus}`,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/programmatic/openrtb/preflight', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { campaignId, bidFloorMajor, country, format, placementVerified } = req.body || {};
+      const { data: camp } = await db.from('programmatic_campaigns').select('*').eq('id', campaignId).maybeSingle();
+      if (!camp) return res.status(404).json({ error: 'Campaign not found.' });
+      if (!(await assertOrgAccess(req, res, camp.organization_id))) return;
+
+      const floorMinor = Math.round(Number(bidFloorMajor || 0) * 100);
+      const remainingBudgetMinor = Number(camp.budget_ceiling_minor) - Number(camp.spent_minor);
+      const countries: string[] = Array.isArray(camp.target_countries) ? camp.target_countries : [];
+      const formats: string[] = Array.isArray(camp.allowed_formats) ? camp.allowed_formats : [];
+
+      const checks = [
+        { check: 'Campaign approved & active', passed: camp.status === 'delivering' || camp.status === 'approved' },
+        { check: 'Remaining budget > 0', passed: remainingBudgetMinor > 0 },
+        { check: 'Verified publisher/supply property', passed: Boolean(placementVerified) },
+        { check: `Geo eligible (${String(country || 'NG')})`, passed: countries.includes(String(country || 'NG')) },
+        { check: `Format allowed (${String(format || 'display')})`, passed: formats.includes(String(format || 'display')) },
+        { check: 'Bid CPM >= Floor price', passed: Number(camp.bid_cpm_minor) >= floorMinor },
+      ];
+      const willBid = checks.every((c) => c.passed);
+      res.json({
+        decision: willBid ? 'BID' : 'NO_BID',
+        bidPriceMinor: willBid ? Math.min(Number(camp.bid_cpm_minor), Math.max(floorMinor + 500, floorMinor)) : 0,
+        currency: camp.currency,
+        checks,
+        note: 'Deterministic bidder policy check evaluated against live campaign rules with zero LLM inference on the auction path.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/programmatic/publishers', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { name, marketCountry, currency, contactEmail, domainOrBundle, propertyType } = req.body || {};
+      if (!name || !contactEmail || !domainOrBundle) {
+        return res.status(400).json({ error: 'Publisher name, email, and domain/app bundle are required.' });
+      }
+      const validCurrency: CurrencyCode = ['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency) ? currency : 'NGN';
+      const { data: pub, error: pubErr } = await db
+        .from('publisher_organizations')
+        .insert({
+          name: String(name).trim(),
+          market_country: String(marketCountry || 'Nigeria'),
+          currency: validCurrency,
+          contact_email: String(contactEmail).trim().toLowerCase(),
+          verification_status: 'pending_verification',
+          payout_status: 'on_hold',
+          accrued_earnings_minor: 0,
+        })
+        .select('*')
+        .single();
+      if (pubErr || !pub) return res.status(400).json({ error: pubErr?.message || 'Failed to register publisher.' });
+
+      const { data: prop, error: propErr } = await db
+        .from('publisher_properties')
+        .insert({
+          publisher_id: pub.id,
+          domain_or_bundle: String(domainOrBundle).trim().toLowerCase(),
+          property_type: ['website', 'mobile_app', 'video_channel', 'dooh_screen'].includes(propertyType)
+            ? propertyType
+            : 'website',
+          market_country: pub.market_country,
+          verification_method: 'dns_txt',
+          verification_status: 'pending',
+          ads_txt_verified: false,
+          supported_formats: ['display', 'native'],
+          eligibility: 'review',
+        })
+        .select('*')
+        .single();
+      if (propErr) return res.status(400).json({ error: propErr.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PUBLISHER_ONBOARDED',
+        entityType: 'publisher_organizations',
+        entityId: pub.id,
+        details: `${pub.name} (${prop?.domain_or_bundle}) queued for ownership verification.`,
+      });
+      res.status(201).json({ publisher: pub, property: prop });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/programmatic/publishers/:id/verify', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: pub, error } = await db
+        .from('publisher_organizations')
+        .update({ verification_status: 'verified', payout_status: 'ready' })
+        .eq('id', req.params.id)
+        .select('*')
+        .maybeSingle();
+      if (error || !pub) return res.status(404).json({ error: 'Publisher not found.' });
+
+      await db
+        .from('publisher_properties')
+        .update({ verification_status: 'verified', ads_txt_verified: true, eligibility: 'eligible' })
+        .eq('publisher_id', pub.id);
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PUBLISHER_VERIFIED',
+        entityType: 'publisher_organizations',
+        entityId: pub.id,
+        details: `Verified ownership & ads.txt for ${pub.name}`,
+      });
+      res.json(pub);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/programmatic/placements', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { propertyId, placementCode, name, format, dimensions, floorPriceMajor } = req.body || {};
+      const { data: prop } = await db
+        .from('publisher_properties')
+        .select('*')
+        .eq('id', propertyId)
+        .maybeSingle();
+      if (!prop) return res.status(404).json({ error: 'Publisher property not found.' });
+      if (!name || !placementCode) return res.status(400).json({ error: 'Placement code and name are required.' });
+
+      const { data: pub } = await db
+        .from('publisher_organizations')
+        .select('currency')
+        .eq('id', prop.publisher_id)
+        .maybeSingle();
+
+      const { data: placement, error } = await db
+        .from('publisher_placements')
+        .insert({
+          property_id: prop.id,
+          publisher_id: prop.publisher_id,
+          placement_code: String(placementCode).trim(),
+          name: String(name).trim(),
+          format: format || 'display',
+          dimensions: String(dimensions || '300x250'),
+          floor_price_minor: Math.max(0, Math.round(Number(floorPriceMajor || 1000) * 100)),
+          currency: pub?.currency || 'NGN',
+          status: prop.verification_status === 'verified' ? 'approved' : 'pending_review',
+        })
+        .select('*')
+        .single();
+      if (error || !placement) return res.status(400).json({ error: error?.message || 'Failed to save placement.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PLACEMENT_CREATED',
+        entityType: 'publisher_placements',
+        entityId: placement.id,
+        details: `${prop.domain_or_bundle} · ${placement.placement_code}`,
+      });
+      res.status(201).json(placement);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/programmatic/supply-partners', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { name, partnerType, integrationType, markets, currency, commercialTerms, timeoutMs, qpsLimit } = req.body || {};
+      if (!name) return res.status(400).json({ error: 'Partner name is required.' });
+
+      const { data: partner, error } = await db
+        .from('supply_partners')
+        .insert({
+          name: String(name).trim(),
+          partner_type: partnerType || 'ssp',
+          integration_type: integrationType || 'openrtb_2_5',
+          markets: Array.isArray(markets) && markets.length > 0 ? markets : ['NG'],
+          currency: ['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency) ? currency : 'NGN',
+          supported_formats: ['display', 'native'],
+          commercial_terms: String(commercialTerms || 'CPM net cost + transparent platform fee'),
+          health_status: 'attention',
+          timeout_ms: Math.max(30, Number(timeoutMs || 120)),
+          qps_limit: Math.max(50, Number(qpsLimit || 500)),
+        })
+        .select('*')
+        .single();
+      if (error || !partner) return res.status(400).json({ error: error?.message || 'Failed to register supply partner.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'SUPPLY_PARTNER_ADDED',
+        entityType: 'supply_partners',
+        entityId: partner.id,
+        details: `${partner.name} (${partner.integration_type})`,
+      });
+      res.status(201).json(partner);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // FINANCE & PROGRAMMATIC LEDGERS
+  // ---------------------------------------------------------------------------
+  app.post('/api/finance/transactions', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'finance.write'))) return;
+
+      const { payerOrSubject, transactionType, ledgerBucket, currency, amountNaira, channel, reference } = req.body || {};
+      if (!payerOrSubject || !amountNaira || !reference) {
+        return res.status(400).json({ error: 'Payer, amount, and transaction reference are required.' });
+      }
+      const amountMinor = Math.max(0, Math.round(Number(amountNaira) * 100));
+      const validCurrency: CurrencyCode = ['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency) ? currency : 'NGN';
+
+      if (ledgerBucket && ledgerBucket !== 'saas_agency') {
+        const mappedBucket =
+          ledgerBucket === 'advertiser_wallet'
+            ? transactionType === 'media_spend_cost'
+              ? 'media_spend_cost'
+              : 'advertiser_wallet'
+            : ledgerBucket === 'publisher_payable'
+            ? 'publisher_payable'
+            : 'platform_fee';
+        const { data: entry, error } = await db
+          .from('media_ledger_entries')
+          .insert({
+            organization_id: orgId,
+            ledger_bucket: mappedBucket,
+            amount_minor: amountMinor,
+            currency: validCurrency,
+            reference: `${String(payerOrSubject).trim()} (${String(reference).trim()})`,
+            status: 'pending',
+          })
+          .select('*')
+          .single();
+        if (error) return res.status(400).json({ error: error.message });
+        return res.status(201).json(entry);
+      }
+
+      const validType = ['payment', 'invoice', 'refund', 'agency_retainer', 'saas_subscription'].includes(transactionType)
+        ? transactionType
+        : 'payment';
+      const insertObj: Record<string, any> = {
+        organization_id: orgId,
+        transaction_type: validType,
+        amount_minor: amountMinor,
+        currency: validCurrency,
+        channel: String(channel || 'Bank Transfer'),
+        reference: String(reference).trim(),
+        status: 'pending',
+        payer_or_subject: String(payerOrSubject).trim(),
+      };
+
+      let { data: tx, error } = await db.from('finance_transactions').insert(insertObj).select('*').single();
+      if (error && isMissingTableError(error)) {
+        delete insertObj.payer_or_subject;
+        const retry = await db.from('finance_transactions').insert(insertObj).select('*').single();
+        tx = retry.data;
+        error = retry.error;
+      }
+      if (error || !tx) return res.status(400).json({ error: error?.message || 'Failed to record transaction.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'FINANCE_TX_RECORDED',
+        entityType: 'finance_transactions',
+        entityId: tx.id,
+        details: `${String(payerOrSubject).trim()} (${tx.reference})`,
+      });
+      res.status(201).json(tx);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/finance/transactions/:id/verify', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: tx } = await db.from('finance_transactions').select('*').eq('id', req.params.id).maybeSingle();
+      if (tx) {
+        if (!(await assertOrgAccess(req, res, tx.organization_id, 'finance.write'))) return;
+        const { data: updated, error } = await db
+          .from('finance_transactions')
+          .update({ status: 'verified', verified_by: req.user!.id, verified_at: new Date().toISOString() })
+          .eq('id', tx.id)
+          .select('*')
+          .single();
+        if (error) return res.status(400).json({ error: error.message });
+        await recordAuditLogDb(db, {
+          organizationId: tx.organization_id,
+          actorUserId: req.user!.id,
+          actorName: req.user!.fullName,
+          action: 'FINANCE_TX_VERIFIED',
+          entityType: 'finance_transactions',
+          entityId: tx.id,
+          details: `Verified ${tx.reference}`,
+        });
+        return res.json(updated);
+      }
+
+      const { data: mediaTx } = await db.from('media_ledger_entries').select('*').eq('id', req.params.id).maybeSingle();
+      if (!mediaTx) return res.status(404).json({ error: 'Transaction not found.' });
+      if (!(await assertOrgAccess(req, res, mediaTx.organization_id, 'finance.write'))) return;
+      const { data: updatedMedia, error: mErr } = await db
+        .from('media_ledger_entries')
+        .update({ status: 'verified' })
+        .eq('id', mediaTx.id)
+        .select('*')
+        .single();
+      if (mErr) return res.status(400).json({ error: mErr.message });
+      return res.json(updatedMedia);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // DATA IMPORTS & MIGRATIONS (CSV & READ-ONLY SUPABASE CONNECTOR)
+  // ---------------------------------------------------------------------------
+  app.post('/api/imports/csv', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { destinationOrgId, targetTable, behavior, sourceLabel, rows } = req.body || {};
+      if (!destinationOrgId || !isUuid(destinationOrgId) || !(await assertOrgAccess(req, res, destinationOrgId, 'crm.write'))) {
+        return res.status(400).json({ error: 'Valid destination organization is required.' });
+      }
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return res.status(400).json({ error: 'No import rows provided.' });
+      }
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, destinationOrgId, 'crm_contacts', rows.length);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const { data: existingContacts } = await db
+        .from('contacts')
+        .select('id, email, phone, source_system, source_record_id')
+        .eq('organization_id', destinationOrgId);
+
+      const seenEmails = new Set((existingContacts || []).map((c: any) => String(c.email || '').toLowerCase()).filter(Boolean));
+      const seenPhones = new Set((existingContacts || []).map((c: any) => String(c.phone || '').replace(/\s+/g, '')).filter(Boolean));
+
+      let inserted = 0;
+      let skippedDuplicates = 0;
+      let failed = 0;
+      const toInsert: any[] = [];
+
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i] || {};
+        const firstName = String(r.firstName || r.first_name || r.name || '').trim();
+        const email = String(r.email || '').trim().toLowerCase();
+        const phone = String(r.phone || '').trim();
+        if (!firstName || (!email && !phone)) {
+          failed++;
+          continue;
+        }
+        if ((email && seenEmails.has(email)) || (phone && seenPhones.has(phone.replace(/\s+/g, '')))) {
+          skippedDuplicates++;
+          continue;
+        }
+        if (email) seenEmails.add(email);
+        if (phone) seenPhones.add(phone.replace(/\s+/g, ''));
+
+        toInsert.push({
+          organization_id: destinationOrgId,
+          first_name: firstName,
+          last_name: String(r.lastName || r.last_name || '').trim(),
+          email: email || null,
+          phone: phone || null,
+          company: String(r.company || '').trim() || null,
+          position: String(r.position || 'Imported Contact'),
+          country: String(r.country || 'Nigeria'),
+          city: String(r.city || ''),
+          lead_source: String(r.leadSource || r.source || 'CSV Import'),
+          assigned_owner_id: req.user!.id,
+          consent_status: 'opted_in',
+          source_system: 'csv',
+          source_table: String(targetTable || 'contacts'),
+          source_record_id: String(r.id || r.source_record_id || `${sourceLabel || 'csv'}-${Date.now()}-${i}`),
+          imported_at: new Date().toISOString(),
+        });
+      }
+
+      if (toInsert.length > 0) {
+        const { error: insErr } = await db.from('contacts').insert(toInsert);
+        if (insErr) return res.status(400).json({ error: insErr.message });
+        inserted = toInsert.length;
+        await incrementUsageCounterLive(db, destinationOrgId, { crmContacts: inserted });
+      }
+
+      const { data: job } = await db
+        .from('data_import_jobs')
+        .insert({
+          destination_organization_id: destinationOrgId,
+          source_type: 'csv',
+          source_label: String(sourceLabel || 'CSV Upload'),
+          target_table: String(targetTable || 'contacts'),
+          import_behavior: behavior || 'skip_duplicates',
+          status: 'completed',
+          total_rows: rows.length,
+          inserted_rows: inserted,
+          skipped_duplicates: skippedDuplicates,
+          failed_rows: failed,
+          created_by: req.user!.id,
+          completed_at: new Date().toISOString(),
+        })
+        .select('*')
+        .single();
+
+      await recordAuditLogDb(db, {
+        organizationId: destinationOrgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'DATA_IMPORT_COMPLETED',
+        entityType: 'data_import_jobs',
+        entityId: job?.id,
+        details: `Imported ${inserted}/${rows.length} rows (${skippedDuplicates} duplicates skipped).`,
+      });
+      res.status(201).json(job);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/imports/supabase/inspect', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
     const { sourceUrl, readOnlyKey, sourceTable } = req.body || {};
     if (typeof sourceUrl !== 'string' || typeof readOnlyKey !== 'string') {
       return res.status(400).json({ error: 'Source Supabase URL and read-only API credential are required.' });
@@ -1561,28 +2005,20 @@ export function createApiApp(): express.Express {
       });
       const tableToPreview = String(sourceTable || 'contacts').replace(/[^a-zA-Z0-9_]/g, '');
       const { data, error } = await sourceClient.from(tableToPreview).select('*').limit(5);
-      if (error) {
-        return res.status(400).json({ error: `Source query failed: ${error.message}` });
-      }
+      if (error) return res.status(400).json({ error: `Source query failed: ${error.message}` });
       const columns = data && data.length > 0 ? Object.keys(data[0]) : [];
-      return res.json({
-        connected: true,
-        host: safeUrl.hostname,
-        table: tableToPreview,
-        columns,
-        previewRows: data || [],
-      });
+      return res.json({ connected: true, host: safeUrl.hostname, table: tableToPreview, columns, previewRows: data || [] });
     } catch (err: any) {
       return res.status(400).json({ error: err?.message || 'Unable to inspect source project.' });
     }
   });
 
-  app.post('/api/imports/supabase/execute', requireAuth, async (req: AuthedRequest, res) => {
-    if (!req.user!.isPlatformSuperAdmin) {
-      return res.status(403).json({ error: 'Only platform administrators can run Supabase-to-Supabase imports.' });
-    }
+  app.post('/api/imports/supabase/execute', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
+    const db = req.dbClient;
+    if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
     const { sourceUrl, readOnlyKey, sourceTable, destinationOrgId, behavior } = req.body || {};
-    if (!destinationOrgId || !assertOrgAccess(req, res, destinationOrgId)) return;
+    if (!destinationOrgId || !isUuid(destinationOrgId) || !(await assertOrgAccess(req, res, destinationOrgId))) return;
 
     try {
       const safeUrl = validateSafeSupabaseSourceUrl(String(sourceUrl || ''));
@@ -1591,13 +2027,23 @@ export function createApiApp(): express.Express {
       });
       const tableToRead = String(sourceTable || 'contacts').replace(/[^a-zA-Z0-9_]/g, '');
       const { data, error } = await sourceClient.from(tableToRead).select('*').limit(250);
-      if (error) {
-        return res.status(400).json({ error: `Source read error: ${error.message}` });
-      }
+      if (error) return res.status(400).json({ error: `Source read error: ${error.message}` });
+
       const rows = data || [];
-      let inserted = 0;
+      const { data: existingContacts } = await db
+        .from('contacts')
+        .select('email, source_system, source_record_id')
+        .eq('organization_id', destinationOrgId);
+      const seenEmails = new Set((existingContacts || []).map((c: any) => String(c.email || '').toLowerCase()).filter(Boolean));
+      const seenSourceIds = new Set(
+        (existingContacts || [])
+          .filter((c: any) => c.source_system === safeUrl.hostname && c.source_record_id)
+          .map((c: any) => String(c.source_record_id))
+      );
+
       let skippedDuplicates = 0;
       let failed = 0;
+      const toInsert: any[] = [];
 
       for (const row of rows as any[]) {
         const sourceId = String(row.id || '');
@@ -1608,835 +2054,1365 @@ export function createApiApp(): express.Express {
           failed++;
           continue;
         }
-        const dup = dbStore.contacts.find(
-          (c) =>
-            c.organizationId === destinationOrgId &&
-            ((sourceId && c.sourceSystem === safeUrl.hostname && c.sourceRecordId === sourceId) ||
-              (email && c.email.toLowerCase() === email))
-        );
-        if (dup) {
+        if ((sourceId && seenSourceIds.has(sourceId)) || (email && seenEmails.has(email))) {
           skippedDuplicates++;
           continue;
         }
+        if (email) seenEmails.add(email);
+        if (sourceId) seenSourceIds.add(sourceId);
         const [firstName, ...rest] = (fullName || email.split('@')[0]).split(/\s+/);
-        dbStore.contacts.unshift({
-          id: `ct-sup-${Date.now()}-${inserted}`,
-          organizationId: destinationOrgId,
-          firstName,
-          lastName: rest.join(' '),
-          email,
-          phone,
-          company: String(row.company || row.occupation || ''),
+        toInsert.push({
+          organization_id: destinationOrgId,
+          first_name: firstName,
+          last_name: rest.join(' '),
+          email: email || null,
+          phone: phone || null,
+          company: String(row.company || row.occupation || '') || null,
           position: 'Migrated Contact',
           country: 'Nigeria',
           city: String(row.location || ''),
-          leadSource: String(row.source || 'Supabase Migration'),
-          tags: ['Migrated'],
-          assignedOwnerName: req.user!.fullName,
-          consentStatus: 'opted_in',
+          lead_source: String(row.source || 'Supabase Migration'),
+          assigned_owner_id: req.user!.id,
+          consent_status: 'opted_in',
           notes: `Read-only copy from ${safeUrl.hostname}.${tableToRead}`,
-          sourceSystem: safeUrl.hostname,
-          sourceRecordId: sourceId,
-          createdAt: new Date().toISOString(),
+          source_system: safeUrl.hostname,
+          source_table: tableToRead,
+          source_record_id: sourceId || null,
+          imported_at: new Date().toISOString(),
         });
-        inserted++;
       }
 
-      const job = {
-        id: `imp-sup-${Date.now()}`,
-        destinationOrgId,
-        sourceType: 'supabase_connector' as const,
-        sourceLabel: `${safeUrl.hostname} (${tableToRead})`,
-        targetTable: 'contacts',
-        behavior: (behavior || 'skip_duplicates') as 'insert_new' | 'skip_duplicates' | 'update_matched',
-        status: 'completed' as const,
-        totalRows: rows.length,
-        insertedRows: inserted,
-        skippedDuplicates,
-        failedRows: failed,
-        createdAt: new Date().toISOString(),
-      };
-      dbStore.importJobs.unshift(job);
-      logAudit(destinationOrgId, req.user!.fullName, 'SUPABASE_IMPORT_COMPLETED', 'data_import_jobs', `Copied ${inserted} rows from ${safeUrl.hostname}.${tableToRead}`, job.id);
+      let inserted = 0;
+      if (toInsert.length > 0) {
+        const { error: insErr } = await db.from('contacts').insert(toInsert);
+        if (insErr) return res.status(400).json({ error: insErr.message });
+        inserted = toInsert.length;
+        await incrementUsageCounterLive(db, destinationOrgId, { crmContacts: inserted });
+      }
+
+      const { data: job } = await db
+        .from('data_import_jobs')
+        .insert({
+          destination_organization_id: destinationOrgId,
+          source_type: 'supabase_connector',
+          source_label: `${safeUrl.hostname} (${tableToRead})`,
+          target_table: 'contacts',
+          import_behavior: behavior || 'skip_duplicates',
+          status: 'completed',
+          total_rows: rows.length,
+          inserted_rows: inserted,
+          skipped_duplicates: skippedDuplicates,
+          failed_rows: failed,
+          created_by: req.user!.id,
+          completed_at: new Date().toISOString(),
+        })
+        .select('*')
+        .single();
+
+      await recordAuditLogDb(db, {
+        organizationId: destinationOrgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'SUPABASE_IMPORT_COMPLETED',
+        entityType: 'data_import_jobs',
+        entityId: job?.id,
+        details: `Copied ${inserted} rows from ${safeUrl.hostname}.${tableToRead}`,
+      });
       return res.status(201).json(job);
     } catch (err: any) {
       return res.status(400).json({ error: err?.message || 'Supabase import failed.' });
     }
   });
 
-  // Workspace Settings
-  app.patch('/api/settings/organization', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
-    if (!assertOrgAccess(req, res, orgId, 'org.manage')) return;
-
-    const org = dbStore.organizations.find((o) => o.id === orgId);
-    if (!org) return res.status(404).json({ error: 'Workspace not found.' });
-
-    const { name, industry, timezone, currency, autonomyMode, entitledModules } = req.body || {};
-    if (typeof name === 'string' && name.trim()) org.name = name.trim();
-    if (typeof industry === 'string') org.industry = industry.trim();
-    if (typeof timezone === 'string') org.timezone = timezone;
-    if (['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency)) org.currency = currency;
-    if (['suggest_only', 'draft_and_approve', 'execute_approved', 'auto_routine'].includes(autonomyMode)) {
-      org.autonomyMode = autonomyMode;
-    }
-    if (Array.isArray(entitledModules)) {
-      org.entitledModules = entitledModules.map(String);
-    }
-    logAudit(orgId, req.user!.fullName, 'WORKSPACE_SETTINGS_UPDATED', 'organizations', `Updated settings for ${org.name}`, orgId);
-    res.json(org);
-  });
-
-  // Team Seat Invitation (enforces configurable seat quota & trial read-only lock)
-  app.post('/api/team/invite', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
-    if (!assertOrgAccess(req, res, orgId, 'team.manage')) return;
-
-    const gate = checkMutationAllowedAndQuota(orgId, 'seats', 1);
-    if (!gate.allowed) {
-      return res.status(gate.statusCode).json({
-        error: gate.reason,
-        upgradeRequired: true,
-        upgradePrompt: gate.upgradePrompt,
-      });
-    }
-
-    const { fullName, email, roleKey } = req.body || {};
-    if (!fullName || !email) {
-      return res.status(400).json({ error: 'Full name and email are required.' });
-    }
-    const cleanEmail = String(email).trim().toLowerCase();
-    if (
-      dbStore.memberships.some((m) => {
-        if (m.organizationId !== orgId) return false;
-        const u = dbStore.users.find((usr) => usr.id === m.userId);
-        return u?.email.toLowerCase() === cleanEmail;
-      })
-    ) {
-      return res.status(409).json({ error: 'This user is already a member of the workspace.' });
-    }
-
-    let targetUser = dbStore.users.find((u) => u.email.toLowerCase() === cleanEmail);
-    if (!targetUser) {
-      targetUser = {
-        id: `usr-${Date.now()}`,
-        fullName: String(fullName).trim(),
-        email: cleanEmail,
-        avatarInitials: String(fullName).trim().slice(0, 2).toUpperCase() || 'TM',
-        isPlatformSuperAdmin: false, // NEVER grant platform admin via org invite
-        passwordHash: '',
-      };
-      dbStore.users.push(targetUser);
-    }
-
-    const safeRoleKey =
-      roleKey && roleKey in ROLE_PERMISSIONS && roleKey !== 'super_admin' && roleKey !== 'platform_admin'
-        ? (roleKey as keyof typeof ROLE_PERMISSIONS)
-        : 'client_viewer';
-
-    const membership = {
-      id: `mem-${Date.now()}`,
-      organizationId: orgId,
-      userId: targetUser.id,
-      roleKey: safeRoleKey,
-      roleLabel: safeRoleKey.replace(/_/g, ' '),
-      permissions: ROLE_PERMISSIONS[safeRoleKey],
-      status: 'active' as const,
-    };
-    dbStore.memberships.push(membership);
-    incrementUsageCounter(orgId, { seats: 1 });
-    logAudit(orgId, req.user!.fullName, 'TEAM_MEMBER_ADDED', 'organization_members', `Added ${cleanEmail} as ${safeRoleKey}`, membership.id);
-    res.status(201).json(membership);
-  });
-
   // ---------------------------------------------------------------------------
-  // WORKSPACE BILLING, CONFIGURABLE TRIALS & PRODUCT-LED UPGRADE ROUTES
+  // SCHEDULED EXECUTIVE REPORTS
   // ---------------------------------------------------------------------------
-  app.get('/api/billing/summary/:orgId', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.params.orgId);
-    if (!assertOrgAccess(req, res, orgId)) return;
-    const summary = buildOrgBillingSummary(orgId === 'all' ? 'org-dsp' : orgId);
-    res.json(summary);
+  app.get('/api/reports/scheduled', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.json({ reports: [] });
+      const orgId = String(req.headers['x-organization-id'] || req.query.orgId || '');
+      if (!orgId) return res.json({ reports: [] });
+      if (!(await assertOrgAccess(req, res, orgId))) return;
+      const result = await fetchScheduledReportsDb(db, orgId);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.post('/api/billing/trial/activate', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific client organization.' });
-    if (!assertOrgAccess(req, res, orgId, 'org.manage')) return;
+  app.post('/api/reports/scheduled', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
 
-    const { planKey } = req.body || {};
-    const result = activateTrialForOrganization({
-      orgId,
-      actorName: req.user!.fullName,
-      planKey: typeof planKey === 'string' ? planKey : undefined,
-      requestorEmail: req.user!.email,
-    });
-    if (!result.ok) {
-      return res.status(422).json({ error: result.error });
-    }
-    res.status(201).json({
-      subscription: result.subscription,
-      billingSummary: buildOrgBillingSummary(orgId),
-    });
-  });
-
-  app.post('/api/billing/upgrade', requireAuth, (req: AuthedRequest, res) => {
-    const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-    if (!orgId || orgId === 'all') return res.status(400).json({ error: 'Select a specific workspace.' });
-    if (!assertOrgAccess(req, res, orgId)) return;
-    const perms = getUserPermissionsForOrganization(req.user!, orgId);
-    if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
-      return res.status(403).json({ error: 'Organization owner or billing permissions required to upgrade.' });
-    }
-
-    const { planKey, billingCycle, paymentMethod } = req.body || {};
-    if (!planKey) return res.status(400).json({ error: 'Target subscription plan is required.' });
-
-    const result = upgradeOrChangeSubscription({
-      orgId,
-      planKey: String(planKey),
-      billingCycle: billingCycle === 'annual' ? 'annual' : 'monthly',
-      actorName: req.user!.fullName,
-      paymentMethod: typeof paymentMethod === 'string' ? paymentMethod : undefined,
-    });
-    if (!result.ok) {
-      return res.status(400).json({ error: result.error });
-    }
-    res.json({
-      subscription: result.subscription,
-      invoice: result.invoice,
-      payment: result.payment,
-      billingSummary: buildOrgBillingSummary(orgId),
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // SUPER ADMIN CONTROL CENTRE (/platform-admin) — STRICT PLATFORM ADMIN GUARD
-  // ---------------------------------------------------------------------------
-  app.get('/api/platform-admin/bootstrap', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
-    const user = req.user!;
-    const isAdmin = isPlatformAdminUser(user.id, user.isPlatformSuperAdmin);
-
-    const orgSummaries = dbStore.organizations.map((org) => {
-      const summary = buildOrgBillingSummary(org.id);
-      const membersCount = dbStore.memberships.filter(
-        (m) => m.organizationId === org.id && m.status === 'active'
-      ).length;
-      const leadsCount = dbStore.opportunities.filter((o) => o.organizationId === org.id).length;
-      const campaignsCount =
-        dbStore.campaigns.filter((c) => c.organizationId === org.id).length +
-        dbStore.adCampaigns.filter((a) => a.organizationId === org.id).length +
-        dbStore.programmaticCampaigns.filter((p) => p.organizationId === org.id).length;
-      const connectedIntegrations = dbStore.integrations.filter(
-        (i) => i.organizationId === org.id && i.status === 'connected'
-      ).length;
-
-      return {
-        ...org,
-        membersCount,
-        leadsCount,
-        campaignsCount,
-        connectedIntegrations,
-        billingSummary: summary,
-      };
-    });
-
-    const totalPaidRevenueMinor = dbStore.paymentTransactions
-      .filter((p) => p.status === 'succeeded')
-      .reduce((s, p) => s + p.amountMinor, 0);
-    const openInvoicesMinor = dbStore.invoices
-      .filter((i) => i.status === 'open')
-      .reduce((s, i) => s + (i.totalMinor - i.amountPaidMinor), 0);
-    const activeSubsCount = orgSummaries.filter(
-      (o) => o.billingSummary.lifecycleState === 'active'
-    ).length;
-    const activeTrialsCount = orgSummaries.filter((o) =>
-      ['active_trial', 'trial_ending_soon', 'grace_period'].includes(o.billingSummary.lifecycleState)
-    ).length;
-    const readOnlyTrialsCount = orgSummaries.filter(
-      (o) => o.billingSummary.lifecycleState === 'read_only'
-    ).length;
-
-    const unifiedCampaigns = [
-      ...dbStore.adCampaigns.map((c) => ({
-        id: c.id,
-        kind: 'paid_ad' as const,
-        organizationId: c.organizationId,
-        organizationName: c.organizationName,
-        name: c.campaignName,
-        channel: c.platform,
-        status: c.status,
-        spendMinor: c.reportedSpendMinor,
-        budgetMinor: c.dailyBudgetMinor,
-        currency: c.currency,
-        conversions: c.trackedConversions,
-      })),
-      ...dbStore.programmaticCampaigns.map((p) => ({
-        id: p.id,
-        kind: 'programmatic' as const,
-        organizationId: p.organizationId,
-        organizationName: p.organizationName,
-        name: p.name,
-        channel: p.supplyRoute,
-        status: p.status,
-        spendMinor: p.spentMinor,
-        budgetMinor: p.budgetCeilingMinor,
-        currency: p.currency,
-        conversions: p.trackedConversions,
-      })),
-      ...dbStore.campaigns.map((m) => ({
-        id: m.id,
-        kind: 'lifecycle' as const,
-        organizationId: m.organizationId,
-        organizationName:
-          dbStore.organizations.find((o) => o.id === m.organizationId)?.name || 'Workspace',
-        name: m.name,
-        channel: m.channel,
-        status: m.status,
-        spendMinor: 0,
-        budgetMinor: 0,
-        currency: 'NGN' as const,
-        conversions: m.clicksOrReplies,
-      })),
-    ];
-
-    const aiUsageByOrg = dbStore.organizations.map((org) => {
-      const counter = getOrCreateUsageCounter(org.id);
-      const summary = buildOrgBillingSummary(org.id);
-      const aiMeter = summary.meters.find((m) => m.metric === 'ai_requests');
-      return {
-        organizationId: org.id,
-        organizationName: org.name,
-        requestsUsed: counter.aiRequestsUsed,
-        tokensUsed: counter.aiTokensUsed,
-        requestLimit: aiMeter?.limit || 0,
-        warningTier: aiMeter?.warningTier || 0,
-      };
-    });
-
-    res.json({
-      isPlatformAdmin: isAdmin,
-      overview: {
-        totalOrganizations: dbStore.organizations.length,
-        clientOrganizations: dbStore.organizations.filter((o) => o.organizationType === 'client').length,
-        activeSubscriptions: activeSubsCount,
-        activeTrials: activeTrialsCount,
-        readOnlyExpiredTrials: readOnlyTrialsCount,
-        totalUsers: dbStore.users.length,
-        totalProjects: dbStore.dspProjects.length,
-        activeProjects: dbStore.dspProjects.filter((p) => p.status === 'active' || p.status === 'in_review').length,
-        totalPaidRevenueMinor,
-        openInvoicesMinor,
-        totalCampaigns: unifiedCampaigns.length,
-        totalAiExecutions: dbStore.aiExecutions.length,
-        auditedAccessSessions: dbStore.adminWorkspaceAccessLogs.length,
-      },
-      organizations: orgSummaries,
-      users: dbStore.users.map(({ passwordHash: _, ...u }) => ({
-        ...u,
-        memberships: dbStore.memberships
-          .filter((m) => m.userId === u.id)
-          .map((m) => ({
-            ...m,
-            organizationName:
-              dbStore.organizations.find((o) => o.id === m.organizationId)?.name || m.organizationId,
-          })),
-        platformMember: dbStore.platformTeamMembers.find((p) => p.userId === u.id) || null,
-      })),
-      projects: dbStore.dspProjects,
-      plans: dbStore.subscriptionPlans,
-      subscriptions: dbStore.subscriptions,
-      subscriptionEvents: dbStore.subscriptionEvents.slice(0, 60),
-      invoices: dbStore.invoices,
-      paymentTransactions: dbStore.paymentTransactions,
-      campaigns: unifiedCampaigns,
-      aiExecutions: dbStore.aiExecutions.slice(0, 40),
-      aiUsageByOrg,
-      integrations: dbStore.integrations.map((i) => ({
-        ...i,
-        organizationName:
-          dbStore.organizations.find((o) => o.id === i.organizationId)?.name || i.organizationId,
-      })),
-      platformTeam: dbStore.platformTeamMembers,
-      auditLogs: dbStore.auditLogs.slice(0, 100),
-      adminWorkspaceAccessLogs: dbStore.adminWorkspaceAccessLogs,
-      settings: dbStore.platformSettings,
-    });
-  });
-
-  app.patch('/api/platform-admin/organizations/:orgId/status', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const org = dbStore.organizations.find((o) => o.id === req.params.orgId);
-    if (!org) return res.status(404).json({ error: 'Organization not found.' });
-    if (org.organizationType === 'internal') {
-      return res.status(400).json({ error: 'Cannot suspend internal DSP Academy organization.' });
-    }
-    const { status, reason } = req.body || {};
-    if (!['active', 'trial', 'suspended'].includes(status)) {
-      return res.status(400).json({ error: 'Status must be active, trial, or suspended.' });
-    }
-    const prev = org.status;
-    org.status = status;
-    org.healthState = status === 'suspended' ? 'Attention' : status === 'trial' ? 'Trial' : 'Active';
-    org.healthNote = reason ? String(reason).trim() : `Status changed to ${status} by Super Admin`;
-
-    logAudit(
-      org.id,
-      req.user!.fullName,
-      status === 'suspended' ? 'ORG_SUSPENDED' : 'ORG_REACTIVATED',
-      'organizations',
-      `${org.name}: ${prev} -> ${status}. Reason: ${org.healthNote}`,
-      org.id
-    );
-    res.json(org);
-  });
-
-  // Audited Administrative Workspace Access (no silent impersonation)
-  app.post('/api/platform-admin/organizations/:orgId/workspace-access', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
-    const org = dbStore.organizations.find((o) => o.id === req.params.orgId);
-    if (!org) return res.status(404).json({ error: 'Target organization not found.' });
-    const { reason, accessMode, projectId } = req.body || {};
-    if (typeof reason !== 'string' || reason.trim().length < 5) {
-      return res.status(400).json({
-        error: 'Provide an explicit audit reason (at least 5 characters) before opening a client workspace.',
-      });
-    }
-    const now = new Date();
-    const session = {
-      id: `awa-${Date.now()}`,
-      adminUserId: req.user!.id,
-      adminName: req.user!.fullName,
-      targetOrganizationId: org.id,
-      targetOrganizationName: org.name,
-      projectId: typeof projectId === 'string' ? projectId : null,
-      accessMode: (['support_review', 'project_delivery', 'compliance_audit'].includes(accessMode)
-        ? accessMode
-        : 'support_review') as 'support_review' | 'project_delivery' | 'compliance_audit',
-      reason: reason.trim(),
-      startedAt: now.toISOString(),
-      expiresAt: new Date(now.getTime() + 2 * 3600000).toISOString(),
-      revokedAt: null,
-    };
-    dbStore.adminWorkspaceAccessLogs.unshift(session);
-    logAudit(
-      org.id,
-      req.user!.fullName,
-      'AUDITED_WORKSPACE_ACCESS_STARTED',
-      'admin_workspace_access_logs',
-      `Opened audited ${session.accessMode} session on ${org.name}: "${session.reason}"`,
-      session.id
-    );
-    res.status(201).json(session);
-  });
-
-  // DSP Projects CRUD & Tasks
-  app.post('/api/platform-admin/projects', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
-    const { name, organizationId, projectType, projectManagerUserId, servicesDelivered, budgetNaira, targetEndDate, notes } = req.body || {};
-    if (typeof name !== 'string' || !name.trim()) {
-      return res.status(400).json({ error: 'Project name is required.' });
-    }
-    const org = organizationId ? dbStore.organizations.find((o) => o.id === organizationId) : null;
-    const pm = dbStore.users.find((u) => u.id === projectManagerUserId) || req.user!;
-
-    const project = {
-      id: `prj-${Date.now()}`,
-      organizationId: org?.id || null,
-      organizationName: org?.name || 'Internal DSP Academy',
-      projectCode: `DSP-${Math.floor(300 + Math.random() * 699)}`,
-      name: name.trim(),
-      projectType: (['internal_academy', 'client_managed', 'hybrid_retainer', 'programmatic_launch'].includes(projectType)
-        ? projectType
-        : org?.organizationType === 'internal'
-        ? 'internal_academy'
-        : 'client_managed') as any,
-      status: 'active' as const,
-      projectManagerUserId: pm.id,
-      projectManagerName: pm.fullName,
-      assignedTeam: [{ userId: pm.id, fullName: pm.fullName, roleInProject: 'Project Manager' }],
-      servicesDelivered: Array.isArray(servicesDelivered)
-        ? servicesDelivered.map(String).filter(Boolean)
-        : ['Strategy & Campaign Delivery'],
-      linkedCampaignCount: 0,
-      currency: org?.currency || ('NGN' as const),
-      budgetMinor: Math.max(0, Math.round(Number(budgetNaira || 0) * 100)),
-      expenditureMinor: 0,
-      startDate: new Date().toISOString().slice(0, 10),
-      targetEndDate: String(targetEndDate || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)),
-      performanceSummary: {
-        leadsGenerated: 0,
-        roiLabel: 'Tracking initialized',
-        deliverablesCompleted: 0,
-        deliverablesTotal: 1,
-      },
-      notes: String(notes || ''),
-      tasks: [],
-      createdAt: new Date().toISOString(),
-    };
-    dbStore.dspProjects.unshift(project);
-    logAudit(project.organizationId, req.user!.fullName, 'DSP_PROJECT_CREATED', 'dsp_projects', `${project.projectCode}: ${project.name}`, project.id);
-    res.status(201).json(project);
-  });
-
-  app.patch('/api/platform-admin/projects/:id', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
-    const project = dbStore.dspProjects.find((p) => p.id === req.params.id);
-    if (!project) return res.status(404).json({ error: 'DSP project not found.' });
-    const { status, expenditureNaira, budgetNaira, notes } = req.body || {};
-    if (['planning', 'active', 'in_review', 'paused', 'completed', 'archived'].includes(status)) {
-      project.status = status;
-    }
-    if (expenditureNaira !== undefined) {
-      project.expenditureMinor = Math.max(0, Math.round(Number(expenditureNaira) * 100));
-    }
-    if (budgetNaira !== undefined) {
-      project.budgetMinor = Math.max(0, Math.round(Number(budgetNaira) * 100));
-    }
-    if (typeof notes === 'string') project.notes = notes;
-    logAudit(project.organizationId, req.user!.fullName, 'DSP_PROJECT_UPDATED', 'dsp_projects', `Updated ${project.projectCode} (${project.status})`, project.id);
-    res.json(project);
-  });
-
-  app.post('/api/platform-admin/projects/:id/tasks', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
-    const project = dbStore.dspProjects.find((p) => p.id === req.params.id);
-    if (!project) return res.status(404).json({ error: 'DSP project not found.' });
-    const { title, milestoneName, assigneeName, dueDate, priority, isMilestone } = req.body || {};
-    if (!title) return res.status(400).json({ error: 'Task title is required.' });
-    const task = {
-      id: `ptsk-${Date.now()}`,
-      projectId: project.id,
-      title: String(title).trim(),
-      milestoneName: milestoneName ? String(milestoneName).trim() : undefined,
-      description: '',
-      assigneeName: String(assigneeName || project.projectManagerName),
-      dueDate: String(dueDate || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)),
-      priority: (['low', 'medium', 'high', 'urgent'].includes(priority) ? priority : 'medium') as any,
-      status: 'todo' as const,
-      isMilestone: Boolean(isMilestone),
-      createdAt: new Date().toISOString(),
-    };
-    project.tasks.push(task);
-    project.performanceSummary.deliverablesTotal = project.tasks.length;
-    logAudit(project.organizationId, req.user!.fullName, 'PROJECT_TASK_ADDED', 'dsp_project_tasks', `${project.projectCode}: ${task.title}`, task.id);
-    res.status(201).json(task);
-  });
-
-  app.patch('/api/platform-admin/projects/:id/tasks/:taskId', requireAuth, requireDspInternalTeam, (req: AuthedRequest, res) => {
-    const project = dbStore.dspProjects.find((p) => p.id === req.params.id);
-    if (!project) return res.status(404).json({ error: 'DSP project not found.' });
-    const task = project.tasks.find((t) => t.id === req.params.taskId);
-    if (!task) return res.status(404).json({ error: 'Project task not found.' });
-    const { status } = req.body || {};
-    if (['todo', 'in_progress', 'review', 'completed', 'blocked'].includes(status)) {
-      task.status = status;
-    }
-    project.performanceSummary.deliverablesCompleted = project.tasks.filter((t) => t.status === 'completed').length;
-    project.performanceSummary.deliverablesTotal = project.tasks.length;
-    res.json(task);
-  });
-
-  // Configurable Subscription Plans (Create & Update)
-  app.post('/api/platform-admin/plans', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const { planKey, name, monthlyPriceNaira, annualPriceNaira, summary, trialEnabled, trialDaysDefault, limits, entitledModules } = req.body || {};
-    if (!planKey || !name) return res.status(400).json({ error: 'Plan key and name are required.' });
-    const cleanKey = String(planKey).trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_');
-    if (dbStore.subscriptionPlans.some((p) => p.planKey === cleanKey)) {
-      return res.status(409).json({ error: 'A plan with this key already exists.' });
-    }
-    const monthlyPriceMinor = Math.max(0, Math.round(Number(monthlyPriceNaira || 0) * 100));
-    const annualPriceMinor = Math.max(0, Math.round(Number(annualPriceNaira || monthlyPriceNaira * 10 || 0) * 100));
-    const plan = {
-      id: `plan-${Date.now()}`,
-      planKey: cleanKey,
-      name: String(name).trim(),
-      monthlyPriceMinor,
-      annualPriceMinor,
-      currency: 'NGN' as const,
-      summary: String(summary || 'Configurable DSP SMART subscription tier'),
-      trialEnabled: Boolean(trialEnabled),
-      isTrialDefaultEligible: false,
-      trialDaysDefault: Math.max(0, Number(trialDaysDefault ?? dbStore.platformSettings.defaultTrialDays)),
-      gracePeriodDays: dbStore.platformSettings.defaultGracePeriodDays,
-      expirationBehavior: dbStore.platformSettings.defaultExpirationBehavior,
-      isPublic: true,
-      isActive: true,
-      limits: {
-        users: Number(limits?.users || 5),
-        contacts: Number(limits?.contacts || 2500),
-        aiRequests: Number(limits?.aiRequests || 250),
-        aiTokens: Number(limits?.aiTokens || 250000),
-        workflows: Number(limits?.workflows || 5),
-        adAccounts: Number(limits?.adAccounts || 2),
-        campaigns: Number(limits?.campaigns || 10),
-        storageMb: Number(limits?.storageMb || 1000),
-      },
-      entitledModules: Array.isArray(entitledModules) ? entitledModules.map(String) : ['crm', 'marketing', 'ai', 'reports'],
-    };
-    dbStore.subscriptionPlans.push(plan);
-    logAudit(null, req.user!.fullName, 'SUBSCRIPTION_PLAN_CREATED', 'subscription_plans', `Created plan "${plan.name}"`, plan.id);
-    res.status(201).json(plan);
-  });
-
-  app.patch('/api/platform-admin/plans/:planKey', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const plan = dbStore.subscriptionPlans.find((p) => p.planKey === req.params.planKey);
-    if (!plan) return res.status(404).json({ error: 'Subscription plan not found.' });
-    const {
-      name,
-      monthlyPriceNaira,
-      annualPriceNaira,
-      summary,
-      trialEnabled,
-      isTrialDefaultEligible,
-      trialDaysDefault,
-      gracePeriodDays,
-      expirationBehavior,
-      isActive,
-      limits,
-    } = req.body || {};
-
-    if (typeof name === 'string' && name.trim()) plan.name = name.trim();
-    if (monthlyPriceNaira !== undefined) plan.monthlyPriceMinor = Math.max(0, Math.round(Number(monthlyPriceNaira) * 100));
-    if (annualPriceNaira !== undefined) plan.annualPriceMinor = Math.max(0, Math.round(Number(annualPriceNaira) * 100));
-    if (typeof summary === 'string') plan.summary = summary.trim();
-    if (typeof trialEnabled === 'boolean') plan.trialEnabled = trialEnabled;
-    if (typeof isTrialDefaultEligible === 'boolean') {
-      if (isTrialDefaultEligible) {
-        dbStore.subscriptionPlans.forEach((p) => (p.isTrialDefaultEligible = false));
-        dbStore.platformSettings.defaultTrialPlanKey = plan.planKey;
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) {
+        return res.status(400).json({ error: 'Select a specific workspace before scheduling a report.' });
       }
-      plan.isTrialDefaultEligible = isTrialDefaultEligible;
+      if (!(await assertOrgAccess(req, res, orgId, 'reports.read'))) return;
+
+      const { reportType, cadence, recipientEmail } = req.body || {};
+      const email = String(recipientEmail || req.user!.email || '').trim().toLowerCase();
+      if (!email) return res.status(400).json({ error: 'Recipient email is required.' });
+
+      const validCadence = cadence === 'daily' || cadence === 'monthly' ? cadence : 'weekly';
+      const { data, error } = await db
+        .from('scheduled_report_configs')
+        .insert({
+          organization_id: orgId,
+          created_by: req.user!.id,
+          report_type: String(reportType || 'executive_summary'),
+          cadence: validCadence,
+          recipient_email: email,
+          is_active: true,
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        if (isMissingTableError(error)) {
+          return res.status(422).json({
+            error: 'Scheduled report persistence requires running Phase 3 SQL migration 20261212000000_dsp_smart_ai_brain_and_notifications.sql in Supabase SQL Editor.',
+            migrationRequired: true,
+          });
+        }
+        return res.status(400).json({ error: error.message });
+      }
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'REPORT_SCHEDULE_CREATED',
+        entityType: 'scheduled_report_configs',
+        entityId: data.id,
+        details: `Scheduled ${validCadence} ${data.report_type} report to ${email}`,
+      });
+      res.status(201).json({
+        id: data.id,
+        organizationId: data.organization_id,
+        reportType: data.report_type,
+        cadence: data.cadence,
+        recipientEmail: data.recipient_email,
+        isActive: data.is_active,
+        createdAt: data.created_at,
+      });
+    } catch (err) {
+      next(err);
     }
-    if (trialDaysDefault !== undefined) plan.trialDaysDefault = Math.max(0, Number(trialDaysDefault));
-    if (gracePeriodDays !== undefined) plan.gracePeriodDays = Math.max(0, Number(gracePeriodDays));
-    if (['read_only', 'grace_period', 'suspended'].includes(expirationBehavior)) {
-      plan.expirationBehavior = expirationBehavior as ExpirationBehavior;
-    }
-    if (typeof isActive === 'boolean') plan.isActive = isActive;
-    if (limits && typeof limits === 'object') {
-      plan.limits = { ...plan.limits, ...limits };
-    }
-    logAudit(null, req.user!.fullName, 'SUBSCRIPTION_PLAN_UPDATED', 'subscription_plans', `Updated plan ${plan.name} configuration`, plan.id);
-    res.json(plan);
   });
 
-  // Super Admin Subscription & Trial Controls
-  app.post('/api/platform-admin/trials/:orgId/activate', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const orgId = String(req.params.orgId);
-    const { planKey, overrideDays } = req.body || {};
-    const result = activateTrialForOrganization({
-      orgId,
-      actorName: req.user!.fullName,
-      planKey: typeof planKey === 'string' ? planKey : undefined,
-      overrideDays: overrideDays !== undefined ? Number(overrideDays) : undefined,
-      bypassAbuseCheck: true,
-    });
-    if (!result.ok) return res.status(400).json({ error: result.error });
-    res.json(buildOrgBillingSummary(orgId));
-  });
+  // ---------------------------------------------------------------------------
+  // WORKSPACE SETTINGS & TEAM SEATS
+  // ---------------------------------------------------------------------------
+  app.patch('/api/settings/organization', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
 
-  app.post('/api/platform-admin/trials/:orgId/simulate-lifecycle', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const orgId = String(req.params.orgId);
-    const { targetState } = req.body || {};
-    const sub = dbStore.subscriptions.find((s) => s.organizationId === orgId);
-    if (!sub) return res.status(404).json({ error: 'No subscription record exists for this organization.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
 
-    const now = Date.now();
-    if (targetState === 'trial_ending_soon') {
-      sub.status = 'trial';
-      sub.trialStartsAt = new Date(now - 12 * 86400000).toISOString();
-      sub.trialEndsAt = new Date(now + 2 * 86400000).toISOString();
-      sub.trialGraceEndsAt = new Date(now + 5 * 86400000).toISOString();
-      sub.readOnlyLockedAt = null;
-    } else if (targetState === 'grace_period') {
-      sub.status = 'trial';
-      sub.trialStartsAt = new Date(now - 15 * 86400000).toISOString();
-      sub.trialEndsAt = new Date(now - 1 * 86400000).toISOString();
-      sub.trialGraceEndsAt = new Date(now + 2 * 86400000).toISOString();
-      sub.readOnlyLockedAt = null;
-    } else if (targetState === 'read_only') {
-      sub.status = 'trial';
-      sub.trialStartsAt = new Date(now - 20 * 86400000).toISOString();
-      sub.trialEndsAt = new Date(now - 5 * 86400000).toISOString();
-      sub.trialGraceEndsAt = new Date(now - 1 * 86400000).toISOString();
-    } else if (targetState === 'active_trial') {
-      sub.status = 'trial';
-      sub.trialStartsAt = new Date(now).toISOString();
-      sub.trialEndsAt = new Date(now + dbStore.platformSettings.defaultTrialDays * 86400000).toISOString();
-      sub.trialGraceEndsAt = new Date(
-        now + (dbStore.platformSettings.defaultTrialDays + dbStore.platformSettings.defaultGracePeriodDays) * 86400000
-      ).toISOString();
-      sub.readOnlyLockedAt = null;
-    } else {
-      return res.status(400).json({ error: 'Unsupported target lifecycle state.' });
+      const { data: orgRow } = await db.from('organizations').select('*').eq('id', orgId).maybeSingle();
+      if (!orgRow) return res.status(404).json({ error: 'Workspace not found.' });
+
+      const { name, industry, timezone, currency, autonomyMode, entitledModules } = req.body || {};
+      const prevSettings = (orgRow.settings && typeof orgRow.settings === 'object' ? orgRow.settings : {}) as Record<string, any>;
+      const nextSettings = { ...prevSettings };
+      if (['suggest_only', 'draft_and_approve', 'execute_approved', 'auto_routine'].includes(autonomyMode)) {
+        nextSettings.autonomyMode = autonomyMode;
+        await db.from('ai_autonomy_policies').upsert({
+          organization_id: orgId,
+          autonomy_mode: autonomyMode,
+        });
+      }
+      if (Array.isArray(entitledModules)) {
+        nextSettings.entitledModules = entitledModules.map(String);
+      }
+
+      const updateRow: Record<string, any> = { settings: nextSettings };
+      if (typeof name === 'string' && name.trim()) updateRow.name = name.trim();
+      if (typeof industry === 'string') updateRow.industry = industry.trim();
+      if (typeof timezone === 'string') updateRow.timezone = timezone;
+      if (['NGN', 'GHS', 'KES', 'ZAR', 'USD'].includes(currency)) updateRow.currency = currency;
+
+      const { data: updated, error } = await db
+        .from('organizations')
+        .update(updateRow)
+        .eq('id', orgId)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'WORKSPACE_SETTINGS_UPDATED',
+        entityType: 'organizations',
+        entityId: orgId,
+        details: `Updated settings for ${updated.name}`,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
     }
-
-    evaluateSubscriptionLifecycle(orgId);
-    logAudit(orgId, req.user!.fullName, 'TRIAL_LIFECYCLE_UPDATED', 'organization_subscriptions', `Transitioned trial state to ${targetState}`, sub.id);
-    res.json(buildOrgBillingSummary(orgId));
   });
 
-  app.patch('/api/platform-admin/subscriptions/:orgId', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const orgId = String(req.params.orgId);
-    const { action, planKey, billingCycle, extendDays } = req.body || {};
-    if (action === 'upgrade' && planKey) {
-      const result = upgradeOrChangeSubscription({
+  app.post('/api/team/invite', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'seats', 1);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      }
+
+      const { fullName, email, roleKey } = req.body || {};
+      if (!fullName || !email) return res.status(400).json({ error: 'Full name and email are required.' });
+      const cleanEmail = String(email).trim().toLowerCase();
+
+      const safeRoleKey =
+        roleKey && roleKey in ROLE_PERMISSIONS && roleKey !== 'super_admin' && roleKey !== 'platform_admin'
+          ? String(roleKey)
+          : 'client_viewer';
+
+      const roleId = await resolveOrgRoleId(db, orgId, safeRoleKey);
+      if (!roleId) return res.status(400).json({ error: 'Unable to resolve organization role.' });
+
+      // If user profile already exists in Supabase, add direct organization_members row; otherwise create organization_invitations record
+      const { data: existingProfile } = await db
+        .from('user_profiles')
+        .select('id, full_name, email')
+        .ilike('email', cleanEmail)
+        .maybeSingle();
+
+      if (existingProfile) {
+        const { data: existingMem } = await db
+          .from('organization_members')
+          .select('id')
+          .eq('organization_id', orgId)
+          .eq('user_id', existingProfile.id)
+          .maybeSingle();
+        if (existingMem) {
+          return res.status(409).json({ error: 'This user is already a member of the workspace.' });
+        }
+
+        const { data: mem, error } = await db
+          .from('organization_members')
+          .insert({
+            organization_id: orgId,
+            user_id: existingProfile.id,
+            role_id: roleId,
+            membership_status: 'active',
+            invited_by: req.user!.id,
+          })
+          .select('*')
+          .single();
+        if (error) return res.status(400).json({ error: error.message });
+
+        await incrementUsageCounterLive(db, orgId, { seats: 1 });
+        await recordAuditLogDb(db, {
+          organizationId: orgId,
+          actorUserId: req.user!.id,
+          actorName: req.user!.fullName,
+          action: 'TEAM_MEMBER_ADDED',
+          entityType: 'organization_members',
+          entityId: mem.id,
+          details: `Added ${cleanEmail} as ${safeRoleKey}`,
+        });
+        return res.status(201).json(mem);
+      }
+
+      const token = crypto.randomBytes(24).toString('hex');
+      const { data: inv, error: invErr } = await db
+        .from('organization_invitations')
+        .insert({
+          organization_id: orgId,
+          email: cleanEmail,
+          role_id: roleId,
+          invited_by: req.user!.id,
+          token,
+          status: 'pending',
+          expires_at: new Date(Date.now() + 7 * 86400000).toISOString(),
+        })
+        .select('*')
+        .single();
+      if (invErr) return res.status(400).json({ error: invErr.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'TEAM_INVITATION_CREATED',
+        entityType: 'organization_invitations',
+        entityId: inv.id,
+        details: `Invited ${cleanEmail} as ${safeRoleKey}`,
+      });
+      res.status(201).json({ ...inv, pendingInvite: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // WORKSPACE BILLING, TRIALS & PRODUCT-LED UPGRADES
+  // ---------------------------------------------------------------------------
+  app.get('/api/billing/summary/:orgId', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const orgId = String(req.params.orgId);
+      if (!(await assertOrgAccess(req, res, orgId))) return;
+      const db = req.dbClient;
+      let targetOrgId = orgId;
+      if (orgId === 'all' && db) {
+        const orgs = await getAccessibleOrganizationsDb(db, req.user!, Boolean(req.isPlatformAdmin));
+        targetOrgId = orgs[0]?.id || '';
+      }
+      const summary = await buildOrgBillingSummaryLive(db || null, targetOrgId);
+      res.json(summary);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/trial/activate', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) {
+        return res.status(400).json({ error: 'Select a specific client organization.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+
+      const { planKey } = req.body || {};
+      const result = await activateTrialLive(db || null, {
+        orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        planKey: typeof planKey === 'string' ? planKey : undefined,
+        requestorEmail: req.user!.email,
+      });
+      if (!result.ok) return res.status(422).json({ error: result.error });
+
+      res.status(201).json({
+        subscription: result.subscription,
+        billingSummary: await buildOrgBillingSummaryLive(db || null, orgId),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/upgrade', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) {
+        return res.status(400).json({ error: 'Select a specific workspace.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId))) return;
+
+      const perms = db
+        ? await getUserPermissionsForOrgDb(db, req.user!, orgId, Boolean(req.isPlatformAdmin))
+        : [];
+      if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
+        return res.status(403).json({ error: 'Organization owner or billing permissions required to upgrade.' });
+      }
+
+      const { planKey, billingCycle, paymentMethod } = req.body || {};
+      if (!planKey) return res.status(400).json({ error: 'Target subscription plan is required.' });
+
+      const result = await upgradeSubscriptionLive(db || null, {
         orgId,
         planKey: String(planKey),
         billingCycle: billingCycle === 'annual' ? 'annual' : 'monthly',
+        actorUserId: req.user!.id,
         actorName: req.user!.fullName,
-        isAdminOverride: true,
+        paymentMethod: typeof paymentMethod === 'string' ? paymentMethod : undefined,
       });
       if (!result.ok) return res.status(400).json({ error: result.error });
-      return res.json(buildOrgBillingSummary(orgId));
-    }
 
-    const sub = dbStore.subscriptions.find((s) => s.organizationId === orgId);
-    if (!sub) return res.status(404).json({ error: 'Subscription not found for this organization.' });
-
-    if (action === 'extend_trial') {
-      const days = Math.max(1, Number(extendDays || 7));
-      const baseMs = Math.max(Date.now(), sub.trialEndsAt ? Date.parse(sub.trialEndsAt) : Date.now());
-      const nextEnd = new Date(baseMs + days * 86400000);
-      sub.status = 'trial';
-      sub.trialEndsAt = nextEnd.toISOString();
-      sub.trialGraceEndsAt = new Date(
-        nextEnd.getTime() + dbStore.platformSettings.defaultGracePeriodDays * 86400000
-      ).toISOString();
-      sub.readOnlyLockedAt = null;
-      evaluateSubscriptionLifecycle(orgId);
-      dbStore.subscriptionEvents.unshift({
-        id: `sevt-${Date.now()}`,
-        organizationId: orgId,
-        subscriptionId: sub.id,
-        eventType: 'trial_extended',
-        actorName: req.user!.fullName,
-        newStatus: sub.lifecycleState,
-        planKey: sub.planKey,
-        details: `Extended trial by ${days} day(s) until ${nextEnd.toISOString().slice(0, 10)}.`,
-        createdAt: new Date().toISOString(),
+      res.json({
+        subscription: result.subscription,
+        invoice: result.invoice,
+        payment: result.payment,
+        billingSummary: await buildOrgBillingSummaryLive(db || null, orgId),
       });
-      logAudit(orgId, req.user!.fullName, 'TRIAL_EXTENDED', 'organization_subscriptions', `Extended trial by ${days} days`, sub.id);
-      return res.json(buildOrgBillingSummary(orgId));
+    } catch (err) {
+      next(err);
     }
-
-    if (action === 'cancel') {
-      sub.status = 'cancelled';
-      sub.lifecycleState = 'cancelled';
-      sub.updatedAt = new Date().toISOString();
-      logAudit(orgId, req.user!.fullName, 'SUBSCRIPTION_CANCELLED', 'organization_subscriptions', 'Cancelled by Super Admin', sub.id);
-      return res.json(buildOrgBillingSummary(orgId));
-    }
-
-    return res.status(400).json({ error: 'Invalid subscription update action.' });
   });
 
-  // Global Platform & Trial Settings (Super Admin only)
-  app.patch('/api/platform-admin/settings', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const body = req.body || {};
-    const s = dbStore.platformSettings;
-    if (body.defaultTrialDays !== undefined) s.defaultTrialDays = Math.max(0, Number(body.defaultTrialDays));
-    if (typeof body.defaultTrialPlanKey === 'string') s.defaultTrialPlanKey = body.defaultTrialPlanKey;
-    if (body.trialEndingSoonThresholdDays !== undefined) {
-      s.trialEndingSoonThresholdDays = Math.max(1, Number(body.trialEndingSoonThresholdDays));
+  // ---------------------------------------------------------------------------
+  // SUPER ADMIN CONTROL CENTRE (/platform-admin)
+  // ---------------------------------------------------------------------------
+  app.get('/api/platform-admin/system-diagnostics', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const diagnostics = await runSystemDiagnosticsDb(req.dbClient || supabaseServer, Boolean(SUPABASE_SERVICE_ROLE_KEY));
+      res.json(diagnostics);
+    } catch (err) {
+      next(err);
     }
-    if (body.defaultGracePeriodDays !== undefined) {
-      s.defaultGracePeriodDays = Math.max(0, Number(body.defaultGracePeriodDays));
-    }
-    if (['read_only', 'grace_period', 'suspended'].includes(body.defaultExpirationBehavior)) {
-      s.defaultExpirationBehavior = body.defaultExpirationBehavior;
-    }
-    if (body.trialDefaultLimits && typeof body.trialDefaultLimits === 'object') {
-      s.trialDefaultLimits = { ...s.trialDefaultLimits, ...body.trialDefaultLimits };
-    }
-    if (Array.isArray(body.trialDefaultModules)) {
-      s.trialDefaultModules = body.trialDefaultModules.map(String);
-    }
-    if (body.trialAbuseControls && typeof body.trialAbuseControls === 'object') {
-      s.trialAbuseControls = { ...s.trialAbuseControls, ...body.trialAbuseControls };
-    }
-    if (typeof body.liveAdSpendNotice === 'string' && body.liveAdSpendNotice.trim()) {
-      s.liveAdSpendNotice = body.liveAdSpendNotice.trim();
-    }
-    s.updatedAt = new Date().toISOString();
-    s.updatedBy = req.user!.fullName;
-    logAudit(null, req.user!.fullName, 'PLATFORM_SETTINGS_UPDATED', 'platform_settings', `Updated global trial policy (${s.defaultTrialDays}d, default plan ${s.defaultTrialPlanKey})`, 'global');
-    res.json(s);
   });
 
-  // Platform Team & Permissions Governance (Super Admin only)
-  app.post('/api/platform-admin/team', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const { email, fullName, platformRole, department } = req.body || {};
-    if (!email || !platformRole) {
-      return res.status(400).json({ error: 'Email and platform role are required.' });
+  app.get('/api/platform-admin/bootstrap', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient || supabaseServer;
+      if (!db) {
+        return res.status(503).json({ error: 'Supabase connection required for Super Admin dashboard.' });
+      }
+
+      const data = await fetchAllPlatformAdminRowsDb(db);
+      const diagnostics = await runSystemDiagnosticsDb(db, Boolean(SUPABASE_SERVICE_ROLE_KEY));
+
+      const subsByOrg = new Map(data.subscriptions.map((s) => [s.organizationId, s]));
+      const plansById = new Map(data.plans.map((p) => [p.id, p]));
+      const usageByOrg = new Map(data.usageCounters.map((u) => [u.organizationId, u]));
+      const eventsByOrg = new Map<string, typeof data.subEvents>();
+      for (const e of data.subEvents) {
+        const arr = eventsByOrg.get(e.organizationId) || [];
+        arr.push(e);
+        eventsByOrg.set(e.organizationId, arr);
+      }
+      const invoicesByOrg = new Map<string, typeof data.invoices>();
+      for (const inv of data.invoices) {
+        const arr = invoicesByOrg.get(inv.organizationId) || [];
+        arr.push(inv);
+        invoicesByOrg.set(inv.organizationId, arr);
+      }
+
+      const now = new Date();
+      const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+      const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+
+      const orgSummaries = data.organizations.map((org) => {
+        const sub = subsByOrg.get(org.id) || null;
+        const plan = sub ? plansById.get(sub.planId) || data.plans.find((p) => p.planKey === sub.planKey) || null : null;
+        const membersCount = data.memberships.filter((m) => m.organizationId === org.id && m.status === 'active').length;
+        const leadsCount = data.oppsRaw.filter((o: any) => o.organization_id === org.id).length;
+        const campaignsCount =
+          data.campaignsRaw.filter((c: any) => c.organization_id === org.id).length +
+          data.adsRaw.filter((a: any) => a.organization_id === org.id).length +
+          data.progRaw.filter((p: any) => p.organization_id === org.id).length;
+        const connectedIntegrations = data.integrations.filter(
+          (i) => i.organizationId === org.id && i.status === 'connected'
+        ).length;
+
+        const usage = usageByOrg.get(org.id) || {
+          organizationId: org.id,
+          periodStart,
+          periodEnd,
+          aiRequestsUsed: data.aiExecutions.filter((e) => e.organizationId === org.id).length,
+          aiTokensUsed: data.aiExecutions
+            .filter((e) => e.organizationId === org.id)
+            .reduce((s, e) => s + (e.totalTokens || 0), 0),
+          activeSeats: membersCount,
+          connectedAdAccounts: connectedIntegrations,
+          activeCampaigns: campaignsCount,
+          activeWorkflows: 0,
+          crmContactsCount: 0,
+          storageUsedMb: 0,
+          updatedAt: now.toISOString(),
+        };
+
+        const lifecycle = evaluateLifecyclePure(org, sub, data.settings);
+        const meters = computeUsageMetersFromValues(usage, plan, sub, data.settings);
+        const activeWarnings = meters.filter((m) => m.warningTier >= 50);
+        const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
+          (max, m) => (m.warningTier > max ? m.warningTier : max),
+          0
+        );
+
+        return {
+          ...org,
+          membersCount,
+          leadsCount,
+          campaignsCount,
+          connectedIntegrations,
+          billingSummary: {
+            organizationId: org.id,
+            organizationName: org.name,
+            subscription: sub,
+            plan,
+            lifecycleState: lifecycle.lifecycleState,
+            isReadOnly: lifecycle.isReadOnly,
+            dataPreserved: true,
+            daysRemaining: lifecycle.daysRemaining,
+            graceDaysRemaining: lifecycle.graceDaysRemaining,
+            trialEligible: org.organizationType !== 'internal' && !sub?.trialStartsAt && data.settings.defaultTrialDays > 0,
+            trialEligibilityReason: org.organizationType === 'internal' ? 'Internal organization' : 'Eligible when no prior trial',
+            meters,
+            highestWarningTier,
+            activeWarnings,
+            liveAdSpendNotice: data.settings.liveAdSpendNotice,
+            recentEvents: (eventsByOrg.get(org.id) || []).slice(0, 10),
+            invoices: (invoicesByOrg.get(org.id) || []).slice(0, 10),
+          },
+        };
+      });
+
+      const totalPaidRevenueMinor = data.paymentTransactions
+        .filter((p) => p.status === 'succeeded')
+        .reduce((s, p) => s + p.amountMinor, 0);
+      const openInvoicesMinor = data.invoices
+        .filter((i) => i.status === 'open')
+        .reduce((s, i) => s + Math.max(0, i.totalMinor - i.amountPaidMinor), 0);
+
+      const orgNames = new Map(data.organizations.map((o) => [o.id, o.name]));
+      const unifiedCampaigns = [
+        ...data.adsRaw.map((c: any) => ({
+          id: c.id,
+          kind: 'paid_ad' as const,
+          organizationId: c.organization_id,
+          organizationName: orgNames.get(c.organization_id) || 'Workspace',
+          name: c.campaign_name,
+          channel: c.platform,
+          status: c.status,
+          spendMinor: Number(c.reported_spend_minor || 0),
+          budgetMinor: Number(c.daily_budget_minor || 0),
+          currency: (c.currency || 'NGN') as CurrencyCode,
+          conversions: Number(c.tracked_conversions || 0),
+        })),
+        ...data.progRaw.map((p: any) => ({
+          id: p.id,
+          kind: 'programmatic' as const,
+          organizationId: p.organization_id,
+          organizationName: orgNames.get(p.organization_id) || 'Workspace',
+          name: p.name,
+          channel: p.supply_route,
+          status: p.status,
+          spendMinor: Number(p.spent_minor || 0),
+          budgetMinor: Number(p.budget_ceiling_minor || 0),
+          currency: (p.currency || 'NGN') as CurrencyCode,
+          conversions: 0,
+        })),
+        ...data.campaignsRaw.map((m: any) => ({
+          id: m.id,
+          kind: 'lifecycle' as const,
+          organizationId: m.organization_id,
+          organizationName: orgNames.get(m.organization_id) || 'Workspace',
+          name: m.name,
+          channel: m.channel,
+          status: m.status,
+          spendMinor: 0,
+          budgetMinor: 0,
+          currency: 'NGN' as CurrencyCode,
+          conversions: Number(m.replies_or_clicks || 0),
+        })),
+      ];
+
+      const aiUsageByOrg = orgSummaries.map((org) => {
+        const aiMeter = org.billingSummary.meters.find((m) => m.metric === 'ai_requests');
+        const tokMeter = org.billingSummary.meters.find((m) => m.metric === 'ai_tokens');
+        const orgExecs = data.aiExecutions.filter((e) => e.organizationId === org.id);
+        const estimatedCostUsd = Number(
+          orgExecs.reduce((s, e) => s + Number(e.estimatedCostUsd || 0), 0).toFixed(6)
+        );
+        return {
+          organizationId: org.id,
+          organizationName: org.name,
+          requestsUsed: aiMeter?.used || 0,
+          tokensUsed: tokMeter?.used || 0,
+          estimatedCostUsd,
+          requestLimit: aiMeter?.limit || 0,
+          warningTier: aiMeter?.warningTier || 0,
+        };
+      });
+
+      res.json({
+        isPlatformAdmin: Boolean(req.isPlatformAdmin),
+        overview: {
+          totalOrganizations: orgSummaries.length,
+          clientOrganizations: orgSummaries.filter((o) => o.organizationType === 'client').length,
+          activeSubscriptions: orgSummaries.filter((o) => o.billingSummary.lifecycleState === 'active').length,
+          activeTrials: orgSummaries.filter((o) =>
+            ['active_trial', 'trial_ending_soon', 'grace_period'].includes(o.billingSummary.lifecycleState)
+          ).length,
+          readOnlyExpiredTrials: orgSummaries.filter((o) => o.billingSummary.lifecycleState === 'read_only').length,
+          totalUsers: data.users.length,
+          totalProjects: data.projects.length,
+          activeProjects: data.projects.filter((p) => p.status === 'active' || p.status === 'in_review').length,
+          totalPaidRevenueMinor,
+          openInvoicesMinor,
+          totalCampaigns: unifiedCampaigns.length,
+          totalAiExecutions: data.aiExecutions.length,
+          auditedAccessSessions: data.adminWorkspaceAccessLogs.length,
+        },
+        organizations: orgSummaries,
+        users: data.users,
+        projects: data.projects,
+        plans: data.plans,
+        subscriptionEvents: data.subEvents,
+        invoices: data.invoices,
+        paymentTransactions: data.paymentTransactions,
+        campaigns: unifiedCampaigns,
+        aiExecutions: data.aiExecutions,
+        aiUsageByOrg,
+        integrations: data.integrations,
+        platformTeam: data.platformTeam,
+        auditLogs: data.auditLogs,
+        adminWorkspaceAccessLogs: data.adminWorkspaceAccessLogs,
+        settings: data.settings,
+        systemDiagnostics: diagnostics,
+      });
+    } catch (err) {
+      next(err);
     }
-    const validRoles: PlatformTeamRole[] = [
-      'super_admin',
-      'platform_admin',
-      'dsp_operations',
-      'dsp_account_lead',
-      'dsp_support',
-      'dsp_finance',
-    ];
-    if (!validRoles.includes(platformRole)) {
-      return res.status(400).json({ error: 'Invalid platform role.' });
+  });
+
+  app.patch('/api/platform-admin/organizations/:orgId/status', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: org } = await db.from('organizations').select('*').eq('id', req.params.orgId).maybeSingle();
+      if (!org) return res.status(404).json({ error: 'Organization not found.' });
+      if (org.organization_type === 'internal') {
+        return res.status(400).json({ error: 'Cannot suspend internal DSP Academy organization.' });
+      }
+      const { status, reason } = req.body || {};
+      if (!['active', 'trial', 'suspended'].includes(status)) {
+        return res.status(400).json({ error: 'Status must be active, trial, or suspended.' });
+      }
+      const prevSettings = (org.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, any>;
+      const healthState = status === 'suspended' ? 'Attention' : status === 'trial' ? 'Trial' : 'Active';
+      const healthNote = reason ? String(reason).trim() : `Status changed to ${status} by Super Admin`;
+
+      const { data: updated, error } = await db
+        .from('organizations')
+        .update({
+          status,
+          settings: { ...prevSettings, healthState, healthNote },
+        })
+        .eq('id', org.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: org.id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: status === 'suspended' ? 'ORG_SUSPENDED' : 'ORG_REACTIVATED',
+        entityType: 'organizations',
+        entityId: org.id,
+        details: `${org.name}: ${org.status} -> ${status}. Reason: ${healthNote}`,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
     }
-    const cleanEmail = String(email).trim().toLowerCase();
-    let user = dbStore.users.find((u) => u.email.toLowerCase() === cleanEmail);
-    if (!user) {
-      const nameStr = String(fullName || cleanEmail.split('@')[0]).trim();
-      user = {
-        id: `usr-${Date.now()}`,
-        fullName: nameStr,
-        email: cleanEmail,
-        avatarInitials: nameStr.slice(0, 2).toUpperCase(),
-        isPlatformSuperAdmin: platformRole === 'super_admin' || platformRole === 'platform_admin',
-        passwordHash: '',
+  });
+
+  app.post('/api/platform-admin/organizations/:orgId/workspace-access', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: org } = await db.from('organizations').select('id, name').eq('id', req.params.orgId).maybeSingle();
+      if (!org) return res.status(404).json({ error: 'Target organization not found.' });
+
+      const { reason, accessMode, projectId } = req.body || {};
+      if (typeof reason !== 'string' || reason.trim().length < 5) {
+        return res.status(400).json({
+          error: 'Provide an explicit audit reason (at least 5 characters) before opening a client workspace.',
+        });
+      }
+      const mode = ['support_review', 'project_delivery', 'compliance_audit'].includes(accessMode)
+        ? accessMode
+        : 'support_review';
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 2 * 3600000).toISOString();
+
+      const { data: session, error } = await db
+        .from('admin_workspace_access_logs')
+        .insert({
+          admin_user_id: req.user!.id,
+          target_organization_id: org.id,
+          project_id: isUuid(projectId) ? projectId : null,
+          access_mode: mode,
+          reason: reason.trim(),
+          started_at: now.toISOString(),
+          expires_at: expiresAt,
+        })
+        .select('*')
+        .single();
+      if (error || !session) return res.status(400).json({ error: error?.message || 'Failed to log workspace access.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: org.id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'AUDITED_WORKSPACE_ACCESS_STARTED',
+        entityType: 'admin_workspace_access_logs',
+        entityId: session.id,
+        details: `Opened audited ${mode} session on ${org.name}: "${reason.trim()}"`,
+      });
+      res.status(201).json({
+        id: session.id,
+        adminUserId: session.admin_user_id,
+        adminName: req.user!.fullName,
+        targetOrganizationId: session.target_organization_id,
+        targetOrganizationName: org.name,
+        projectId: session.project_id,
+        accessMode: session.access_mode,
+        reason: session.reason,
+        startedAt: session.started_at,
+        expiresAt: session.expires_at,
+        revokedAt: session.revoked_at,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // DSP Projects & Tasks
+  app.post('/api/platform-admin/projects', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { name, organizationId, projectType, projectManagerUserId, servicesDelivered, budgetNaira, targetEndDate, notes } = req.body || {};
+      if (typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ error: 'Project name is required.' });
+      }
+      const pmId = isUuid(projectManagerUserId) ? projectManagerUserId : req.user!.id;
+      const orgUuid = isUuid(organizationId) ? organizationId : null;
+      const projectCode = `DSP-${Math.floor(300 + Math.random() * 699)}-${Date.now().toString().slice(-3)}`;
+
+      const { data: project, error } = await db
+        .from('dsp_projects')
+        .insert({
+          organization_id: orgUuid,
+          project_code: projectCode,
+          name: name.trim(),
+          project_type: ['internal_academy', 'client_managed', 'hybrid_retainer', 'programmatic_launch'].includes(projectType)
+            ? projectType
+            : orgUuid
+            ? 'client_managed'
+            : 'internal_academy',
+          status: 'active',
+          project_manager_id: pmId,
+          services_delivered: Array.isArray(servicesDelivered)
+            ? servicesDelivered.map(String).filter(Boolean)
+            : ['Strategy & Campaign Delivery'],
+          currency: 'NGN',
+          budget_minor: Math.max(0, Math.round(Number(budgetNaira || 0) * 100)),
+          expenditure_minor: 0,
+          start_date: new Date().toISOString().slice(0, 10),
+          target_end_date: targetEndDate ? String(targetEndDate) : null,
+          performance_summary: { leadsGenerated: 0, roiLabel: 'Tracking initialized' },
+          notes: String(notes || '') || null,
+          created_by: req.user!.id,
+        })
+        .select('*')
+        .single();
+      if (error || !project) return res.status(400).json({ error: error?.message || 'Failed to create project.' });
+
+      await db.from('dsp_project_assignments').insert({
+        project_id: project.id,
+        user_id: pmId,
+        role_in_project: 'Project Manager',
+      });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgUuid,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'DSP_PROJECT_CREATED',
+        entityType: 'dsp_projects',
+        entityId: project.id,
+        details: `${project.project_code}: ${project.name}`,
+      });
+      res.status(201).json(project);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/platform-admin/projects/:id', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: project } = await db.from('dsp_projects').select('*').eq('id', req.params.id).maybeSingle();
+      if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+
+      const { status, expenditureNaira, budgetNaira, notes } = req.body || {};
+      const updates: Record<string, any> = {};
+      if (['planning', 'active', 'in_review', 'paused', 'completed', 'archived'].includes(status)) {
+        updates.status = status;
+      }
+      if (expenditureNaira !== undefined) {
+        updates.expenditure_minor = Math.max(0, Math.round(Number(expenditureNaira) * 100));
+      }
+      if (budgetNaira !== undefined) {
+        updates.budget_minor = Math.max(0, Math.round(Number(budgetNaira) * 100));
+      }
+      if (typeof notes === 'string') updates.notes = notes;
+
+      const { data: updated, error } = await db
+        .from('dsp_projects')
+        .update(updates)
+        .eq('id', project.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: project.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'DSP_PROJECT_UPDATED',
+        entityType: 'dsp_projects',
+        entityId: project.id,
+        details: `Updated ${project.project_code} (${updated.status})`,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/platform-admin/projects/:id/tasks', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: project } = await db.from('dsp_projects').select('*').eq('id', req.params.id).maybeSingle();
+      if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+
+      const { title, milestoneName, dueDate, priority, isMilestone } = req.body || {};
+      if (!title) return res.status(400).json({ error: 'Task title is required.' });
+
+      const { data: task, error } = await db
+        .from('dsp_project_tasks')
+        .insert({
+          project_id: project.id,
+          title: String(title).trim(),
+          milestone_name: milestoneName ? String(milestoneName).trim() : null,
+          assignee_id: project.project_manager_id || req.user!.id,
+          due_date: dueDate ? String(dueDate) : new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+          priority: ['low', 'medium', 'high', 'urgent'].includes(priority) ? priority : 'medium',
+          status: 'todo',
+          is_milestone: Boolean(isMilestone),
+        })
+        .select('*')
+        .single();
+      if (error || !task) return res.status(400).json({ error: error?.message || 'Failed to add project task.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: project.organization_id,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PROJECT_TASK_ADDED',
+        entityType: 'dsp_project_tasks',
+        entityId: task.id,
+        details: `${project.project_code}: ${task.title}`,
+      });
+      res.status(201).json(task);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/platform-admin/projects/:id/tasks/:taskId', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { status } = req.body || {};
+      if (!['todo', 'in_progress', 'review', 'completed', 'blocked'].includes(status)) {
+        return res.status(400).json({ error: 'Invalid task status.' });
+      }
+      const { data: updated, error } = await db
+        .from('dsp_project_tasks')
+        .update({
+          status,
+          completed_at: status === 'completed' ? new Date().toISOString() : null,
+        })
+        .eq('id', req.params.taskId)
+        .eq('project_id', req.params.id)
+        .select('*')
+        .maybeSingle();
+      if (error || !updated) return res.status(404).json({ error: error?.message || 'Project task not found.' });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Configurable Subscription Plans
+  app.post('/api/platform-admin/plans', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { planKey, name, monthlyPriceNaira, annualPriceNaira, summary, trialEnabled, trialDaysDefault, limits, entitledModules } = req.body || {};
+      if (!planKey || !name) return res.status(400).json({ error: 'Plan key and name are required.' });
+      const cleanKey = String(planKey).trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+
+      const monthlyPriceMinor = Math.max(0, Math.round(Number(monthlyPriceNaira || 0) * 100));
+      const annualPriceMinor = Math.max(0, Math.round(Number(annualPriceNaira || monthlyPriceNaira * 10 || 0) * 100));
+      const settings = await fetchPlatformSettingsDb(db);
+
+      const { data: plan, error } = await db
+        .from('subscription_plans')
+        .insert({
+          plan_key: cleanKey,
+          name: String(name).trim(),
+          description: String(summary || 'Configurable DSP SMART subscription tier'),
+          monthly_price_minor: monthlyPriceMinor,
+          annual_price_minor: annualPriceMinor,
+          currency: 'NGN',
+          trial_enabled: Boolean(trialEnabled),
+          is_trial_default_eligible: false,
+          trial_days_default: Math.max(0, Number(trialDaysDefault ?? settings.defaultTrialDays)),
+          grace_period_days: settings.defaultGracePeriodDays,
+          expiration_behavior: settings.defaultExpirationBehavior,
+          max_seats: Number(limits?.users || 5),
+          max_crm_contacts: Number(limits?.contacts || 2500),
+          max_ai_requests: Number(limits?.aiRequests || 250),
+          max_workflows: Number(limits?.workflows || 5),
+          max_ad_accounts: Number(limits?.adAccounts || 2),
+          max_campaigns: Number(limits?.campaigns || 10),
+          max_storage_mb: Number(limits?.storageMb || 1000),
+          limits: limits || { users: 5, contacts: 2500, aiRequests: 250, aiTokens: 250000, workflows: 5, adAccounts: 2, campaigns: 10, storageMb: 1000 },
+          entitled_modules: Array.isArray(entitledModules) ? entitledModules.map(String) : ['crm', 'marketing', 'ai', 'reports'],
+          is_active: true,
+          is_public: true,
+        })
+        .select('*')
+        .single();
+
+      if (error || !plan) return res.status(400).json({ error: error?.message || 'Failed to create plan.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'SUBSCRIPTION_PLAN_CREATED',
+        entityType: 'subscription_plans',
+        entityId: plan.id,
+        details: `Created plan "${plan.name}"`,
+      });
+      res.status(201).json(plan);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/platform-admin/plans/:planKey', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: plan } = await db
+        .from('subscription_plans')
+        .select('*')
+        .eq('plan_key', req.params.planKey)
+        .maybeSingle();
+      if (!plan) return res.status(404).json({ error: 'Subscription plan not found.' });
+
+      const { name, monthlyPriceNaira, annualPriceNaira, summary, trialEnabled, isTrialDefaultEligible, trialDaysDefault, gracePeriodDays, expirationBehavior, isActive, limits } = req.body || {};
+      const updates: Record<string, any> = {};
+      if (typeof name === 'string' && name.trim()) updates.name = name.trim();
+      if (monthlyPriceNaira !== undefined) updates.monthly_price_minor = Math.max(0, Math.round(Number(monthlyPriceNaira) * 100));
+      if (annualPriceNaira !== undefined) updates.annual_price_minor = Math.max(0, Math.round(Number(annualPriceNaira) * 100));
+      if (typeof summary === 'string') updates.description = summary.trim();
+      if (typeof trialEnabled === 'boolean') updates.trial_enabled = trialEnabled;
+      if (typeof isTrialDefaultEligible === 'boolean') {
+        if (isTrialDefaultEligible) {
+          await db.from('subscription_plans').update({ is_trial_default_eligible: false }).neq('plan_key', plan.plan_key);
+          await db.from('platform_settings').update({ default_trial_plan_key: plan.plan_key }).eq('id', 'global');
+        }
+        updates.is_trial_default_eligible = isTrialDefaultEligible;
+      }
+      if (trialDaysDefault !== undefined) updates.trial_days_default = Math.max(0, Number(trialDaysDefault));
+      if (gracePeriodDays !== undefined) updates.grace_period_days = Math.max(0, Number(gracePeriodDays));
+      if (['read_only', 'grace_period', 'suspended'].includes(expirationBehavior)) {
+        updates.expiration_behavior = expirationBehavior as ExpirationBehavior;
+      }
+      if (typeof isActive === 'boolean') updates.is_active = isActive;
+      if (limits && typeof limits === 'object') {
+        updates.limits = { ...(plan.limits || {}), ...limits };
+        if (limits.users !== undefined) updates.max_seats = Number(limits.users);
+        if (limits.contacts !== undefined) updates.max_crm_contacts = Number(limits.contacts);
+        if (limits.aiRequests !== undefined) updates.max_ai_requests = Number(limits.aiRequests);
+        if (limits.workflows !== undefined) updates.max_workflows = Number(limits.workflows);
+        if (limits.adAccounts !== undefined) updates.max_ad_accounts = Number(limits.adAccounts);
+        if (limits.campaigns !== undefined) updates.max_campaigns = Number(limits.campaigns);
+        if (limits.storageMb !== undefined) updates.max_storage_mb = Number(limits.storageMb);
+      }
+
+      const { data: updated, error } = await db
+        .from('subscription_plans')
+        .update(updates)
+        .eq('id', plan.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'SUBSCRIPTION_PLAN_UPDATED',
+        entityType: 'subscription_plans',
+        entityId: plan.id,
+        details: `Updated plan ${updated.name} configuration`,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Super Admin Trial & Subscription Controls (real administrative operations only)
+  app.post('/api/platform-admin/trials/:orgId/activate', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      const orgId = String(req.params.orgId);
+      const { planKey, overrideDays } = req.body || {};
+      const result = await activateTrialLive(db || null, {
+        orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        planKey: typeof planKey === 'string' ? planKey : undefined,
+        overrideDays: overrideDays !== undefined ? Number(overrideDays) : undefined,
+        bypassAbuseCheck: true,
+      });
+      if (!result.ok) return res.status(400).json({ error: result.error });
+      res.json(await buildOrgBillingSummaryLive(db || null, orgId));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/platform-admin/subscriptions/:orgId', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.params.orgId);
+      const { action, planKey, billingCycle, extendDays } = req.body || {};
+
+      if (action === 'upgrade' && planKey) {
+        const result = await upgradeSubscriptionLive(db, {
+          orgId,
+          planKey: String(planKey),
+          billingCycle: billingCycle === 'annual' ? 'annual' : 'monthly',
+          actorUserId: req.user!.id,
+          actorName: req.user!.fullName,
+          isAdminOverride: true,
+        });
+        if (!result.ok) return res.status(400).json({ error: result.error });
+        return res.json(await buildOrgBillingSummaryLive(db, orgId));
+      }
+
+      const { data: sub } = await db
+        .from('organization_subscriptions')
+        .select('*')
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (!sub) return res.status(404).json({ error: 'Subscription not found for this organization.' });
+
+      const settings = await fetchPlatformSettingsDb(db);
+
+      if (action === 'extend_trial') {
+        const days = Math.max(1, Number(extendDays || 7));
+        const baseMs = Math.max(Date.now(), sub.trial_ends_at ? Date.parse(sub.trial_ends_at) : Date.now());
+        const nextEnd = new Date(baseMs + days * 86400000);
+        const graceEnd = new Date(nextEnd.getTime() + settings.defaultGracePeriodDays * 86400000);
+
+        await db
+          .from('organization_subscriptions')
+          .update({
+            status: 'trial',
+            lifecycle_state: 'active_trial',
+            trial_ends_at: nextEnd.toISOString(),
+            trial_grace_ends_at: graceEnd.toISOString(),
+            current_period_end: nextEnd.toISOString(),
+            read_only_locked_at: null,
+          })
+          .eq('id', sub.id);
+
+        await db.from('subscription_events').insert({
+          organization_id: orgId,
+          subscription_id: sub.id,
+          event_type: 'trial_extended',
+          actor_user_id: req.user!.id,
+          new_status: 'active_trial',
+          payload: { details: `Extended trial by ${days} day(s) until ${nextEnd.toISOString().slice(0, 10)}.` },
+        });
+        await recordAuditLogDb(db, {
+          organizationId: orgId,
+          actorUserId: req.user!.id,
+          actorName: req.user!.fullName,
+          action: 'TRIAL_EXTENDED',
+          entityType: 'organization_subscriptions',
+          entityId: sub.id,
+          details: `Extended trial by ${days} days`,
+        });
+        return res.json(await buildOrgBillingSummaryLive(db, orgId));
+      }
+
+      if (action === 'lock_read_only') {
+        const nowIso = new Date().toISOString();
+        await db
+          .from('organization_subscriptions')
+          .update({
+            status: 'trial',
+            lifecycle_state: 'read_only',
+            trial_ends_at: nowIso,
+            trial_grace_ends_at: nowIso,
+            read_only_locked_at: nowIso,
+          })
+          .eq('id', sub.id);
+        await recordAuditLogDb(db, {
+          organizationId: orgId,
+          actorUserId: req.user!.id,
+          actorName: req.user!.fullName,
+          action: 'TRIAL_READ_ONLY_LOCKED',
+          entityType: 'organization_subscriptions',
+          entityId: sub.id,
+          details: 'Admin transitioned trial workspace to read-only (all customer data preserved).',
+        });
+        return res.json(await buildOrgBillingSummaryLive(db, orgId));
+      }
+
+      if (action === 'cancel') {
+        await db
+          .from('organization_subscriptions')
+          .update({ status: 'cancelled', lifecycle_state: 'cancelled', cancelled_at: new Date().toISOString() })
+          .eq('id', sub.id);
+        await recordAuditLogDb(db, {
+          organizationId: orgId,
+          actorUserId: req.user!.id,
+          actorName: req.user!.fullName,
+          action: 'SUBSCRIPTION_CANCELLED',
+          entityType: 'organization_subscriptions',
+          entityId: sub.id,
+          details: 'Cancelled by Super Admin',
+        });
+        return res.json(await buildOrgBillingSummaryLive(db, orgId));
+      }
+
+      return res.status(400).json({ error: 'Invalid subscription update action.' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Global Platform & Trial Settings
+  app.patch('/api/platform-admin/settings', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const body = req.body || {};
+      const current = await fetchPlatformSettingsDb(db);
+      const nextLimits = body.trialDefaultLimits
+        ? { ...current.trialDefaultLimits, ...body.trialDefaultLimits }
+        : current.trialDefaultLimits;
+      const nextAbuse = body.trialAbuseControls
+        ? { ...current.trialAbuseControls, ...body.trialAbuseControls }
+        : current.trialAbuseControls;
+
+      const updateRow = {
+        id: 'global',
+        default_trial_days: body.defaultTrialDays !== undefined ? Math.max(0, Number(body.defaultTrialDays)) : current.defaultTrialDays,
+        default_trial_plan_key: typeof body.defaultTrialPlanKey === 'string' ? body.defaultTrialPlanKey : current.defaultTrialPlanKey,
+        trial_ending_soon_threshold_days:
+          body.trialEndingSoonThresholdDays !== undefined
+            ? Math.max(1, Number(body.trialEndingSoonThresholdDays))
+            : current.trialEndingSoonThresholdDays,
+        default_grace_period_days:
+          body.defaultGracePeriodDays !== undefined
+            ? Math.max(0, Number(body.defaultGracePeriodDays))
+            : current.defaultGracePeriodDays,
+        default_expiration_behavior: ['read_only', 'grace_period', 'suspended'].includes(body.defaultExpirationBehavior)
+          ? body.defaultExpirationBehavior
+          : current.defaultExpirationBehavior,
+        trial_default_limits: {
+          ai_requests: Number(nextLimits.aiRequests),
+          ai_tokens: Number(nextLimits.aiTokens),
+          seats: Number(nextLimits.seats),
+          workflows: Number(nextLimits.workflows),
+          crm_contacts: Number(nextLimits.crmContacts),
+          ad_accounts: Number(nextLimits.adAccounts),
+          campaigns: Number(nextLimits.campaigns),
+          storage_mb: Number(nextLimits.storageMb),
+        },
+        trial_default_modules: Array.isArray(body.trialDefaultModules)
+          ? body.trialDefaultModules.map(String)
+          : current.trialDefaultModules,
+        trial_abuse_controls: {
+          one_trial_per_org: Boolean(nextAbuse.oneTrialPerOrg),
+          block_duplicate_email_domains: Boolean(nextAbuse.blockDuplicateEmailDomains),
+          require_verified_email: Boolean(nextAbuse.requireVerifiedEmail),
+          max_trials_per_domain: Number(nextAbuse.maxTrialsPerDomain || 2),
+        },
+        live_ad_spend_notice:
+          typeof body.liveAdSpendNotice === 'string' && body.liveAdSpendNotice.trim()
+            ? body.liveAdSpendNotice.trim()
+            : current.liveAdSpendNotice,
+        updated_by: req.user!.id,
       };
-      dbStore.users.push(user);
-    } else if (platformRole === 'super_admin' || platformRole === 'platform_admin') {
-      user.isPlatformSuperAdmin = true;
-    }
 
-    const existing = dbStore.platformTeamMembers.find((m) => m.userId === user!.id);
-    if (existing) {
-      existing.platformRole = platformRole;
-      existing.department = String(department || existing.department);
-      existing.isActive = true;
-      logAudit(null, req.user!.fullName, 'PLATFORM_TEAM_UPDATED', 'platform_team_members', `${cleanEmail} -> ${platformRole}`, existing.id);
-      return res.json(existing);
-    }
+      const { error } = await db.from('platform_settings').upsert(updateRow);
+      if (error) return res.status(400).json({ error: error.message });
 
-    const record = {
-      id: `ptm-${Date.now()}`,
-      userId: user.id,
-      fullName: user.fullName,
-      email: user.email,
-      avatarInitials: user.avatarInitials,
-      platformRole,
-      department: String(department || 'DSP Academy Platform Team'),
-      isActive: true,
-      grantedBy: req.user!.fullName,
-      grantedAt: new Date().toISOString(),
-    };
-    dbStore.platformTeamMembers.push(record);
-    logAudit(null, req.user!.fullName, 'PLATFORM_TEAM_GRANTED', 'platform_team_members', `Granted ${platformRole} to ${user.email}`, record.id);
-    res.status(201).json(record);
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PLATFORM_SETTINGS_UPDATED',
+        entityType: 'platform_settings',
+        entityId: 'global',
+        details: `Updated global trial policy (${updateRow.default_trial_days}d, default plan ${updateRow.default_trial_plan_key})`,
+      });
+      res.json(await fetchPlatformSettingsDb(db));
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.patch('/api/platform-admin/team/:id', requireAuth, requirePlatformAdmin, (req: AuthedRequest, res) => {
-    const member = dbStore.platformTeamMembers.find((m) => m.id === req.params.id);
-    if (!member) return res.status(404).json({ error: 'Platform team member not found.' });
-    if (member.userId === req.user!.id && req.body?.isActive === false) {
-      return res.status(400).json({ error: 'You cannot deactivate your own active Super Admin session.' });
+  // Platform Team Governance
+  app.post('/api/platform-admin/team', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { email, platformRole, department } = req.body || {};
+      if (!email || !platformRole) return res.status(400).json({ error: 'Email and platform role are required.' });
+
+      const validRoles: PlatformTeamRole[] = [
+        'super_admin',
+        'platform_admin',
+        'dsp_operations',
+        'dsp_account_lead',
+        'dsp_support',
+        'dsp_finance',
+      ];
+      if (!validRoles.includes(platformRole)) {
+        return res.status(400).json({ error: 'Invalid platform role.' });
+      }
+      const cleanEmail = String(email).trim().toLowerCase();
+
+      const { data: userProfile } = await db
+        .from('user_profiles')
+        .select('id, full_name, email, avatar_initials')
+        .ilike('email', cleanEmail)
+        .maybeSingle();
+
+      if (!userProfile) {
+        return res.status(404).json({
+          error: `No verified Supabase Auth user found for "${cleanEmail}". Ask the team member to register/verify their account first before granting platform role.`,
+        });
+      }
+
+      const isAdminRole = platformRole === 'super_admin' || platformRole === 'platform_admin';
+      await db
+        .from('user_profiles')
+        .update({
+          is_platform_super_admin: isAdminRole,
+          platform_role: isAdminRole ? platformRole : 'dsp_team',
+        })
+        .eq('id', userProfile.id);
+
+      const { data: record, error } = await db
+        .from('platform_team_members')
+        .upsert(
+          {
+            user_id: userProfile.id,
+            platform_role: platformRole,
+            department: String(department || 'DSP Academy Platform Team'),
+            is_active: true,
+            granted_by: req.user!.id,
+            granted_at: new Date().toISOString(),
+            revoked_at: null,
+          },
+          { onConflict: 'user_id' }
+        )
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PLATFORM_TEAM_GRANTED',
+        entityType: 'platform_team_members',
+        entityId: record.id,
+        details: `Granted ${platformRole} to ${cleanEmail}`,
+      });
+      res.status(201).json(record);
+    } catch (err) {
+      next(err);
     }
-    if (typeof req.body?.isActive === 'boolean') member.isActive = req.body.isActive;
-    if (req.body?.platformRole) member.platformRole = req.body.platformRole;
-    const usr = dbStore.users.find((u) => u.id === member.userId);
-    if (usr) {
-      usr.isPlatformSuperAdmin =
-        member.isActive && (member.platformRole === 'super_admin' || member.platformRole === 'platform_admin');
+  });
+
+  app.patch('/api/platform-admin/team/:id', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: member } = await db
+        .from('platform_team_members')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (!member) return res.status(404).json({ error: 'Platform team member not found.' });
+      if (member.user_id === req.user!.id && req.body?.isActive === false) {
+        return res.status(400).json({ error: 'You cannot deactivate your own active Super Admin session.' });
+      }
+
+      const nextActive = typeof req.body?.isActive === 'boolean' ? req.body.isActive : member.is_active;
+      const nextRole = req.body?.platformRole || member.platform_role;
+
+      const { data: updated, error } = await db
+        .from('platform_team_members')
+        .update({
+          is_active: nextActive,
+          platform_role: nextRole,
+          revoked_at: nextActive ? null : new Date().toISOString(),
+        })
+        .eq('id', member.id)
+        .select('*')
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      const isAdminRole = nextActive && (nextRole === 'super_admin' || nextRole === 'platform_admin');
+      await db
+        .from('user_profiles')
+        .update({
+          is_platform_super_admin: isAdminRole,
+          platform_role: isAdminRole ? nextRole : nextActive ? 'dsp_team' : 'customer',
+        })
+        .eq('id', member.user_id);
+
+      await recordAuditLogDb(db, {
+        organizationId: null,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'PLATFORM_TEAM_STATUS',
+        entityType: 'platform_team_members',
+        entityId: member.id,
+        details: `Updated platform role=${nextRole}, active=${nextActive}`,
+      });
+      res.json(updated);
+    } catch (err) {
+      next(err);
     }
-    logAudit(null, req.user!.fullName, 'PLATFORM_TEAM_STATUS', 'platform_team_members', `${member.email}: active=${member.isActive}, role=${member.platformRole}`, member.id);
-    res.json(member);
   });
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
@@ -2450,12 +3426,13 @@ export function createApiApp(): express.Express {
   return app;
 }
 
+// Keep unused imports referenced cleanly if needed for password helper compatibility
+void hashPassword;
+void verifyPassword;
+
 async function startServer() {
   const app = createApiApp();
 
-  // ---------------------------------------------------------------------------
-  // VITE DEV MIDDLEWARE OR PRODUCTION STATIC SERVING
-  // ---------------------------------------------------------------------------
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

@@ -84,6 +84,7 @@ export interface PlatformAdminBootstrap {
     organizationName: string;
     requestsUsed: number;
     tokensUsed: number;
+    estimatedCostUsd?: number;
     requestLimit: number;
     warningTier: 0 | 50 | 80 | 100;
   }[];
@@ -92,4 +93,5 @@ export interface PlatformAdminBootstrap {
   auditLogs: AuditLogEntry[];
   adminWorkspaceAccessLogs: AdminWorkspaceAccessLog[];
   settings: PlatformAdminSettings;
+  systemDiagnostics?: import('../../types/dspSmart').SystemDiagnostics;
 }
