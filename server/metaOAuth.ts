@@ -340,9 +340,9 @@ export function registerMetaOAuthRoutes(
       url.searchParams.set('appsecret_proof', proof);
       const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
       const account = await response.json() as {
-        id?: string; account_id?: string; name?: string; currency?: string; timezone_name?: string;
+        id?: string; account_id?: string; name?: string; currency?: string; timezone_name?: string; account_status?: number;
       };
-      if (!response.ok || !account.id || String(account.account_id || account.id.replace(/^act_/, '')) !== accountId) {
+      if (!response.ok || !account.id || account.account_status !== 1 || String(account.account_id || account.id.replace(/^act_/, '')) !== accountId) {
         return res.status(403).json({ error: 'This ad account is not accessible with the authorised Meta connection.' });
       }
 
