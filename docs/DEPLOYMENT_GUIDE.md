@@ -10,17 +10,35 @@ DSP SMART requires its own dedicated Supabase project (separate from the earlier
 4. Leave `supabase/migrations/20261028000000_dsp_crm_init.sql` untouched in version control.
 
 ## 2. Required Environment Variables
-Set the following in your server environment (never commit `.env` or secret keys):
-- `SUPABASE_URL`: New DSP SMART Supabase project URL
-- `SUPABASE_PUBLISHABLE_KEY`: New DSP SMART anon/publishable key
-- `SUPABASE_SECRET_KEY`: New DSP SMART service-role secret (server-only)
-- `VITE_SUPABASE_URL` & `VITE_SUPABASE_PUBLISHABLE_KEY`: Browser public Supabase config
-- `GEMINI_API_KEY`: Server-side Google Gemini API key for DSP AI Brain
-- `OPENAI_API_KEY`: Optional OpenAI fallback key (server-side)
-- `SESSION_SIGNING_SECRET`: Random 32+ byte secret for HMAC session tokens
-- `APP_URL` / `APP_BASE_URL`: Hosted HTTPS origin
+Set the following in `.env.local` for local development (never commit `.env` or `.env.local`) and in Vercel Project Settings for Development, Preview, and Production:
 
-## 3. Build, Verify & Run
+### Frontend (Browser-Safe `VITE_*` variables)
+- `VITE_SUPABASE_URL`: DSP SMART Supabase Project URL
+- `VITE_SUPABASE_ANON_KEY`: DSP SMART Supabase anon/publishable key (also supports `VITE_SUPABASE_PUBLISHABLE_KEY` alias)
+
+### Backend / Serverless (Server-Only — never prefix with `VITE_`)
+- `SUPABASE_URL`: DSP SMART Supabase Project URL
+- `SUPABASE_SERVICE_ROLE_KEY`: DSP SMART Supabase service-role secret key (also supports `SUPABASE_SECRET_KEY` alias)
+- `SUPABASE_ANON_KEY`: Optional server-side Supabase anon key (also supports `SUPABASE_PUBLISHABLE_KEY` alias)
+- `OPENAI_API_KEY`: OpenAI API key for server-side AI features
+- `GEMINI_API_KEY`: Google Gemini API key for server-side DSP AI Brain
+- `APP_URL`: Deployed public origin (used for CORS and callback URLs)
+- `FRONTEND_URL`: Frontend origin allowed by backend CORS (typically matches `APP_URL`)
+- `SESSION_SIGNING_SECRET`: Random 32+ byte secret for HMAC session tokens across Vercel serverless invocations
+
+## 3. Supabase Authentication Settings (Manual Dashboard Setup)
+In **Supabase Dashboard → Authentication → URL Configuration**:
+1. Set **Site URL** to your production domain (e.g., `https://your-app.vercel.app`) or `http://localhost:3000` during local testing.
+2. Add the following to **Redirect URLs**:
+   - `http://localhost:3000/**`
+   - `https://*.vercel.app/**` (for Vercel Preview deployments, or your exact preview URLs)
+   - `https://your-production-domain/**`
+
+## 4. Vercel Deployment & Serverless API Routing
+- `api/index.ts` exports the Express API app (`createApiApp()`) as a Vercel Node.js serverless function.
+- `vercel.json` routes `/api/(.*)` to `/api` and `/((?!api/).*)` to `/index.html` so SPA routes and API endpoints operate cleanly together.
+
+## 5. Build, Verify & Run
 ```bash
 npm install
 npm run lint     # tsc --noEmit
@@ -28,7 +46,7 @@ npm run build    # vite build -> dist/
 npm run start    # tsx/node server.ts serving API + dist/ on PORT (default 3000)
 ```
 
-## 4. First-Run Initialization
+## 6. First-Run Initialization
 1. Open the deployed URL.
 2. When no platform administrator password has been claimed yet, the first-run **Claim Platform Owner Access** form creates/secures the initial super-admin credentials (`POST /api/auth/claim-admin`) and permanently locks itself.
 3. Optional: Use **Data Import Centre → Read-Only Supabase Source Connector** to safely copy legacy contacts into an isolated DSP SMART workspace without altering the old database.

@@ -32,8 +32,15 @@ import { SupplyPartnersModule } from './modules/programmatic/SupplyPartnersModul
 import { ModalShell } from './components/ui/DataPrimitives';
 
 const DspSmartShell: React.FC = () => {
-  const { user, loading, currentSection, setCurrentSection, toastMessage, activeOrganization } =
-    useApp();
+  const {
+    user,
+    loading,
+    currentSection,
+    setCurrentSection,
+    toastMessage,
+    activeOrganization,
+    supabaseRecoveryMode,
+  } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -50,6 +57,16 @@ const DspSmartShell: React.FC = () => {
           <p className="text-xs font-semibold text-[#9eb7a6]">Initializing DSP SMART...</p>
         </div>
       </div>
+    );
+  }
+
+  if (supabaseRecoveryMode) {
+    return (
+      <AuthScreen
+        key="recovery"
+        initialMode="login"
+        onBackToHome={() => setPublicView('home')}
+      />
     );
   }
 

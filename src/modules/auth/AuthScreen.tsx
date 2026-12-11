@@ -47,10 +47,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   initialMode = 'register',
   onBackToHome,
 }) => {
-  const { authStatus, claimAdmin, login, registerSaas } = useApp();
+  const {
+    authStatus,
+    supabaseRecoveryMode,
+    claimAdmin,
+    login,
+    registerSaas,
+    requestPasswordReset,
+    updateRecoveredPassword,
+    resendVerificationEmail,
+  } = useApp();
 
   const needsAdminClaim = authStatus ? !authStatus.adminClaimed : false;
-  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
+  const [resetSent, setResetSent] = useState(false);
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
 
   // First-run admin claim state
   const [adminName, setAdminName] = useState('Patrick Ezeji');
@@ -155,7 +167,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setSubmitting(true);
     try {
       const derivedOrg = deriveOrganizationName(regName, regEmail);
-      await registerSaas(
+      const outcome = await registerSaas(
         {
           fullName: regName.trim(),
           email: regEmail.trim(),
@@ -168,9 +180,56 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           await new Promise((resolve) => setTimeout(resolve, 650));
         }
       );
+      if (outcome === 'verification_required') {
+        setVerificationEmail(regEmail.trim());
+      }
     } catch (err: any) {
       setRegSuccess(false);
       setErrorMsg(err?.message || 'Unable to create your DSP SMART account.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRequestReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      await requestPasswordReset(email);
+      setResetSent(true);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to send password recovery email.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUpdateRecoveredPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (newRecoveryPassword.length < 8) {
+      setErrorMsg('Choose a new password of at least 8 characters.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await updateRecoveredPassword(newRecoveryPassword);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to update password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!verificationEmail) return;
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      await resendVerificationEmail(verificationEmail);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to resend verification email.');
     } finally {
       setSubmitting(false);
     }
@@ -322,7 +381,84 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 }}
               />
 
-              {mode === 'register' ? (
+              {supabaseRecoveryMode ? (
+                <form onSubmit={handleUpdateRecoveredPassword} className="relative z-10 space-y-4">
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0c2d19] border border-[#2e6c3d] text-[12px] font-semibold text-[#d2ff7a]">
+                    <span>Password Recovery</span>
+                  </div>
+                  <div>
+                    <h2 className="font-display text-2xl font-extrabold text-white m-0">
+                      Set a new password
+                    </h2>
+                    <p className="text-xs text-[#a7c2b0] mt-1">
+                      Enter a new password for your DSP SMART account.
+                    </p>
+                  </div>
+                  {errorMsg && (
+                    <div className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">
+                      {errorMsg}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-3 px-3.5 rounded-[10px] bg-[#0a2315]/85 border border-[#235235] focus-within:border-[#a4f53b]">
+                    <Lock className="w-4 h-4 text-[#80a38d] shrink-0" />
+                    <input
+                      type="password"
+                      value={newRecoveryPassword}
+                      onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                      minLength={8}
+                      required
+                      placeholder="New password (min. 8 characters)"
+                      className="w-full py-3 bg-transparent text-sm text-white placeholder-[#7d9c88] outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full py-3.5 rounded-[11px] bg-[#a4f53b] hover:bg-[#b6ff54] text-[#06160a] font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {submitting ? 'Updating password...' : 'Update Password'}
+                  </button>
+                </form>
+              ) : verificationEmail ? (
+                <div className="relative z-10 space-y-4">
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0c2d19] border border-[#2e6c3d] text-[12px] font-semibold text-[#d2ff7a]">
+                    <Mail className="w-3.5 h-3.5 text-[#a4f53b]" />
+                    <span>Verify Your Email</span>
+                  </div>
+                  <h2 className="font-display text-2xl font-extrabold text-white m-0">
+                    Check your inbox
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#a7c2b0] leading-relaxed">
+                    We sent a confirmation link to <strong className="text-white">{verificationEmail}</strong>. Confirm your email to activate your DSP SMART workspace.
+                  </p>
+                  {errorMsg && (
+                    <div className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">
+                      {errorMsg}
+                    </div>
+                  )}
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleResendVerification}
+                      className="flex-1 py-3 rounded-[10px] bg-[#a4f53b] hover:bg-[#b6ff54] text-[#06160a] text-xs font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {submitting ? 'Sending...' : 'Resend verification email'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVerificationEmail(null);
+                        setRegSuccess(false);
+                        setMode('login');
+                      }}
+                      className="flex-1 py-3 rounded-[10px] border border-[#245234] bg-[#0a2114] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Go to Sign in
+                    </button>
+                  </div>
+                </div>
+              ) : mode === 'register' ? (
                 <form onSubmit={handleRegister} noValidate className="relative z-10">
                   {/* Top Badge */}
                   <div
@@ -748,6 +884,61 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </button>
                   </div>
                 </form>
+              ) : mode === 'forgot' ? (
+                <form onSubmit={handleRequestReset} className="relative z-10 space-y-4">
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0c2d19] border border-[#2e6c3d] text-[12px] font-semibold text-[#d2ff7a]">
+                    <span>Account Recovery</span>
+                  </div>
+                  <div>
+                    <h2 className="font-display text-2xl font-extrabold text-white m-0">
+                      Reset your password
+                    </h2>
+                    <p className="text-xs text-[#a7c2b0] mt-1">
+                      Enter your work email and we will send you a password reset link.
+                    </p>
+                  </div>
+                  {errorMsg && (
+                    <div className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">
+                      {errorMsg}
+                    </div>
+                  )}
+                  {resetSent && (
+                    <div className="px-3.5 py-2.5 rounded-[10px] bg-[#0e321c] border border-[#327846] text-xs text-[#d2ff7a]">
+                      Recovery email sent if an account exists for {email}. Check your inbox.
+                    </div>
+                  )}
+                  <div className="flex items-center gap-3 px-3.5 rounded-[10px] bg-[#0a2315]/85 border border-[#235235] focus-within:border-[#a4f53b]">
+                    <Mail className="w-4 h-4 text-[#80a38d] shrink-0" />
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      required
+                      placeholder="Work email address"
+                      className="w-full py-3 bg-transparent text-sm text-white placeholder-[#7d9c88] outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full py-3.5 rounded-[11px] bg-[#a4f53b] hover:bg-[#b6ff54] text-[#06160a] font-bold text-sm cursor-pointer disabled:opacity-60"
+                  >
+                    {submitting ? 'Sending link...' : 'Send recovery link'}
+                  </button>
+                  <div className="text-center text-xs text-[#9eb9a8]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('login');
+                        setErrorMsg(null);
+                        setResetSent(false);
+                      }}
+                      className="text-[#a4f53b] hover:underline font-semibold cursor-pointer"
+                    >
+                      ← Back to Sign in
+                    </button>
+                  </div>
+                </form>
               ) : (
                 /* Standard Sign In Mode */
                 <form onSubmit={handleLogin} className="relative z-10 space-y-4">
@@ -786,9 +977,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-[#9fc0aa] mb-1">
-                      Password
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-bold text-[#9fc0aa]">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('forgot');
+                          setErrorMsg(null);
+                          setResetSent(false);
+                        }}
+                        className="text-[11px] font-semibold text-[#a4f53b] hover:underline cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
                     <div className="flex items-center gap-3 px-3.5 rounded-[10px] bg-[#0a2315]/85 border border-[#235235] focus-within:border-[#a4f53b] transition-colors">
                       <Lock className="w-4 h-4 text-[#80a38d] shrink-0" />
                       <input

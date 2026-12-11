@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { apiRequest, setApiToken, setApiOrgId } from '../services/apiClient';
+import {
+  supabase,
+  isSupabaseConfigured,
+  getSupabaseConfigurationError,
+} from '../lib/supabase';
 import type {
   UserProfile,
   Organization,
@@ -83,6 +88,8 @@ interface AppContextValue {
   currentSection: NavSectionKey;
   loading: boolean;
   toastMessage: string | null;
+  supabaseRecoveryMode: boolean;
+  supabaseConfigError: string | null;
   setCurrentSection: (section: NavSectionKey) => void;
   switchOrganization: (orgId: string) => Promise<void>;
   refreshWorkspace: () => Promise<void>;
@@ -99,7 +106,10 @@ interface AppContextValue {
       industry: string;
     },
     onBeforeHydrate?: () => Promise<void>
-  ) => Promise<void>;
+  ) => Promise<'authenticated' | 'verification_required'>;
+  requestPasswordReset: (email: string) => Promise<void>;
+  updateRecoveredPassword: (newPassword: string) => Promise<void>;
+  resendVerificationEmail: (email: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -116,6 +126,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [currentSection, setCurrentSection] = useState<NavSectionKey>('dashboard');
   const [loading, setLoading] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [supabaseRecoveryMode, setSupabaseRecoveryMode] = useState<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -172,6 +183,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [loadWorkspaceData]
   );
 
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    const urlSignalsRecovery =
+      typeof window !== 'undefined' &&
+      (window.location.hash.includes('type=recovery') ||
+        window.location.search.includes('type=recovery'));
+    if (urlSignalsRecovery) {
+      setSupabaseRecoveryMode(true);
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      const token = data.session?.access_token;
+      if (token && !urlSignalsRecovery) {
+        hydrateAfterAuth(token).catch(() => {
+          setApiToken(null);
+        });
+      }
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setSupabaseRecoveryMode(true);
+        return;
+      }
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+        setApiToken(session.access_token);
+        if (event === 'SIGNED_IN' && !urlSignalsRecovery) {
+          hydrateAfterAuth(session.access_token).catch(() => {});
+        }
+      }
+      if (event === 'SIGNED_OUT') {
+        setApiToken(null);
+        setUser(null);
+        setWorkspace(null);
+        setOrganizations([]);
+      }
+    });
+
+    return () => {
+      listener.subscription.unsubscribe();
+    };
+  }, [hydrateAfterAuth]);
+
   const claimAdmin = async (fullName: string, password: string) => {
     const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/claim-admin', {
       method: 'POST',
@@ -183,6 +238,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const login = async (email: string, password: string) => {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (!error && data.session?.access_token) {
+        await hydrateAfterAuth(data.session.access_token);
+        showToast('Signed in via Supabase Auth.');
+        return;
+      }
+      if (error && !error.message.toLowerCase().includes('invalid login credentials')) {
+        throw new Error(error.message);
+      }
+    }
+
     const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
@@ -200,7 +267,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       industry: string;
     },
     onBeforeHydrate?: () => Promise<void>
-  ) => {
+  ): Promise<'authenticated' | 'verification_required'> => {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email: payload.email,
+        password: payload.password,
+        options: {
+          emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+          data: {
+            full_name: payload.fullName,
+            organization_name: payload.organizationName,
+          },
+        },
+      });
+      if (error) {
+        throw new Error(error.message);
+      }
+      if (!data.session) {
+        if (onBeforeHydrate) await onBeforeHydrate();
+        showToast('Verification link sent to your work email.');
+        return 'verification_required';
+      }
+      if (onBeforeHydrate) await onBeforeHydrate();
+      await hydrateAfterAuth(data.session.access_token);
+      await loadAuthStatus();
+      showToast(`Workspace "${payload.organizationName}" ready.`);
+      return 'authenticated';
+    }
+
     const res = await apiRequest<{ token: string; user: UserProfile; defaultOrgId: string }>(
       '/api/auth/register',
       {
@@ -214,13 +308,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await hydrateAfterAuth(res.token, res.defaultOrgId);
     await loadAuthStatus();
     showToast(`Workspace "${payload.organizationName}" created.`);
+    return 'authenticated';
+  };
+
+  const requestPasswordReset = async (email: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error(
+        getSupabaseConfigurationError() ||
+          'Password recovery email requires Supabase Auth configuration.'
+      );
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: typeof window !== 'undefined' ? `${window.location.origin}?type=recovery` : undefined,
+    });
+    if (error) throw new Error(error.message);
+    showToast('Password recovery link sent to your email.');
+  };
+
+  const updateRecoveredPassword = async (newPassword: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase Auth is not configured.');
+    }
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) throw new Error(error.message);
+    setSupabaseRecoveryMode(false);
+    if (typeof window !== 'undefined' && (window.location.hash || window.location.search)) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+    const sessionRes = await supabase.auth.getSession();
+    const token = sessionRes.data.session?.access_token;
+    if (token && data.user) {
+      await hydrateAfterAuth(token);
+    }
+    showToast('Password updated successfully.');
+  };
+
+  const resendVerificationEmail = async (email: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase Auth is not configured.');
+    }
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: email.trim(),
+      options: {
+        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      },
+    });
+    if (error) throw new Error(error.message);
+    showToast('Verification email resent.');
   };
 
   const logout = () => {
+    void supabase?.auth.signOut();
     setApiToken(null);
     setUser(null);
     setWorkspace(null);
     setOrganizations([]);
+    setSupabaseRecoveryMode(false);
     setCurrentSection('dashboard');
     showToast('Signed out safely.');
   };
@@ -264,6 +408,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentSection,
         loading,
         toastMessage,
+        supabaseRecoveryMode,
+        supabaseConfigError: getSupabaseConfigurationError(),
         setCurrentSection,
         switchOrganization,
         refreshWorkspace,
@@ -272,6 +418,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         claimAdmin,
         login,
         registerSaas,
+        requestPasswordReset,
+        updateRecoveredPassword,
+        resendVerificationEmail,
         logout,
       }}
     >

@@ -29,21 +29,50 @@ const SIGNING_SECRET =
   process.env.SESSION_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
 const SUPABASE_URL = process.env.SUPABASE_URL?.trim() || '';
-const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY?.trim() || '';
-const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY?.trim() || '';
+const SUPABASE_SERVICE_ROLE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+  process.env.SUPABASE_SECRET_KEY?.trim() ||
+  '';
+const SUPABASE_ANON_KEY =
+  process.env.SUPABASE_ANON_KEY?.trim() ||
+  process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  '';
 
 const isSupabaseServerConfigured = Boolean(
   SUPABASE_URL &&
     SUPABASE_URL.startsWith('https://') &&
     !SUPABASE_URL.includes('your-dsp-smart-project') &&
-    (SUPABASE_SECRET_KEY || SUPABASE_PUBLISHABLE_KEY)
+    !SUPABASE_URL.includes('your-project-ref') &&
+    !SUPABASE_URL.includes('your-project-id') &&
+    (SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY)
 );
 
 const supabaseServer = isSupabaseServerConfigured
-  ? createClient(SUPABASE_URL, SUPABASE_SECRET_KEY || SUPABASE_PUBLISHABLE_KEY, {
+  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     })
   : null;
+
+function buildAllowedOrigins(): Set<string> {
+  const origins = new Set<string>(['http://localhost:3000', 'http://127.0.0.1:3000']);
+  const candidates = [
+    process.env.APP_URL,
+    process.env.FRONTEND_URL,
+    process.env.APP_BASE_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+  ];
+  for (const raw of candidates) {
+    const val = raw?.trim();
+    if (!val || val.startsWith('MY_')) continue;
+    try {
+      const parsed = new URL(val);
+      origins.add(parsed.origin);
+    } catch {
+      // Ignore malformed origin placeholders
+    }
+  }
+  return origins;
+}
 
 interface TokenPayload {
   sub: string;
@@ -186,9 +215,27 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
   return parsed;
 }
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
+  const allowedOrigins = buildAllowedOrigins();
+
   app.set('trust proxy', 1);
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Organization-Id');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
   app.use(express.json({ limit: '4mb' }));
 
   // ---------------------------------------------------------------------------
@@ -1348,6 +1395,12 @@ async function startServer() {
     res.json(org);
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
+
   // ---------------------------------------------------------------------------
   // VITE DEV MIDDLEWARE OR PRODUCTION STATIC SERVING
   // ---------------------------------------------------------------------------
@@ -1371,7 +1424,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start DSP SMART server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start DSP SMART server:', err);
+    process.exit(1);
+  });
+}
