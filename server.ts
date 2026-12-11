@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { registerMetaOAuthRoutes } from './server/metaOAuth.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   dbStore,
@@ -420,6 +421,14 @@ export function createApiApp(): express.Express {
     next();
   });
   app.use(express.json({ limit: '4mb' }));
+
+  // Meta OAuth routes use the service-role client only after explicit user/org authorization.
+  registerMetaOAuthRoutes(app, {
+    serviceDb: SUPABASE_SERVICE_ROLE_KEY ? supabaseServer : null,
+    requireAuth,
+    assertOrgAccess: (req, res, orgId, permission) =>
+      assertOrgAccess(req as AuthedRequest, res, orgId, permission),
+  });
 
   // ---------------------------------------------------------------------------
   // PUBLIC HEALTH & AUTH STATUS

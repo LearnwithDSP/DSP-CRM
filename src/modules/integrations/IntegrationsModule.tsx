@@ -1,10 +1,70 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Plug, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatusLabel, EmptyState } from '../../components/ui/DataPrimitives';
 
 export const IntegrationsModule: React.FC = () => {
-  const { activeOrganization, activeOrgId, workspace, showToast } = useApp();
+  const { activeOrganization, activeOrgId, workspace, showToast, hasPermission, refreshWorkspace } = useApp();
+  const [connectingMeta, setConnectingMeta] = useState(false);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [metaAccounts, setMetaAccounts] = useState<{ accountId: string; name: string; currency: string | null; timezone: string | null; selected: boolean }[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const canManageIntegrations = hasPermission('integrations.write');
+
+  const connectMeta = async () => {
+    if (activeOrgId === 'all' || !canManageIntegrations || connectingMeta) return;
+    setConnectingMeta(true);
+    try {
+      const result = await apiRequest<{ authorizationUrl: string }>(
+        `/api/integrations/meta/oauth/start?organizationId=${encodeURIComponent(activeOrgId)}`
+      );
+      if (!result.authorizationUrl || !result.authorizationUrl.startsWith('https://www.facebook.com/')) {
+        throw new Error('Meta returned an invalid authorization destination.');
+      }
+      window.location.assign(result.authorizationUrl);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to start Meta connection.');
+      setConnectingMeta(false);
+    }
+  };
+
+  const loadMetaAccounts = async () => {
+    if (activeOrgId === 'all' || !canManageIntegrations || loadingAccounts) return;
+    setLoadingAccounts(true);
+    try {
+      const result = await apiRequest<{ accounts: typeof metaAccounts }>(
+        `/api/integrations/meta/ad-accounts?organizationId=${encodeURIComponent(activeOrgId)}`
+      );
+      setMetaAccounts(result.accounts || []);
+      const current = result.accounts?.find((account) => account.selected);
+      setSelectedAccountId(current?.accountId || result.accounts?.[0]?.accountId || '');
+      if (!result.accounts?.length) showToast('No accessible Meta ad accounts were found.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to load Meta ad accounts.');
+    } finally {
+      setLoadingAccounts(false);
+    }
+  };
+
+  const saveMetaAccount = async () => {
+    if (!selectedAccountId || activeOrgId === 'all' || !canManageIntegrations || savingAccount) return;
+    setSavingAccount(true);
+    try {
+      await apiRequest('/api/integrations/meta/ad-accounts/select', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: selectedAccountId }),
+      });
+      showToast('Meta ad account selected for this workspace.');
+      await refreshWorkspace();
+      await loadMetaAccounts();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to select this Meta ad account.');
+    } finally {
+      setSavingAccount(false);
+    }
+  };
 
   const integrations = workspace?.integrations || [];
   const scopeName =
@@ -21,6 +81,56 @@ export const IntegrationsModule: React.FC = () => {
       <div className="mb-4 p-3.5 rounded-[10px] bg-[#f5f9f6] border border-dashed border-[#cddbd1] text-xs text-[#63736a]">
         Active scope: <strong className="text-[#15221b]">{scopeName}</strong>. Provider OAuth tokens and secrets are stored encrypted server-side and are never transmitted to the browser.
       </div>
+
+      <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold text-[#15221b] m-0">Meta Ads account</h3>
+          <p className="text-xs text-[#718078] mt-1 mb-0">
+            Authorise your organisation's Meta business assets securely. Meta credentials stay on the server.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={connectMeta}
+          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingMeta}
+          className="shrink-0 rounded-lg bg-[#1877f2] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {connectingMeta ? 'Redirecting to Meta…' : 'Connect Meta Ads'}
+        </button>
+      </div>
+
+      {integrations.some((item) => item.providerKey === 'meta_ads' && ['connected', 'needs_setup'].includes(item.status)) && (
+        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#15221b] m-0">Choose an ad account</h3>
+              <p className="text-xs text-[#718078] mt-1 mb-0">
+                Select the Meta ad account this workspace is authorised to report on.
+              </p>
+            </div>
+            <button type="button" onClick={loadMetaAccounts} disabled={!canManageIntegrations || loadingAccounts}
+              className="rounded-lg border border-[#dce5df] text-[#304b39] text-xs font-semibold px-4 py-2.5 disabled:opacity-50">
+              {loadingAccounts ? 'Loading accounts…' : 'Load Meta ad accounts'}
+            </button>
+          </div>
+          {metaAccounts.length > 0 && (
+            <div className="mt-3 flex flex-col md:flex-row gap-2">
+              <select value={selectedAccountId} onChange={(event) => setSelectedAccountId(event.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-[#dce5df] bg-white px-3 py-2 text-xs text-[#15221b]">
+                {metaAccounts.map((account) => (
+                  <option key={account.accountId} value={account.accountId}>
+                    {account.name} · {account.accountId}{account.currency ? ` · ${account.currency}` : ''}
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={saveMetaAccount} disabled={!selectedAccountId || savingAccount || !canManageIntegrations}
+                className="rounded-lg bg-[#16834b] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50">
+                {savingAccount ? 'Saving…' : 'Use this ad account'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {integrations.length === 0 ? (
         <EmptyState
