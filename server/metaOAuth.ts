@@ -58,6 +58,10 @@ export function registerMetaOAuthRoutes(
       const loginConfigId = requiredEnv('META_LOGIN_CONFIG_ID');
       const version = graphVersion();
       const callback = new URL(redirectUri);
+      const appOrigin = publicAppUrl();
+      if (callback.origin !== appOrigin.origin) {
+        return res.status(500).json({ error: 'Meta redirect URI must use the configured application origin.' });
+      }
       if (callback.protocol !== 'https:' && callback.hostname !== 'localhost') {
         return res.status(500).json({ error: 'Meta redirect URI must use HTTPS.' });
       }
@@ -224,7 +228,7 @@ export function registerMetaOAuthRoutes(
           category: 'advertising',
           status: 'needs_setup',
           account_label: `Meta user: ${String(me.name || me.id).slice(0, 120)} (select an ad account)`,
-          granted_scopes: REQUIRED_SCOPES,
+          granted_scopes: grantedScopes,
           token_expires_at: new Date(Date.now() + Number(longPayload.expires_in) * 1000).toISOString(),
           error_detail: null,
         }, { onConflict: 'organization_id,provider_key' })
