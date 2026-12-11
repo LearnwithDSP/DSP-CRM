@@ -78,7 +78,12 @@ interface AuthStatusInfo {
   adminClaimed: boolean;
   supabaseConfigured: boolean;
   aiConfigured: boolean;
-  demoUsers: { email: string; fullName: string; isPlatformSuperAdmin: boolean }[];
+  demoUsers: {
+    email: string;
+    fullName: string;
+    isPlatformSuperAdmin: boolean;
+    isPlatformAdmin?: boolean;
+  }[];
 }
 
 export interface UpgradePromptContext {

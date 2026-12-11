@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { PublicHomepage } from './modules/marketing/PublicHomepage';
@@ -36,6 +36,19 @@ import {
 } from './components/billing/ContextualUpgradeBanner';
 import { ModalShell } from './components/ui/DataPrimitives';
 
+type PublicView = 'home' | 'login' | 'register' | 'admin_login';
+
+function resolveInitialPublicView(): PublicView {
+  if (typeof window === 'undefined') return 'home';
+  const path = window.location.pathname.toLowerCase();
+  if (path.startsWith('/platform-admin')) return 'admin_login';
+  if (path.startsWith('/register') || path.startsWith('/signup')) return 'register';
+  if (path.startsWith('/login') || path.startsWith('/signin') || path.startsWith('/upgrade')) {
+    return 'login';
+  }
+  return 'home';
+}
+
 const DspSmartShell: React.FC = () => {
   const {
     user,
@@ -50,7 +63,46 @@ const DspSmartShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [quickActionOpen, setQuickActionOpen] = useState(false);
-  const [publicView, setPublicView] = useState<'home' | 'login' | 'register'>('home');
+  const [publicView, setPublicView] = useState<PublicView>(resolveInitialPublicView);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      setPublicView(resolveInitialPublicView());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setPublicView(resolveInitialPublicView());
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname.toLowerCase();
+      if (
+        currentSection !== 'platform_admin' &&
+        (path.startsWith('/login') ||
+          path.startsWith('/signin') ||
+          path.startsWith('/register') ||
+          path.startsWith('/signup'))
+      ) {
+        window.history.replaceState({}, '', currentSection === 'upgrade' ? '/upgrade' : '/');
+      }
+    }
+  }, [user, currentSection]);
+
+  const navigatePublic = (view: PublicView, targetPath: string) => {
+    window.scrollTo({ top: 0 });
+    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    if (view !== 'admin_login' && currentSection === 'platform_admin') {
+      setCurrentSection('dashboard');
+    }
+    setPublicView(view);
+  };
 
   if (loading) {
     return (
@@ -70,7 +122,7 @@ const DspSmartShell: React.FC = () => {
       <AuthScreen
         key="recovery"
         initialMode="login"
-        onBackToHome={() => setPublicView('home')}
+        onBackToHome={() => navigatePublic('home', '/')}
       />
     );
   }
@@ -79,14 +131,8 @@ const DspSmartShell: React.FC = () => {
     if (publicView === 'home') {
       return (
         <PublicHomepage
-          onLogin={() => {
-            window.scrollTo({ top: 0 });
-            setPublicView('login');
-          }}
-          onStartTrial={() => {
-            window.scrollTo({ top: 0 });
-            setPublicView('register');
-          }}
+          onLogin={() => navigatePublic('login', '/login')}
+          onStartTrial={() => navigatePublic('register', '/register')}
         />
       );
     }
@@ -94,7 +140,8 @@ const DspSmartShell: React.FC = () => {
       <AuthScreen
         key={publicView}
         initialMode={publicView === 'register' ? 'register' : 'login'}
-        onBackToHome={() => setPublicView('home')}
+        isPlatformAdminPortal={publicView === 'admin_login'}
+        onBackToHome={() => navigatePublic('home', '/')}
       />
     );
   }

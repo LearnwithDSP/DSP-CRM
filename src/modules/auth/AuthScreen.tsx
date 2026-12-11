@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   User,
   Mail,
@@ -14,12 +14,14 @@ import {
   Loader2,
   CheckCircle2,
   X,
+  ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { AnimatedAfricaGlobe } from '../../components/auth/AnimatedAfricaGlobe';
 
 interface AuthScreenProps {
   initialMode?: 'login' | 'register';
+  isPlatformAdminPortal?: boolean;
   onBackToHome?: () => void;
 }
 
@@ -45,6 +47,7 @@ function deriveOrganizationName(fullName: string, email: string): string {
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   initialMode = 'register',
+  isPlatformAdminPortal = false,
   onBackToHome,
 }) => {
   const {
@@ -59,10 +62,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   } = useApp();
 
   const needsAdminClaim = authStatus ? !authStatus.adminClaimed : false;
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(
+    isPlatformAdminPortal ? 'login' : initialMode
+  );
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
   const [resetSent, setResetSent] = useState(false);
   const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+
+  useEffect(() => {
+    if (isPlatformAdminPortal && mode === 'register') {
+      setMode('login');
+    }
+  }, [isPlatformAdminPortal, mode]);
 
   // First-run admin claim state
   const [adminName, setAdminName] = useState('Patrick Ezeji');
@@ -870,19 +881,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     )}
                   </button>
 
-                  <div className="pt-2 text-center text-xs text-[#9eb9a8]">
-                    Want a fresh SaaS trial workspace instead?{' '}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode('register');
-                        setErrorMsg(null);
-                      }}
-                      className="text-[#a4f53b] hover:text-[#c7ff78] font-semibold underline cursor-pointer"
-                    >
-                      Create Account
-                    </button>
-                  </div>
+                  {isPlatformAdminPortal ? (
+                    <div className="pt-2 text-center text-xs text-[#9eb9a8]">
+                      Restricted to authorised DSP SMART platform administrators.
+                    </div>
+                  ) : (
+                    <div className="pt-2 text-center text-xs text-[#9eb9a8]">
+                      Want a fresh SaaS trial workspace instead?{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('register');
+                          setErrorMsg(null);
+                        }}
+                        className="text-[#a4f53b] hover:text-[#c7ff78] font-semibold underline cursor-pointer"
+                      >
+                        Create Account
+                      </button>
+                    </div>
+                  )}
                 </form>
               ) : mode === 'forgot' ? (
                 <form onSubmit={handleRequestReset} className="relative z-10 space-y-4">
@@ -940,17 +957,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
                 </form>
               ) : (
-                /* Standard Sign In Mode */
+                /* Standard Sign In Mode (or Platform Admin Sign In Portal) */
                 <form onSubmit={handleLogin} className="relative z-10 space-y-4">
                   <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0c2d19] border border-[#2e6c3d] text-[12px] font-semibold text-[#d2ff7a]">
-                    <span>Workspace Sign In</span>
+                    {isPlatformAdminPortal && <ShieldCheck className="w-3.5 h-3.5 text-[#a4f53b]" />}
+                    <span>
+                      {isPlatformAdminPortal ? 'Platform Control Centre' : 'Workspace Sign In'}
+                    </span>
                   </div>
                   <div>
                     <h2 className="font-display text-2xl font-extrabold text-white m-0">
-                      Sign in to DSP SMART
+                      {isPlatformAdminPortal ? 'Super Admin Sign In' : 'Sign in to DSP SMART'}
                     </h2>
                     <p className="text-xs text-[#a7c2b0] mt-1">
-                      Access your authorized agency, publisher, or advertiser workspaces.
+                      {isPlatformAdminPortal
+                        ? 'Restricted to authorised DSP SMART administrators and DSP Academy platform personnel.'
+                        : 'Access your authorized agency, publisher, or advertiser workspaces.'}
                     </p>
                   </div>
 
@@ -962,7 +984,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-bold text-[#9fc0aa] mb-1">
-                      Work email
+                      {isPlatformAdminPortal ? 'Administrator email' : 'Work email'}
                     </label>
                     <div className="flex items-center gap-3 px-3.5 rounded-[10px] bg-[#0a2315]/85 border border-[#235235] focus-within:border-[#a4f53b] transition-colors">
                       <Mail className="w-4 h-4 text-[#80a38d] shrink-0" />
@@ -1018,25 +1040,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </div>
                   </div>
 
-                  {authStatus?.demoUsers && authStatus.demoUsers.length > 0 && (
-                    <div className="pt-1">
-                      <span className="text-[11px] text-[#8fad99] block mb-1.5">
-                        Configured workspace accounts:
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {authStatus.demoUsers.map((u) => (
-                          <button
-                            key={u.email}
-                            type="button"
-                            onClick={() => setEmail(u.email)}
-                            className="text-[11px] px-2.5 py-1 rounded-md bg-[#0c2918] hover:bg-[#143d25] border border-[#204f32] text-[#dcebe1] cursor-pointer transition-colors"
-                          >
-                            {u.fullName}
-                          </button>
-                        ))}
+                  {(() => {
+                    const visibleAccounts = (authStatus?.demoUsers || []).filter((u) =>
+                      isPlatformAdminPortal ? u.isPlatformAdmin || u.isPlatformSuperAdmin : true
+                    );
+                    if (visibleAccounts.length === 0) return null;
+                    return (
+                      <div className="pt-1">
+                        <span className="text-[11px] text-[#8fad99] block mb-1.5">
+                          {isPlatformAdminPortal
+                            ? 'Authorised platform administrator accounts:'
+                            : 'Configured workspace accounts:'}
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {visibleAccounts.map((u) => (
+                            <button
+                              key={u.email}
+                              type="button"
+                              onClick={() => setEmail(u.email)}
+                              className="text-[11px] px-2.5 py-1 rounded-md bg-[#0c2918] hover:bg-[#143d25] border border-[#204f32] text-[#dcebe1] cursor-pointer transition-colors"
+                            >
+                              {u.fullName}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   <button
                     type="submit"
@@ -1050,29 +1080,46 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       </>
                     ) : (
                       <>
-                        <span>Sign in</span>
+                        <span>
+                          {isPlatformAdminPortal ? 'Sign in to Control Centre' : 'Sign in'}
+                        </span>
                         <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
                       </>
                     )}
                   </button>
 
-                  <div className="mt-4 flex items-center gap-4 text-[13px] text-[#9eb9a8]">
-                    <span className="h-px flex-1 bg-[#173a24]" />
-                    <span>
-                      New to DSP SMART?{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('register');
-                          setErrorMsg(null);
-                        }}
-                        className="font-semibold text-[#a4f53b] hover:text-[#c7ff78] underline cursor-pointer"
-                      >
-                        Start Free Trial
-                      </button>
-                    </span>
-                    <span className="h-px flex-1 bg-[#173a24]" />
-                  </div>
+                  {isPlatformAdminPortal ? (
+                    <div className="mt-4 pt-2 border-t border-[#173a24] flex items-center justify-between gap-3 text-[12px] text-[#9eb9a8]">
+                      <span>Authorised DSP personnel only.</span>
+                      {onBackToHome && (
+                        <button
+                          type="button"
+                          onClick={onBackToHome}
+                          className="font-semibold text-[#a4f53b] hover:text-[#c7ff78] underline cursor-pointer shrink-0"
+                        >
+                          Return to homepage
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex items-center gap-4 text-[13px] text-[#9eb9a8]">
+                      <span className="h-px flex-1 bg-[#173a24]" />
+                      <span>
+                        New to DSP SMART?{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode('register');
+                            setErrorMsg(null);
+                          }}
+                          className="font-semibold text-[#a4f53b] hover:text-[#c7ff78] underline cursor-pointer"
+                        >
+                          Start Free Trial
+                        </button>
+                      </span>
+                      <span className="h-px flex-1 bg-[#173a24]" />
+                    </div>
+                  )}
                 </form>
               )}
             </div>

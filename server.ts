@@ -293,6 +293,7 @@ export function createApiApp(): express.Express {
         email: u.email,
         fullName: u.fullName,
         isPlatformSuperAdmin: u.isPlatformSuperAdmin,
+        isPlatformAdmin: isPlatformAdminUser(u.id, u.isPlatformSuperAdmin),
       })),
     });
   });
