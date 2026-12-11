@@ -151,7 +151,7 @@ export function registerMetaOAuthRoutes(
         avatarInitials: profile.avatar_initials || 'U',
         isPlatformSuperAdmin: Boolean(profile.is_platform_super_admin),
       };
-      const { canUserAccessOrganizationDb, getUserPermissionsForOrgDb } = await import('./supabaseRepo.ts');
+      const { canUserAccessOrganizationDb, getUserPermissionsForOrgDb, recordAuditLogDb } = await import('./supabaseRepo.ts');
       const allowed = await canUserAccessOrganizationDb(serviceDb, user, orgId, Boolean(profile.is_platform_super_admin));
       const permissions = allowed
         ? await getUserPermissionsForOrgDb(serviceDb, user, orgId, Boolean(profile.is_platform_super_admin))
@@ -252,6 +252,15 @@ export function registerMetaOAuthRoutes(
         return finish('error', 'secure_storage_failed');
       }
 
+      await recordAuditLogDb(serviceDb, {
+        organizationId: orgId,
+        actorUserId: userId,
+        actorName: user.fullName,
+        action: 'META_ADS_CONNECTED',
+        entityType: 'integration_connections',
+        entityId: connection.id,
+        details: 'Meta Marketing API authorisation completed; ad account selection pending.',
+      });
       return finish('connected');
     } catch (error) {
       console.error('Meta OAuth callback failed; error type:', error instanceof Error ? error.name : 'unknown');
@@ -345,6 +354,17 @@ export function registerMetaOAuthRoutes(
         error_detail: null,
       }).eq('id', connection.id).eq('organization_id', orgId);
       if (updateError) return res.status(500).json({ error: 'Unable to save the selected Meta ad account.' });
+      const actor = req.user as UserProfile;
+      const { recordAuditLogDb } = await import('./supabaseRepo.ts');
+      await recordAuditLogDb(serviceDb, {
+        organizationId: orgId,
+        actorUserId: actor.id,
+        actorName: actor.fullName,
+        action: 'META_AD_ACCOUNT_SELECTED',
+        entityType: 'integration_connections',
+        entityId: connection.id,
+        details: `Selected Meta ad account ${accountId} (${label}).`,
+      });
       return res.json({
         selected: true,
         account: { accountId, name: label, currency: account.currency || null, timezone: account.timezone_name || null },
