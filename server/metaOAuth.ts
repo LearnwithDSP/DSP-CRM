@@ -174,40 +174,80 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
   };
 }
 
+function resolveActiveHeaderOrgContext(req: any): { orgId: string; error?: string } {
+  if (
+    req.headers?.['x-organization-id'] !== undefined &&
+    typeof req.headers['x-organization-id'] !== 'string'
+  ) {
+    return { orgId: '', error: 'Invalid workspace header.' };
+  }
+  const ctxOrg = typeof req.organizationId === 'string' ? req.organizationId.trim() : '';
+  const headerOrg =
+    typeof req.headers?.['x-organization-id'] === 'string'
+      ? req.headers['x-organization-id'].trim()
+      : '';
+
+  if (ctxOrg && headerOrg && ctxOrg.toLowerCase() !== headerOrg.toLowerCase()) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+  return { orgId: ctxOrg || headerOrg };
+}
+
+function hasBodyOrganizationId(req: any): boolean {
+  return Boolean(
+    req.body &&
+      typeof req.body === 'object' &&
+      Object.prototype.hasOwnProperty.call(req.body, 'organizationId') &&
+      req.body.organizationId !== undefined
+  );
+}
+
 function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: string } {
+  if (hasBodyOrganizationId(req)) {
+    return { orgId: '', error: 'Workspace context must not be provided in the request body.' };
+  }
   if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
     return { orgId: '', error: 'Select a valid workspace.' };
   }
-  if (req.headers?.['x-organization-id'] !== undefined && typeof req.headers['x-organization-id'] !== 'string') {
-    return { orgId: '', error: 'Invalid workspace header.' };
+  const { orgId: headerOrg, error: headerError } = resolveActiveHeaderOrgContext(req);
+  if (headerError) {
+    return { orgId: '', error: headerError };
   }
-  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
-  const rawHeader =
-    typeof req.organizationId === 'string'
-      ? req.organizationId.trim()
-      : typeof req.headers?.['x-organization-id'] === 'string'
-      ? req.headers['x-organization-id'].trim()
-      : '';
-  const headerOrg = rawHeader && rawHeader !== 'org-dsp' ? rawHeader : '';
 
+  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
   if (queryOrg && headerOrg && queryOrg.toLowerCase() !== headerOrg.toLowerCase()) {
     return { orgId: '', error: 'Workspace context mismatch.' };
   }
-  const orgId = queryOrg || headerOrg;
-  if (!orgId || orgId === 'all' || !UUID_REGEX.test(orgId)) {
+
+  const orgId = headerOrg || queryOrg;
+  if (!orgId || orgId === 'all' || orgId === 'org-dsp' || !UUID_REGEX.test(orgId)) {
     return { orgId: '', error: 'Select a valid workspace before continuing.' };
   }
   return { orgId };
 }
 
-function resolveTrustedOrgId(req: any): string {
-  if (typeof req.organizationId === 'string' && req.organizationId.trim()) {
-    return req.organizationId.trim();
+function resolveTrustedOrgIdForAccountSelect(req: any): { orgId: string; error?: string } {
+  if (hasBodyOrganizationId(req)) {
+    return {
+      orgId: '',
+      error: 'Workspace organizationId must come from active workspace context, not the request body.',
+    };
   }
-  if (typeof req.headers?.['x-organization-id'] === 'string') {
-    return req.headers['x-organization-id'].trim();
+  if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
+    return { orgId: '', error: 'Workspace context mismatch.' };
   }
-  return '';
+  const { orgId: headerOrg, error: headerError } = resolveActiveHeaderOrgContext(req);
+  if (headerError) {
+    return { orgId: '', error: headerError };
+  }
+  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
+  if (queryOrg && (!headerOrg || queryOrg.toLowerCase() !== headerOrg.toLowerCase())) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+  if (!headerOrg || headerOrg === 'all' || headerOrg === 'org-dsp' || !UUID_REGEX.test(headerOrg)) {
+    return { orgId: '', error: 'Select a valid workspace.' };
+  }
+  return { orgId: headerOrg };
 }
 
 async function safeFetchJson<T>(
@@ -618,12 +658,12 @@ export function registerMetaOAuthRoutes(
       if (!hasValidServiceRole(serviceDb)) {
         return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
       }
-      // Resolve exclusively from trusted active organization context / header; never trust req.body.organizationId.
-      const orgId = resolveTrustedOrgId(req);
-      const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
-      if (!orgId || orgId === 'all' || orgId === 'org-dsp' || !UUID_REGEX.test(orgId)) {
-        return res.status(400).json({ error: 'Select a valid workspace.' });
+      // Resolve exclusively from trusted active organization context / header; reject body-supplied or mismatched org IDs.
+      const { orgId, error: orgError } = resolveTrustedOrgIdForAccountSelect(req);
+      if (orgError) {
+        return res.status(400).json({ error: orgError });
       }
+      const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
       if (!/^\d{5,30}$/.test(accountId)) {
         return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
       }

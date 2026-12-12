@@ -628,7 +628,7 @@ test('Missing or invalid Meta environment variables fail safely without exposing
   }
 });
 
-test('Authorization, permissions, and organization isolation (including ignoring req.body.organizationId)', async () => {
+test('Authorization, permissions, and organization isolation (including rejecting req.body.organizationId)', async () => {
   setValidMetaEnv();
   const harness = makeTestHarness({ fetchImpl: createMetaGraphFetchMock() });
   const baseUrl = await harness.start();
@@ -649,11 +649,21 @@ test('Authorization, permissions, and organization isolation (including ignoring
     });
     assert.equal(outsiderStart.status, 403);
 
-    // Mismatched query vs header org -> 400
+    // Mismatched query vs header org -> 400 on oauth/start and ad-accounts
     const mismatchStart = await fetch(`${baseUrl}/api/integrations/meta/oauth/start?organizationId=${ORG_B}`, {
       headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
     });
     assert.equal(mismatchStart.status, 400);
+
+    const mismatchAccounts = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_B}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(mismatchAccounts.status, 400);
+
+    const placeholderMismatch = await fetch(`${baseUrl}/api/integrations/meta/oauth/start?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': 'org-dsp' },
+    });
+    assert.equal(placeholderMismatch.status, 400);
 
     // Select without X-Organization-Id header, even if req.body.organizationId is provided -> 400
     const missingHeaderSelect = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
@@ -666,17 +676,46 @@ test('Authorization, permissions, and organization isolation (including ignoring
     });
     assert.equal(missingHeaderSelect.status, 400);
 
-    // Select with invalid/all org header -> 400
-    const allOrgSelect = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
+    // Select with matching X-Organization-Id AND body.organizationId -> 400 (body-supplied org IDs rejected)
+    const bodyOrgSelect = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer test-user-${USER_ADMIN}`,
-        'X-Organization-Id': 'all',
+        'X-Organization-Id': ORG_A,
       },
       body: JSON.stringify({ accountId: '100200300400', organizationId: ORG_A }),
     });
-    assert.equal(allOrgSelect.status, 400);
+    assert.equal(bodyOrgSelect.status, 400);
+
+    // Select with query mismatch -> 400
+    const queryMismatchSelect = await fetch(
+      `${baseUrl}/api/integrations/meta/ad-accounts/select?organizationId=${ORG_B}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer test-user-${USER_ADMIN}`,
+          'X-Organization-Id': ORG_A,
+        },
+        body: JSON.stringify({ accountId: '100200300400' }),
+      }
+    );
+    assert.equal(queryMismatchSelect.status, 400);
+
+    // Select with invalid/all/org-dsp org header -> 400
+    for (const badOrg of ['all', 'org-dsp', 'not-a-uuid']) {
+      const badOrgSelect = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer test-user-${USER_ADMIN}`,
+          'X-Organization-Id': badOrg,
+        },
+        body: JSON.stringify({ accountId: '100200300400' }),
+      });
+      assert.equal(badOrgSelect.status, 400);
+    }
   } finally {
     await harness.stop();
   }
@@ -763,9 +802,8 @@ test('Full Meta OAuth lifecycle: state hashing, one-time consumption, expiry, Va
       },
     ]);
 
-    // 6. Attempt select using body organizationId pointing to ORG_B while X-Organization-Id is ORG_A
-    // Must resolve ORG_A exclusively and persist selection on ORG_A's connection
-    const selectRes = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
+    // 6. Reject select when body includes organizationId pointing to ORG_B while X-Organization-Id is ORG_A
+    const rejectedSelect = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -773,6 +811,19 @@ test('Full Meta OAuth lifecycle: state hashing, one-time consumption, expiry, Va
         'X-Organization-Id': ORG_A,
       },
       body: JSON.stringify({ accountId: '100200300400', organizationId: ORG_B }),
+    });
+    assert.equal(rejectedSelect.status, 400);
+    assert.equal(conn.external_account_id, null);
+
+    // 6b. Select using trusted X-Organization-Id header ONLY persists selection on ORG_A's connection
+    const selectRes = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer test-user-${USER_ADMIN}`,
+        'X-Organization-Id': ORG_A,
+      },
+      body: JSON.stringify({ accountId: '100200300400' }),
     });
     assert.equal(selectRes.status, 200);
     const selectText = await selectRes.text();

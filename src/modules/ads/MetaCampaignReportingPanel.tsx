@@ -302,6 +302,7 @@ export const MetaCampaignReportingPanel: React.FC = () => {
                 {report?.adAccount.name || metaIntegration.accountLabel || 'Meta Ad Account'}
               </h3>
               <StatusLabel label="Read-only live report" tone="success" />
+              {report?.isTruncated && <StatusLabel label="Partial report" tone="warning" />}
               {currency && <StatusLabel label={currency} tone="neutral" />}
             </div>
             <p className="text-[11px] text-[#718078] mt-1 mb-0">
@@ -451,6 +452,29 @@ export const MetaCampaignReportingPanel: React.FC = () => {
       {/* Loaded Report Content */}
       {report && (
         <>
+          {report.isTruncated && (
+            <div
+              role="alert"
+              className="bg-[#fffbeb] border border-[#f5d08a] rounded-[13px] p-4 flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 text-[#b45309] shrink-0 mt-0.5" />
+              <div>
+                <p className="text-xs font-bold text-[#92400e] m-0">
+                  Partial report: additional Meta pages were not loaded
+                </p>
+                <p className="text-xs text-[#78350f] mt-0.5 mb-0">
+                  Meta returned more than {report.pagination.maxPages} pages of{' '}
+                  {report.pagination.campaignsTruncated && report.pagination.insightsTruncated
+                    ? 'campaigns and insights'
+                    : report.pagination.campaignsTruncated
+                    ? 'campaigns'
+                    : 'campaign insights'}
+                  . Displayed campaign rows and summary totals reflect only the retrieved pages and are incomplete. Narrow your date range to reduce volume.
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <StatCard
               label="Total ad spend"
@@ -475,9 +499,9 @@ export const MetaCampaignReportingPanel: React.FC = () => {
               icon={<Eye className="w-4 h-4" />}
             />
             <StatCard
-              label="Total reach"
+              label={report.summary.reachLabel || 'Aggregated campaign reach'}
               value={formatInteger(report.summary.totalReach)}
-              detail="Campaign reach total"
+              detail="Sum across campaigns (may include overlap)"
               icon={<Users className="w-4 h-4" />}
             />
             <StatCard

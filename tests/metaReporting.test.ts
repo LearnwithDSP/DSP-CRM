@@ -4,8 +4,11 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { createApiApp } from '../server.ts';
 import {
+  MAX_GRAPH_PAGES,
   extractMetaConversionMetrics,
   metaBudgetToMajor,
   resolveMetaDateRange,
@@ -404,6 +407,16 @@ test('Successful Meta campaign & insights retrieval computes totals and handles 
     assert.equal(data.summary.totalSpend, 15000.5);
     assert.equal(data.summary.totalImpressions, 30000);
     assert.equal(data.summary.totalReach, 22700);
+    assert.equal(data.summary.reachScope, 'aggregated_campaign_reach');
+    assert.equal(data.summary.reachLabel, 'Aggregated campaign reach');
+    assert.equal(data.isTruncated, false);
+    assert.deepEqual(data.pagination, {
+      maxPages: MAX_GRAPH_PAGES,
+      campaignsPagesFetched: 1,
+      insightsPagesFetched: 1,
+      campaignsTruncated: false,
+      insightsTruncated: false,
+    });
     assert.equal(data.summary.totalClicks, 600);
     assert.equal(data.summary.totalLinkClicks, 380);
     assert.equal(data.summary.averageCtr, 2);
@@ -557,6 +570,14 @@ test('Pagination follows paging.next across multiple pages and blocks untrusted 
     assert.equal(data.summary.totalSpend, 25);
     assert.equal(data.summary.totalImpressions, 2500);
     assert.equal(data.summary.totalClicks, 50);
+    assert.equal(data.isTruncated, false);
+    assert.deepEqual(data.pagination, {
+      maxPages: MAX_GRAPH_PAGES,
+      campaignsPagesFetched: 2,
+      insightsPagesFetched: 2,
+      campaignsTruncated: false,
+      insightsTruncated: false,
+    });
   } finally {
     await harness.stop();
   }
@@ -788,9 +809,227 @@ test('Organisation isolation and permission enforcement block unauthorized and c
       },
     });
     assert.equal(allScope.status, 400);
+
+    // Header/query organisation mismatch -> 400
+    const mismatchRes = await fetch(
+      `${baseUrl}/api/integrations/meta/campaigns?organizationId=${ORG_OTHER}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_ANALYST}`,
+          'X-Organization-Id': ORG_VISION,
+        },
+      }
+    );
+    assert.equal(mismatchRes.status, 400);
+
+    const crossHeaderMismatch = await fetch(
+      `${baseUrl}/api/integrations/meta/campaigns?organizationId=${ORG_VISION}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_OTHER_ORG}`,
+          'X-Organization-Id': ORG_OTHER,
+        },
+      }
+    );
+    assert.equal(crossHeaderMismatch.status, 400);
   } finally {
     await harness.stop();
   }
+});
+
+test('Pagination exceeding 20 pages sets explicit isTruncated state and pagination metadata', async () => {
+  setReportingEnv();
+  const makePagedFetch = (truncateCampaigns: boolean, truncateInsights: boolean): typeof fetch =>
+    (async (input: any) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString());
+      if (url.pathname.endsWith(`/act_${VISION_AD_ACCOUNT_ID}`)) {
+        return new Response(JSON.stringify({ id: `act_${VISION_AD_ACCOUNT_ID}`, currency: 'USD' }));
+      }
+      if (url.pathname.endsWith('/campaigns')) {
+        const pageNum = Number(url.searchParams.get('after') || '1');
+        const hasNext = truncateCampaigns ? pageNum <= MAX_GRAPH_PAGES : false;
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: `cmp_${pageNum}`,
+                name: `Campaign Page ${pageNum}`,
+                effective_status: 'ACTIVE',
+              },
+            ],
+            ...(hasNext
+              ? {
+                  paging: {
+                    next: `https://graph.facebook.com/v21.0/act_${VISION_AD_ACCOUNT_ID}/campaigns?after=${pageNum + 1}`,
+                  },
+                }
+              : {}),
+          })
+        );
+      }
+      if (url.pathname.endsWith('/insights')) {
+        const pageNum = Number(url.searchParams.get('after') || '1');
+        const hasNext = truncateInsights ? pageNum <= MAX_GRAPH_PAGES : false;
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                campaign_id: `cmp_${pageNum}`,
+                spend: '10.00',
+                impressions: '100',
+                reach: '80',
+                clicks: '5',
+              },
+            ],
+            ...(hasNext
+              ? {
+                  paging: {
+                    next: `https://graph.facebook.com/v21.0/act_${VISION_AD_ACCOUNT_ID}/insights?after=${pageNum + 1}`,
+                  },
+                }
+              : {}),
+          })
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+  const hCampaignsTrunc = makeReportingHarness({ fetchImpl: makePagedFetch(true, false) });
+  const uCampaignsTrunc = await hCampaignsTrunc.start();
+  try {
+    const res = await fetch(`${uCampaignsTrunc}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ANALYST}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as MetaReportingResponse;
+    assert.equal(data.isTruncated, true);
+    assert.equal(data.campaigns.length, MAX_GRAPH_PAGES);
+    assert.deepEqual(data.pagination, {
+      maxPages: MAX_GRAPH_PAGES,
+      campaignsPagesFetched: MAX_GRAPH_PAGES,
+      insightsPagesFetched: 1,
+      campaignsTruncated: true,
+      insightsTruncated: false,
+    });
+  } finally {
+    await hCampaignsTrunc.stop();
+  }
+
+  const hInsightsTrunc = makeReportingHarness({ fetchImpl: makePagedFetch(false, true) });
+  const uInsightsTrunc = await hInsightsTrunc.start();
+  try {
+    const res = await fetch(`${uInsightsTrunc}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ANALYST}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as MetaReportingResponse;
+    assert.equal(data.isTruncated, true);
+    assert.deepEqual(data.pagination, {
+      maxPages: MAX_GRAPH_PAGES,
+      campaignsPagesFetched: 1,
+      insightsPagesFetched: MAX_GRAPH_PAGES,
+      campaignsTruncated: false,
+      insightsTruncated: true,
+    });
+  } finally {
+    await hInsightsTrunc.stop();
+  }
+});
+
+test('Reporting permissions enforce active-organisation membership for integrations.read, ads.read, and reports.read', async () => {
+  setReportingEnv();
+  const okFetch = (async (input: any) => {
+    const url = new URL(typeof input === 'string' ? input : input.toString());
+    if (url.pathname.endsWith(`/act_${VISION_AD_ACCOUNT_ID}`)) {
+      return new Response(JSON.stringify({ id: `act_${VISION_AD_ACCOUNT_ID}`, currency: 'USD' }));
+    }
+    return new Response(JSON.stringify({ data: [] }));
+  }) as typeof fetch;
+
+  const harness = makeReportingHarness({ fetchImpl: okFetch });
+  const users = harness.serviceDb.__state.users;
+  const userIntRead = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const userAdsRead = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const userRepRead = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const userMultiOrgRestricted = '12121212-1212-4121-8121-121212121212';
+
+  users.set(userIntRead, {
+    id: userIntRead,
+    fullName: 'Integration Reader',
+    email: 'int@vision.test',
+    orgs: { [ORG_VISION]: ['integrations.read'] },
+  });
+  users.set(userAdsRead, {
+    id: userAdsRead,
+    fullName: 'Ads Reader',
+    email: 'ads@vision.test',
+    orgs: { [ORG_VISION]: ['ads.read'] },
+  });
+  users.set(userRepRead, {
+    id: userRepRead,
+    fullName: 'Reports Reader',
+    email: 'rep@vision.test',
+    orgs: { [ORG_VISION]: ['reports.read'] },
+  });
+  users.set(userMultiOrgRestricted, {
+    id: userMultiOrgRestricted,
+    fullName: 'Admin In Other Only',
+    email: 'multi@vision.test',
+    orgs: {
+      [ORG_OTHER]: ['*'],
+      [ORG_VISION]: ['crm.read'],
+    },
+  });
+
+  const baseUrl = await harness.start();
+  try {
+    for (const uid of [userIntRead, userAdsRead, userRepRead]) {
+      const okRes = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+        headers: {
+          Authorization: `Bearer test-user-${uid}`,
+          'X-Organization-Id': ORG_VISION,
+        },
+      });
+      assert.equal(okRes.status, 200);
+    }
+
+    // Admin in ORG_OTHER lacking reporting permissions in active ORG_VISION -> 403
+    const deniedVision = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${userMultiOrgRestricted}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+    });
+    assert.equal(deniedVision.status, 403);
+
+    // User with integrations.read in ORG_VISION cannot access ORG_OTHER -> 403
+    const crossTenant = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${userIntRead}`,
+        'X-Organization-Id': ORG_OTHER,
+      },
+    });
+    assert.equal(crossTenant.status, 403);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test('Reporting panel renders Aggregated campaign reach label and explicit partial-report warning', () => {
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/modules/ads/MetaCampaignReportingPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(panelSource.includes('Aggregated campaign reach'));
+  assert.ok(!panelSource.includes('label="Total reach"'));
+  assert.ok(panelSource.includes('report.isTruncated'));
+  assert.ok(panelSource.includes('Partial report'));
 });
 
 test('Pure helper validation for budget conversion, conversion deduplication, and date range parsing', () => {

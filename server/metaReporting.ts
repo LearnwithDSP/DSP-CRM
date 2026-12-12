@@ -57,7 +57,7 @@ const ZERO_DECIMAL_CURRENCIES = new Set([
   'XOF',
   'XPF',
 ]);
-const MAX_GRAPH_PAGES = 20;
+export const MAX_GRAPH_PAGES = 20;
 const REPORTING_PERMISSIONS = ['integrations.read', 'ads.read', 'reports.read'];
 
 class MetaReportingConfigError extends Error {
@@ -146,6 +146,14 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
 }
 
 function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: string } {
+  if (
+    req.body &&
+    typeof req.body === 'object' &&
+    Object.prototype.hasOwnProperty.call(req.body, 'organizationId') &&
+    req.body.organizationId !== undefined
+  ) {
+    return { orgId: '', error: 'Workspace context must not be provided in the request body.' };
+  }
   if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
     return { orgId: '', error: 'Select a valid workspace.' };
   }
@@ -155,20 +163,22 @@ function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: strin
   ) {
     return { orgId: '', error: 'Invalid workspace header.' };
   }
-  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
+  const ctxOrg = typeof req.organizationId === 'string' ? req.organizationId.trim() : '';
   const rawHeader =
-    typeof req.organizationId === 'string'
-      ? req.organizationId.trim()
-      : typeof req.headers?.['x-organization-id'] === 'string'
+    typeof req.headers?.['x-organization-id'] === 'string'
       ? req.headers['x-organization-id'].trim()
       : '';
-  const headerOrg = rawHeader && rawHeader !== 'org-dsp' ? rawHeader : '';
+  if (ctxOrg && rawHeader && ctxOrg.toLowerCase() !== rawHeader.toLowerCase()) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+  const headerOrg = ctxOrg || rawHeader;
+  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
 
   if (queryOrg && headerOrg && queryOrg.toLowerCase() !== headerOrg.toLowerCase()) {
     return { orgId: '', error: 'Workspace context mismatch.' };
   }
   const orgId = headerOrg || queryOrg;
-  if (!orgId || orgId === 'all' || !UUID_REGEX.test(orgId)) {
+  if (!orgId || orgId === 'all' || orgId === 'org-dsp' || !UUID_REGEX.test(orgId)) {
     return { orgId: '', error: 'Select a valid workspace to view Meta Ads reporting.' };
   }
   return { orgId };
@@ -403,21 +413,29 @@ async function fetchMetaGraphJson<T>(
   return payload as T;
 }
 
+interface PaginatedMetaResult<T> {
+  items: T[];
+  pagesFetched: number;
+  isTruncated: boolean;
+}
+
 async function fetchAllMetaPages<T>(
   fetchFn: typeof fetch,
   initialUrl: URL,
   accessToken: string,
   appSecretProof: string,
   label: string
-): Promise<T[]> {
+): Promise<PaginatedMetaResult<T>> {
   const results: T[] = [];
   let nextUrl: URL | null = initialUrl;
+  let pagesFetched = 0;
 
   for (let page = 0; page < MAX_GRAPH_PAGES && nextUrl; page += 1) {
     const payload = await fetchMetaGraphJson<{
       data?: T[];
       paging?: { next?: string };
     }>(fetchFn, nextUrl, `${label}_page_${page + 1}`);
+    pagesFetched += 1;
 
     if (Array.isArray(payload.data)) {
       results.push(...payload.data);
@@ -454,7 +472,11 @@ async function fetchAllMetaPages<T>(
     }
   }
 
-  return results;
+  return {
+    items: results,
+    pagesFetched,
+    isTruncated: nextUrl !== null,
+  };
 }
 
 interface RawMetaCampaignRow {
@@ -504,6 +526,8 @@ export function buildMetaReportingSummary(
       totalSpend: 0,
       totalImpressions: 0,
       totalReach: 0,
+      reachScope: 'aggregated_campaign_reach',
+      reachLabel: 'Aggregated campaign reach',
       totalClicks: 0,
       totalLinkClicks: null,
       averageCtr: null,
@@ -541,6 +565,8 @@ export function buildMetaReportingSummary(
     totalSpend: totalSpend !== null ? Number(totalSpend.toFixed(2)) : 0,
     totalImpressions: totalImpressions !== null ? Math.round(totalImpressions) : 0,
     totalReach: totalReach !== null ? Math.round(totalReach) : 0,
+    reachScope: 'aggregated_campaign_reach',
+    reachLabel: 'Aggregated campaign reach',
     totalClicks: totalClicks !== null ? Math.round(totalClicks) : 0,
     totalLinkClicks: totalLinkClicks !== null ? Math.round(totalLinkClicks) : null,
     averageCtr,
@@ -696,13 +722,14 @@ export function registerMetaReportingRoutes(
         campaignsUrl.searchParams.set('access_token', accessToken);
         campaignsUrl.searchParams.set('appsecret_proof', appSecretProof);
 
-        const rawCampaigns = await fetchAllMetaPages<RawMetaCampaignRow>(
+        const campaignsPage = await fetchAllMetaPages<RawMetaCampaignRow>(
           fetchImpl,
           campaignsUrl,
           accessToken,
           appSecretProof,
           'campaigns'
         );
+        const rawCampaigns = campaignsPage.items;
 
         // 3. Fetch paginated campaign-level insights for the requested date filter
         const insightsUrl = new URL(
@@ -725,13 +752,14 @@ export function registerMetaReportingRoutes(
         insightsUrl.searchParams.set('access_token', accessToken);
         insightsUrl.searchParams.set('appsecret_proof', appSecretProof);
 
-        const rawInsights = await fetchAllMetaPages<RawMetaInsightRow>(
+        const insightsPage = await fetchAllMetaPages<RawMetaInsightRow>(
           fetchImpl,
           insightsUrl,
           accessToken,
           appSecretProof,
           'insights'
         );
+        const rawInsights = insightsPage.items;
 
         const insightsByCampaignId = new Map<string, RawMetaInsightRow>();
         for (const row of rawInsights) {
@@ -810,6 +838,7 @@ export function registerMetaReportingRoutes(
           // Non-fatal timestamp update failure
         }
 
+        const isTruncated = campaignsPage.isTruncated || insightsPage.isTruncated;
         const responseBody: MetaReportingResponse = {
           organizationId: orgId,
           adAccount: {
@@ -825,6 +854,14 @@ export function registerMetaReportingRoutes(
           },
           summary: buildMetaReportingSummary(combinedCampaigns),
           campaigns: combinedCampaigns,
+          isTruncated,
+          pagination: {
+            maxPages: MAX_GRAPH_PAGES,
+            campaignsPagesFetched: campaignsPage.pagesFetched,
+            insightsPagesFetched: insightsPage.pagesFetched,
+            campaignsTruncated: campaignsPage.isTruncated,
+            insightsTruncated: insightsPage.isTruncated,
+          },
           fetchedAt: nowIso,
         };
 

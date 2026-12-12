@@ -251,6 +251,8 @@ export interface MetaReportingSummary {
   totalSpend: number | null;
   totalImpressions: number | null;
   totalReach: number | null;
+  reachScope: 'aggregated_campaign_reach';
+  reachLabel: string;
   totalClicks: number | null;
   totalLinkClicks: number | null;
   averageCtr: number | null;
@@ -258,6 +260,14 @@ export interface MetaReportingSummary {
   averageCpm: number | null;
   totalConversions: number | null;
   totalConversionValue: number | null;
+}
+
+export interface MetaReportingPagination {
+  maxPages: number;
+  campaignsPagesFetched: number;
+  insightsPagesFetched: number;
+  campaignsTruncated: boolean;
+  insightsTruncated: boolean;
 }
 
 export interface MetaReportingResponse {
@@ -275,6 +285,8 @@ export interface MetaReportingResponse {
   };
   summary: MetaReportingSummary;
   campaigns: MetaCampaignReportItem[];
+  isTruncated: boolean;
+  pagination: MetaReportingPagination;
   fetchedAt: string;
 }
 
