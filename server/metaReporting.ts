@@ -145,7 +145,7 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
   };
 }
 
-function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: string } {
+function resolveTrustedActiveWorkspaceOrgId(req: any): { orgId: string; error?: string } {
   if (
     req.body &&
     typeof req.body === 'object' &&
@@ -154,8 +154,8 @@ function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: strin
   ) {
     return { orgId: '', error: 'Workspace context must not be provided in the request body.' };
   }
-  if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
-    return { orgId: '', error: 'Select a valid workspace.' };
+  if (req.organizationId !== undefined && typeof req.organizationId !== 'string') {
+    return { orgId: '', error: 'Invalid workspace context.' };
   }
   if (
     req.headers?.['x-organization-id'] !== undefined &&
@@ -163,25 +163,38 @@ function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: strin
   ) {
     return { orgId: '', error: 'Invalid workspace header.' };
   }
-  const ctxOrg = typeof req.organizationId === 'string' ? req.organizationId.trim() : '';
-  const rawHeader =
-    typeof req.headers?.['x-organization-id'] === 'string'
-      ? req.headers['x-organization-id'].trim()
-      : '';
-  if (ctxOrg && rawHeader && ctxOrg.toLowerCase() !== rawHeader.toLowerCase()) {
-    return { orgId: '', error: 'Workspace context mismatch.' };
+  if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
+    return { orgId: '', error: 'Invalid workspace query parameter.' };
   }
-  const headerOrg = ctxOrg || rawHeader;
-  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
 
-  if (queryOrg && headerOrg && queryOrg.toLowerCase() !== headerOrg.toLowerCase()) {
-    return { orgId: '', error: 'Workspace context mismatch.' };
-  }
-  const orgId = headerOrg || queryOrg;
-  if (!orgId || orgId === 'all' || orgId === 'org-dsp' || !UUID_REGEX.test(orgId)) {
+  const hasCtx = req.organizationId !== undefined;
+  const hasHeader = req.headers?.['x-organization-id'] !== undefined;
+  const ctxOrg = hasCtx ? req.organizationId.trim() : '';
+  const headerOrg = hasHeader ? req.headers['x-organization-id'].trim() : '';
+
+  if (hasCtx && !ctxOrg) {
     return { orgId: '', error: 'Select a valid workspace to view Meta Ads reporting.' };
   }
-  return { orgId };
+  if (hasHeader && !headerOrg) {
+    return { orgId: '', error: 'Select a valid workspace to view Meta Ads reporting.' };
+  }
+  if (ctxOrg && headerOrg && ctxOrg.toLowerCase() !== headerOrg.toLowerCase()) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+
+  const activeOrg = ctxOrg || headerOrg;
+  if (!activeOrg || activeOrg === 'all' || activeOrg === 'org-dsp' || !UUID_REGEX.test(activeOrg)) {
+    return { orgId: '', error: 'Select a valid workspace to view Meta Ads reporting.' };
+  }
+
+  if (req.query?.organizationId !== undefined) {
+    const queryOrg = req.query.organizationId.trim();
+    if (!queryOrg || queryOrg.toLowerCase() !== activeOrg.toLowerCase()) {
+      return { orgId: '', error: 'Workspace context mismatch.' };
+    }
+  }
+
+  return { orgId: activeOrg };
 }
 
 function isValidCalendarDate(dateStr: string): boolean {
@@ -618,7 +631,7 @@ export function registerMetaReportingRoutes(
         return res.status(401).json({ error: 'Authentication required.' });
       }
 
-      const { orgId, error: orgError } = resolveOrgIdFromQueryOrHeader(req);
+      const { orgId, error: orgError } = resolveTrustedActiveWorkspaceOrgId(req);
       if (orgError) {
         return res.status(400).json({ error: orgError });
       }

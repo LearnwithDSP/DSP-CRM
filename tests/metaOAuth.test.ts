@@ -377,6 +377,9 @@ function makeTestHarness(overrides: {
       avatarInitials: record.avatar_initials,
       isPlatformSuperAdmin: record.is_platform_super_admin,
     } satisfies UserProfile;
+    if (typeof req.headers['x-test-req-org-id'] === 'string') {
+      req.organizationId = req.headers['x-test-req-org-id'];
+    }
     next();
   };
 
@@ -716,6 +719,100 @@ test('Authorization, permissions, and organization isolation (including rejectin
       });
       assert.equal(badOrgSelect.status, 400);
     }
+
+    // Query-only ?organizationId=<uuid> without trusted header/context -> 400 on oauth/start, ad-accounts, and select
+    const queryOnlyStart = await fetch(`${baseUrl}/api/integrations/meta/oauth/start?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}` },
+    });
+    assert.equal(queryOnlyStart.status, 400);
+
+    const queryOnlyAccounts = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}` },
+    });
+    assert.equal(queryOnlyAccounts.status, 400);
+
+    const queryOnlySelect = await fetch(
+      `${baseUrl}/api/integrations/meta/ad-accounts/select?organizationId=${ORG_A}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer test-user-${USER_ADMIN}`,
+        },
+        body: JSON.stringify({ accountId: '100200300400' }),
+      }
+    );
+    assert.equal(queryOnlySelect.status, 400);
+
+    // Missing both header/context and query -> 400 on oauth/start, ad-accounts, and select
+    const missingStart = await fetch(`${baseUrl}/api/integrations/meta/oauth/start`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}` },
+    });
+    assert.equal(missingStart.status, 400);
+
+    const missingAccounts = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}` },
+    });
+    assert.equal(missingAccounts.status, 400);
+
+    // req.organizationId context vs X-Organization-Id mismatch -> 400 across all Meta OAuth routes
+    for (const [pathUrl, method] of [
+      [`/api/integrations/meta/oauth/start`, 'GET'],
+      [`/api/integrations/meta/ad-accounts`, 'GET'],
+      [`/api/integrations/meta/ad-accounts/select`, 'POST'],
+    ] as const) {
+      const ctxMismatch = await fetch(`${baseUrl}${pathUrl}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer test-user-${USER_ADMIN}`,
+          'x-test-req-org-id': ORG_A,
+          'X-Organization-Id': ORG_B,
+        },
+        ...(method === 'POST' ? { body: JSON.stringify({ accountId: '100200300400' }) } : {}),
+      });
+      assert.equal(ctxMismatch.status, 400);
+
+      for (const badOrg of ['all', 'org-dsp', 'not-a-uuid', '']) {
+        const badHeader = await fetch(`${baseUrl}${pathUrl}`, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer test-user-${USER_ADMIN}`,
+            'X-Organization-Id': badOrg,
+          },
+          ...(method === 'POST' ? { body: JSON.stringify({ accountId: '100200300400' }) } : {}),
+        });
+        assert.equal(badHeader.status, 400);
+      }
+    }
+
+    // Trusted req.organizationId context alone succeeds on oauth/start (200) and matching context + header succeeds
+    const ctxOnlyStart = await fetch(`${baseUrl}/api/integrations/meta/oauth/start`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ADMIN}`,
+        'x-test-req-org-id': ORG_A,
+      },
+    });
+    assert.equal(ctxOnlyStart.status, 200);
+
+    const matchingAllStart = await fetch(`${baseUrl}/api/integrations/meta/oauth/start?organizationId=${ORG_A}`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ADMIN}`,
+        'x-test-req-org-id': ORG_A,
+        'X-Organization-Id': ORG_A,
+      },
+    });
+    assert.equal(matchingAllStart.status, 200);
+
+    // Header-only (without query param) succeeds on oauth/start -> 200
+    const headerOnlyStart = await fetch(`${baseUrl}/api/integrations/meta/oauth/start`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ADMIN}`,
+        'X-Organization-Id': ORG_A,
+      },
+    });
+    assert.equal(headerOnlyStart.status, 200);
   } finally {
     await harness.stop();
   }

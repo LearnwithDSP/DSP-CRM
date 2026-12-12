@@ -188,6 +188,9 @@ function makeReportingHarness(options: {
       avatarInitials: 'VA',
       isPlatformSuperAdmin: false,
     } satisfies UserProfile;
+    if (typeof req.headers['x-test-req-org-id'] === 'string') {
+      req.organizationId = req.headers['x-test-req-org-id'];
+    }
     next();
   };
 
@@ -832,6 +835,106 @@ test('Organisation isolation and permission enforcement block unauthorized and c
       }
     );
     assert.equal(crossHeaderMismatch.status, 400);
+
+    // Query-only ?organizationId=<uuid> without trusted active workspace context -> 400
+    const queryOnly = await fetch(
+      `${baseUrl}/api/integrations/meta/campaigns?organizationId=${ORG_VISION}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_ANALYST}`,
+        },
+      }
+    );
+    assert.equal(queryOnly.status, 400);
+
+    // Missing workspace context altogether -> 400
+    const missingCtx = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ANALYST}`,
+      },
+    });
+    assert.equal(missingCtx.status, 400);
+
+    // req.organizationId vs X-Organization-Id mismatch -> 400
+    const ctxHeaderMismatch = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ANALYST}`,
+        'x-test-req-org-id': ORG_VISION,
+        'X-Organization-Id': ORG_OTHER,
+      },
+    });
+    assert.equal(ctxHeaderMismatch.status, 400);
+
+    // Invalid workspace headers (org-dsp, malformed UUID, empty) -> 400
+    for (const badOrg of ['org-dsp', 'not-a-uuid', '']) {
+      const badCtx = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+        headers: {
+          Authorization: `Bearer test-user-${USER_ANALYST}`,
+          'X-Organization-Id': badOrg,
+        },
+      });
+      assert.equal(badCtx.status, 400);
+    }
+
+    // Query mismatch against trusted req.organizationId -> 400
+    const ctxQueryMismatch = await fetch(
+      `${baseUrl}/api/integrations/meta/campaigns?organizationId=${ORG_OTHER}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_ANALYST}`,
+          'x-test-req-org-id': ORG_VISION,
+        },
+      }
+    );
+    assert.equal(ctxQueryMismatch.status, 400);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test('Trusted active workspace context (req.organizationId / X-Organization-Id) and matching query succeed', async () => {
+  setReportingEnv();
+  const okFetch = (async (input: any) => {
+    const url = new URL(typeof input === 'string' ? input : input.toString());
+    if (url.pathname.endsWith(`/act_${VISION_AD_ACCOUNT_ID}`)) {
+      return new Response(JSON.stringify({ id: `act_${VISION_AD_ACCOUNT_ID}`, currency: 'USD' }));
+    }
+    return new Response(JSON.stringify({ data: [] }));
+  }) as typeof fetch;
+
+  const harness = makeReportingHarness({ fetchImpl: okFetch });
+  const baseUrl = await harness.start();
+  try {
+    // 1. Valid trusted X-Organization-Id header only -> 200
+    const headerOnly = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ANALYST}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+    });
+    assert.equal(headerOnly.status, 200);
+
+    // 2. Valid trusted req.organizationId context only -> 200
+    const ctxOnly = await fetch(`${baseUrl}/api/integrations/meta/campaigns`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ANALYST}`,
+        'x-test-req-org-id': ORG_VISION,
+      },
+    });
+    assert.equal(ctxOnly.status, 200);
+
+    // 3. Matching req.organizationId, X-Organization-Id, and query ?organizationId -> 200
+    const allMatch = await fetch(
+      `${baseUrl}/api/integrations/meta/campaigns?organizationId=${ORG_VISION}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_ANALYST}`,
+          'x-test-req-org-id': ORG_VISION,
+          'X-Organization-Id': ORG_VISION,
+        },
+      }
+    );
+    assert.equal(allMatch.status, 200);
   } finally {
     await harness.stop();
   }

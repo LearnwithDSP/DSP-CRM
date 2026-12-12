@@ -174,25 +174,6 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
   };
 }
 
-function resolveActiveHeaderOrgContext(req: any): { orgId: string; error?: string } {
-  if (
-    req.headers?.['x-organization-id'] !== undefined &&
-    typeof req.headers['x-organization-id'] !== 'string'
-  ) {
-    return { orgId: '', error: 'Invalid workspace header.' };
-  }
-  const ctxOrg = typeof req.organizationId === 'string' ? req.organizationId.trim() : '';
-  const headerOrg =
-    typeof req.headers?.['x-organization-id'] === 'string'
-      ? req.headers['x-organization-id'].trim()
-      : '';
-
-  if (ctxOrg && headerOrg && ctxOrg.toLowerCase() !== headerOrg.toLowerCase()) {
-    return { orgId: '', error: 'Workspace context mismatch.' };
-  }
-  return { orgId: ctxOrg || headerOrg };
-}
-
 function hasBodyOrganizationId(req: any): boolean {
   return Boolean(
     req.body &&
@@ -202,52 +183,57 @@ function hasBodyOrganizationId(req: any): boolean {
   );
 }
 
-function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: string } {
-  if (hasBodyOrganizationId(req)) {
-    return { orgId: '', error: 'Workspace context must not be provided in the request body.' };
-  }
-  if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
-    return { orgId: '', error: 'Select a valid workspace.' };
-  }
-  const { orgId: headerOrg, error: headerError } = resolveActiveHeaderOrgContext(req);
-  if (headerError) {
-    return { orgId: '', error: headerError };
-  }
-
-  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
-  if (queryOrg && headerOrg && queryOrg.toLowerCase() !== headerOrg.toLowerCase()) {
-    return { orgId: '', error: 'Workspace context mismatch.' };
-  }
-
-  const orgId = headerOrg || queryOrg;
-  if (!orgId || orgId === 'all' || orgId === 'org-dsp' || !UUID_REGEX.test(orgId)) {
-    return { orgId: '', error: 'Select a valid workspace before continuing.' };
-  }
-  return { orgId };
-}
-
-function resolveTrustedOrgIdForAccountSelect(req: any): { orgId: string; error?: string } {
+function resolveTrustedActiveWorkspaceOrgId(
+  req: any,
+  missingMessage = 'Select a valid workspace.'
+): { orgId: string; error?: string } {
   if (hasBodyOrganizationId(req)) {
     return {
       orgId: '',
       error: 'Workspace organizationId must come from active workspace context, not the request body.',
     };
   }
+  if (req.organizationId !== undefined && typeof req.organizationId !== 'string') {
+    return { orgId: '', error: 'Invalid workspace context.' };
+  }
+  if (
+    req.headers?.['x-organization-id'] !== undefined &&
+    typeof req.headers['x-organization-id'] !== 'string'
+  ) {
+    return { orgId: '', error: 'Invalid workspace header.' };
+  }
   if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
+    return { orgId: '', error: 'Invalid workspace query parameter.' };
+  }
+
+  const hasCtx = req.organizationId !== undefined;
+  const hasHeader = req.headers?.['x-organization-id'] !== undefined;
+  const ctxOrg = hasCtx ? req.organizationId.trim() : '';
+  const headerOrg = hasHeader ? req.headers['x-organization-id'].trim() : '';
+
+  if (hasCtx && !ctxOrg) {
+    return { orgId: '', error: missingMessage };
+  }
+  if (hasHeader && !headerOrg) {
+    return { orgId: '', error: missingMessage };
+  }
+  if (ctxOrg && headerOrg && ctxOrg.toLowerCase() !== headerOrg.toLowerCase()) {
     return { orgId: '', error: 'Workspace context mismatch.' };
   }
-  const { orgId: headerOrg, error: headerError } = resolveActiveHeaderOrgContext(req);
-  if (headerError) {
-    return { orgId: '', error: headerError };
+
+  const activeOrg = ctxOrg || headerOrg;
+  if (!activeOrg || activeOrg === 'all' || activeOrg === 'org-dsp' || !UUID_REGEX.test(activeOrg)) {
+    return { orgId: '', error: missingMessage };
   }
-  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
-  if (queryOrg && (!headerOrg || queryOrg.toLowerCase() !== headerOrg.toLowerCase())) {
-    return { orgId: '', error: 'Workspace context mismatch.' };
+
+  if (req.query?.organizationId !== undefined) {
+    const queryOrg = req.query.organizationId.trim();
+    if (!queryOrg || queryOrg.toLowerCase() !== activeOrg.toLowerCase()) {
+      return { orgId: '', error: 'Workspace context mismatch.' };
+    }
   }
-  if (!headerOrg || headerOrg === 'all' || headerOrg === 'org-dsp' || !UUID_REGEX.test(headerOrg)) {
-    return { orgId: '', error: 'Select a valid workspace.' };
-  }
-  return { orgId: headerOrg };
+
+  return { orgId: activeOrg };
 }
 
 async function safeFetchJson<T>(
@@ -306,7 +292,10 @@ export function registerMetaOAuthRoutes(
         return res.status(401).json({ error: 'Authenticated workspace user required.' });
       }
 
-      const { orgId, error: orgError } = resolveOrgIdFromQueryOrHeader(req);
+      const { orgId, error: orgError } = resolveTrustedActiveWorkspaceOrgId(
+        req,
+        'Select a valid workspace before continuing.'
+      );
       if (orgError) {
         return res.status(400).json({ error: orgError });
       }
@@ -584,7 +573,10 @@ export function registerMetaOAuthRoutes(
       if (!hasValidServiceRole(serviceDb)) {
         return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
       }
-      const { orgId, error: orgError } = resolveOrgIdFromQueryOrHeader(req);
+      const { orgId, error: orgError } = resolveTrustedActiveWorkspaceOrgId(
+        req,
+        'Select a valid workspace before continuing.'
+      );
       if (orgError) {
         return res.status(400).json({ error: orgError });
       }
@@ -659,7 +651,10 @@ export function registerMetaOAuthRoutes(
         return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
       }
       // Resolve exclusively from trusted active organization context / header; reject body-supplied or mismatched org IDs.
-      const { orgId, error: orgError } = resolveTrustedOrgIdForAccountSelect(req);
+      const { orgId, error: orgError } = resolveTrustedActiveWorkspaceOrgId(
+        req,
+        'Select a valid workspace.'
+      );
       if (orgError) {
         return res.status(400).json({ error: orgError });
       }
