@@ -1,0 +1,718 @@
+import crypto from 'node:crypto';
+import type { Express, Response, NextFunction } from 'express';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { UserProfile } from '../src/types/dspSmart.ts';
+import { getMetaAccessToken, storeMetaAccessToken } from './metaVault.ts';
+import { isValidSupabaseKey, normalizeEnvValue } from './dataStore.ts';
+import {
+  canUserAccessOrganizationDb,
+  getUserPermissionsForOrgDb,
+  normalizePlatformRole,
+  recordAuditLogDb,
+} from './supabaseRepo.ts';
+
+type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
+type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string) => Promise<boolean>;
+
+export interface MetaOAuthRateLimitConfig {
+  windowMs?: number;
+  startMax?: number;
+  callbackMax?: number;
+}
+
+export interface MetaOAuthOptions {
+  serviceDb: SupabaseClient | null;
+  requireAuth: AuthMiddleware;
+  assertOrgAccess: OrgAuthorizer;
+  rateLimit?: MetaOAuthRateLimitConfig;
+  fetchImpl?: typeof fetch;
+  canUserAccessOrg?: typeof canUserAccessOrganizationDb;
+  getUserPermissionsForOrg?: typeof getUserPermissionsForOrgDb;
+  recordAuditLog?: typeof recordAuditLogDb;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STATE_TTL_MS = 10 * 60 * 1000;
+const REQUIRED_SCOPES = ['ads_read', 'ads_management'];
+
+class MetaConfigError extends Error {
+  status = 503;
+  code: string;
+  constructor(code: string) {
+    super('Meta integration is not properly configured on the server.');
+    this.name = 'MetaConfigError';
+    this.code = code;
+  }
+}
+
+interface MetaOAuthConfig {
+  appId: string;
+  appSecret: string;
+  redirectUri: string;
+  loginConfigId: string;
+  graphVersion: string;
+  appUrl: URL;
+}
+
+function isPlaceholderValue(val: string): boolean {
+  const lower = val.toLowerCase();
+  return (
+    !val ||
+    val.startsWith('MY_') ||
+    val.startsWith('<') ||
+    val.endsWith('>') ||
+    lower.startsWith('your_') ||
+    lower.startsWith('your-') ||
+    lower.includes('placeholder') ||
+    lower === 'changeme'
+  );
+}
+
+function readRequiredMetaVar(name: string, options: { allowWhitespace?: boolean } = {}): string {
+  const value = normalizeEnvValue(process.env[name]);
+  if (!value || isPlaceholderValue(value) || (!options.allowWhitespace && /\s/.test(value))) {
+    throw new MetaConfigError(`INVALID_OR_MISSING_${name}`);
+  }
+  return value;
+}
+
+function resolvePublicAppUrl(): URL {
+  const raw =
+    normalizeEnvValue(process.env.APP_URL) ||
+    normalizeEnvValue(process.env.FRONTEND_URL);
+  if (!raw || isPlaceholderValue(raw)) {
+    throw new MetaConfigError('MISSING_APP_URL');
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new MetaConfigError('INVALID_APP_URL');
+  }
+  const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  if (url.protocol !== 'https:' && !isLocal) {
+    throw new MetaConfigError('INSECURE_APP_URL');
+  }
+  return url;
+}
+
+function safeRedirectFallbackUrl(): URL {
+  try {
+    return resolvePublicAppUrl();
+  } catch {
+    return new URL('https://dsp-crm-theta.vercel.app');
+  }
+}
+
+function resolveMetaOAuthConfig(options: { requireSecret?: boolean } = {}): MetaOAuthConfig {
+  const appId = readRequiredMetaVar('META_APP_ID');
+  const appSecret = options.requireSecret ? readRequiredMetaVar('META_APP_SECRET', { allowWhitespace: true }) : '';
+  const redirectUri = readRequiredMetaVar('META_REDIRECT_URI');
+  const loginConfigId = readRequiredMetaVar('META_LOGIN_CONFIG_ID');
+  const version = readRequiredMetaVar('META_GRAPH_API_VERSION');
+
+  if (!/^v\d+\.\d+$/.test(version)) {
+    throw new MetaConfigError('INVALID_META_GRAPH_API_VERSION');
+  }
+
+  const appUrl = resolvePublicAppUrl();
+  let callback: URL;
+  try {
+    callback = new URL(redirectUri);
+  } catch {
+    throw new MetaConfigError('INVALID_META_REDIRECT_URI');
+  }
+
+  const isLocal = callback.hostname === 'localhost' || callback.hostname === '127.0.0.1';
+  if (callback.protocol !== 'https:' && !isLocal) {
+    throw new MetaConfigError('INSECURE_META_REDIRECT_URI');
+  }
+  if (callback.origin !== appUrl.origin) {
+    throw new MetaConfigError('META_REDIRECT_URI_ORIGIN_MISMATCH');
+  }
+  if (callback.pathname !== '/api/meta/oauth/callback') {
+    throw new MetaConfigError('META_REDIRECT_URI_PATH_INVALID');
+  }
+
+  return {
+    appId,
+    appSecret,
+    redirectUri,
+    loginConfigId,
+    graphVersion: version,
+    appUrl,
+  };
+}
+
+function hasValidServiceRole(serviceDb: SupabaseClient | null): serviceDb is SupabaseClient {
+  if (!serviceDb) return false;
+  const key = normalizeEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return isValidSupabaseKey(key);
+}
+
+function createRateLimiter(windowMs: number, maxRequests: number) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+
+  return (key: string): { allowed: boolean; retryAfterSec: number } => {
+    const now = Date.now();
+    if (hits.size > 1000) {
+      for (const [k, entry] of hits.entries()) {
+        if (entry.resetAt <= now) hits.delete(k);
+      }
+    }
+    const existing = hits.get(key);
+    if (!existing || existing.resetAt <= now) {
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (existing.count >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+    existing.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  };
+}
+
+function resolveOrgIdFromQueryOrHeader(req: any): { orgId: string; error?: string } {
+  if (req.query?.organizationId !== undefined && typeof req.query.organizationId !== 'string') {
+    return { orgId: '', error: 'Select a valid workspace.' };
+  }
+  if (req.headers?.['x-organization-id'] !== undefined && typeof req.headers['x-organization-id'] !== 'string') {
+    return { orgId: '', error: 'Invalid workspace header.' };
+  }
+  const queryOrg = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
+  const rawHeader =
+    typeof req.organizationId === 'string'
+      ? req.organizationId.trim()
+      : typeof req.headers?.['x-organization-id'] === 'string'
+      ? req.headers['x-organization-id'].trim()
+      : '';
+  const headerOrg = rawHeader && rawHeader !== 'org-dsp' ? rawHeader : '';
+
+  if (queryOrg && headerOrg && queryOrg.toLowerCase() !== headerOrg.toLowerCase()) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+  const orgId = queryOrg || headerOrg;
+  if (!orgId || orgId === 'all' || !UUID_REGEX.test(orgId)) {
+    return { orgId: '', error: 'Select a valid workspace before continuing.' };
+  }
+  return { orgId };
+}
+
+function resolveTrustedOrgId(req: any): string {
+  if (typeof req.organizationId === 'string' && req.organizationId.trim()) {
+    return req.organizationId.trim();
+  }
+  if (typeof req.headers?.['x-organization-id'] === 'string') {
+    return req.headers['x-organization-id'].trim();
+  }
+  return '';
+}
+
+async function safeFetchJson<T>(
+  fetchFn: typeof fetch,
+  url: URL,
+  label: string
+): Promise<{ ok: boolean; status: number; payload: T | null }> {
+  try {
+    const response = await fetchFn(url, { method: 'GET', signal: AbortSignal.timeout(15000) });
+    let payload: T | null = null;
+    try {
+      payload = (await response.json()) as T;
+    } catch {
+      payload = null;
+    }
+    return { ok: response.ok, status: response.status, payload };
+  } catch (err) {
+    console.error(`Meta Graph API request (${label}) network error:`, err instanceof Error ? err.name : 'unknown');
+    return { ok: false, status: 502, payload: null };
+  }
+}
+
+export function registerMetaOAuthRoutes(
+  app: Express,
+  {
+    serviceDb,
+    requireAuth,
+    assertOrgAccess,
+    rateLimit,
+    fetchImpl = fetch,
+    canUserAccessOrg = canUserAccessOrganizationDb,
+    getUserPermissionsForOrg = getUserPermissionsForOrgDb,
+    recordAuditLog = recordAuditLogDb,
+  }: MetaOAuthOptions
+): void {
+  const windowMs = rateLimit?.windowMs ?? 60_000;
+  const checkStartLimit = createRateLimiter(windowMs, rateLimit?.startMax ?? 10);
+  const checkCallbackLimit = createRateLimiter(windowMs, rateLimit?.callbackMax ?? 20);
+
+  // Start: authenticated user + tenant permission, then issue a short-lived one-time state.
+  app.get('/api/integrations/meta/oauth/start', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const rateKey = `start:${req.user?.id || 'anon'}:${req.ip || 'unknown'}`;
+      const rate = checkStartLimit(rateKey);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({ error: 'Too many Meta OAuth initiation requests. Please try again shortly.' });
+      }
+
+      if (!hasValidServiceRole(serviceDb)) {
+        return res.status(503).json({ error: 'Secure server-side credential storage is not configured.' });
+      }
+
+      if (!req.user?.id || !UUID_REGEX.test(req.user.id)) {
+        return res.status(401).json({ error: 'Authenticated workspace user required.' });
+      }
+
+      const { orgId, error: orgError } = resolveOrgIdFromQueryOrHeader(req);
+      if (orgError) {
+        return res.status(400).json({ error: orgError });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+
+      const config = resolveMetaOAuthConfig({ requireSecret: true });
+
+      const rawState = crypto.randomBytes(32).toString('base64url');
+      const stateHash = crypto.createHash('sha256').update(rawState).digest('hex');
+      const expiresAt = new Date(Date.now() + STATE_TTL_MS).toISOString();
+      const { error: stateError } = await serviceDb.from('meta_oauth_states').insert({
+        state_hash: stateHash,
+        user_id: req.user.id,
+        organization_id: orgId,
+        expires_at: expiresAt,
+      });
+      if (stateError) {
+        console.error('Meta OAuth state creation failed:', stateError.code || 'unknown');
+        return res.status(503).json({ error: 'Unable to start a secure Meta connection.' });
+      }
+
+      const authUrl = new URL(`https://www.facebook.com/${config.graphVersion}/dialog/oauth`);
+      authUrl.searchParams.set('client_id', config.appId);
+      authUrl.searchParams.set('redirect_uri', config.redirectUri);
+      authUrl.searchParams.set('response_type', 'code');
+      authUrl.searchParams.set('config_id', config.loginConfigId);
+      authUrl.searchParams.set('state', rawState);
+      authUrl.searchParams.set('override_default_response_type', 'true');
+      return res.json({ authorizationUrl: authUrl.toString() });
+    } catch (error) {
+      if (error instanceof MetaConfigError) {
+        console.error('Meta OAuth start config error:', error.code);
+        return res.status(503).json({ error: error.message });
+      }
+      console.error('Meta OAuth start failed:', error instanceof Error ? error.name : 'unknown');
+      return res.status(500).json({ error: 'Unable to initiate Meta authorization.' });
+    }
+  });
+
+  // Callback is intentionally unauthenticated at HTTP level: Meta redirects the browser here.
+  // The one-time state restores identity/tenant context and is atomically consumed before code exchange.
+  app.get('/api/meta/oauth/callback', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    const rate = checkCallbackLimit(`callback:${req.ip || 'unknown'}`);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      return res.status(429).json({ error: 'Too many Meta OAuth callback requests. Please try again shortly.' });
+    }
+
+    const appUrl = safeRedirectFallbackUrl();
+    const finish = (status: 'connected' | 'error', reason?: string) => {
+      const target = new URL('/', appUrl);
+      target.searchParams.set('meta_oauth', status);
+      if (reason) target.searchParams.set('reason', reason);
+      return res.redirect(303, target.toString());
+    };
+
+    try {
+      if (!hasValidServiceRole(serviceDb)) {
+        return finish('error', 'server_not_configured');
+      }
+
+      let config: MetaOAuthConfig;
+      try {
+        config = resolveMetaOAuthConfig({ requireSecret: true });
+      } catch (cfgErr) {
+        if (cfgErr instanceof MetaConfigError) {
+          console.error('Meta OAuth callback config error:', cfgErr.code);
+        }
+        return finish('error', 'server_not_configured');
+      }
+
+      const rawState = typeof req.query.state === 'string' ? req.query.state : '';
+      if (!/^[A-Za-z0-9_-]{40,100}$/.test(rawState)) {
+        return finish('error', 'invalid_state');
+      }
+      const stateHash = crypto.createHash('sha256').update(rawState).digest('hex');
+      const { data: consumed, error: consumeError } = await serviceDb.rpc('consume_meta_oauth_state', {
+        p_state_hash: stateHash,
+      });
+      if (consumeError || !Array.isArray(consumed) || consumed.length !== 1) {
+        return finish('error', 'expired_or_replayed_state');
+      }
+      const { user_id: userId, organization_id: orgId } = consumed[0] as {
+        user_id: string;
+        organization_id: string;
+      };
+      if (!UUID_REGEX.test(userId) || !UUID_REGEX.test(orgId)) {
+        return finish('error', 'invalid_state');
+      }
+
+      if (
+        req.query.error !== undefined ||
+        req.query.error_description !== undefined ||
+        req.query.error_reason !== undefined
+      ) {
+        return finish('error', 'authorization_denied');
+      }
+      const code = typeof req.query.code === 'string' ? req.query.code : '';
+      if (!code || code.length < 10 || code.length > 4096 || /[\s\r\n\0]/.test(code)) {
+        return finish('error', 'missing_authorization_code');
+      }
+
+      // Revalidate the initiating account and current tenant permissions; state alone is not authority.
+      const [authUserRes, profileRes] = await Promise.all([
+        serviceDb.auth.admin.getUserById(userId),
+        serviceDb
+          .from('user_profiles')
+          .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
+          .eq('id', userId)
+          .maybeSingle(),
+      ]);
+      if (
+        authUserRes.error ||
+        !authUserRes.data?.user ||
+        profileRes.error ||
+        !profileRes.data ||
+        (profileRes.data.status && profileRes.data.status !== 'active')
+      ) {
+        return finish('error', 'initiating_user_unavailable');
+      }
+      const profile = profileRes.data;
+      const profileRole = normalizePlatformRole(profile.platform_role);
+      const isPlatformAdmin = Boolean(
+        profile.is_platform_super_admin ||
+          profileRole === 'super_admin' ||
+          profileRole === 'platform_admin'
+      );
+      const user: UserProfile = {
+        id: userId,
+        fullName: profile.full_name || authUserRes.data.user.email || 'Workspace User',
+        email: profile.email || authUserRes.data.user.email || '',
+        avatarInitials: profile.avatar_initials || 'U',
+        isPlatformSuperAdmin: isPlatformAdmin,
+      };
+      const allowed = await canUserAccessOrg(serviceDb, user, orgId, isPlatformAdmin);
+      const permissions = allowed
+        ? await getUserPermissionsForOrg(serviceDb, user, orgId, isPlatformAdmin)
+        : [];
+      if (!allowed || (!permissions.includes('*') && !permissions.includes('integrations.write'))) {
+        return finish('error', 'workspace_access_changed');
+      }
+
+      const tokenUrl = new URL(`https://graph.facebook.com/${config.graphVersion}/oauth/access_token`);
+      tokenUrl.searchParams.set('client_id', config.appId);
+      tokenUrl.searchParams.set('client_secret', config.appSecret);
+      tokenUrl.searchParams.set('redirect_uri', config.redirectUri);
+      tokenUrl.searchParams.set('code', code);
+
+      const tokenRes = await safeFetchJson<{ access_token?: string; token_type?: string; expires_in?: number }>(
+        fetchImpl,
+        tokenUrl,
+        'code_exchange'
+      );
+      if (!tokenRes.ok || typeof tokenRes.payload?.access_token !== 'string' || !tokenRes.payload.access_token) {
+        console.error('Meta authorization-code exchange failed; HTTP status:', tokenRes.status);
+        return finish('error', 'token_exchange_failed');
+      }
+
+      // Exchange for a longer-lived user token; fail closed rather than silently keeping a short-lived token.
+      const longUrl = new URL(`https://graph.facebook.com/${config.graphVersion}/oauth/access_token`);
+      longUrl.searchParams.set('grant_type', 'fb_exchange_token');
+      longUrl.searchParams.set('client_id', config.appId);
+      longUrl.searchParams.set('client_secret', config.appSecret);
+      longUrl.searchParams.set('fb_exchange_token', tokenRes.payload.access_token);
+      const longRes = await safeFetchJson<{ access_token?: string; expires_in?: number }>(
+        fetchImpl,
+        longUrl,
+        'long_lived_exchange'
+      );
+      const longAccessToken = longRes.payload?.access_token;
+      const longExpiresIn = Number(longRes.payload?.expires_in);
+      if (
+        !longRes.ok ||
+        typeof longAccessToken !== 'string' ||
+        !longAccessToken ||
+        !Number.isFinite(longExpiresIn) ||
+        longExpiresIn <= 0
+      ) {
+        console.error('Meta long-lived token exchange failed; HTTP status:', longRes.status);
+        return finish('error', 'token_lifecycle_exchange_failed');
+      }
+
+      const appSecretProof = crypto.createHmac('sha256', config.appSecret).update(longAccessToken).digest('hex');
+      const permissionsUrl = new URL(`https://graph.facebook.com/${config.graphVersion}/me/permissions`);
+      permissionsUrl.searchParams.set('access_token', longAccessToken);
+      permissionsUrl.searchParams.set('appsecret_proof', appSecretProof);
+      const permissionsRes = await safeFetchJson<{
+        data?: Array<{ permission?: string; status?: string }>;
+      }>(fetchImpl, permissionsUrl, 'permissions');
+      const grantedScopes = (permissionsRes.payload?.data || [])
+        .filter((item) => item.status === 'granted' && typeof item.permission === 'string')
+        .map((item) => item.permission as string);
+      if (!permissionsRes.ok || REQUIRED_SCOPES.some((scope) => !grantedScopes.includes(scope))) {
+        console.error('Meta permissions validation failed; HTTP status:', permissionsRes.status);
+        return finish('error', 'required_permissions_not_granted');
+      }
+
+      const meUrl = new URL(`https://graph.facebook.com/${config.graphVersion}/me`);
+      meUrl.searchParams.set('fields', 'id,name');
+      meUrl.searchParams.set('access_token', longAccessToken);
+      meUrl.searchParams.set('appsecret_proof', appSecretProof);
+      const meRes = await safeFetchJson<{ id?: string; name?: string }>(fetchImpl, meUrl, 'identity');
+      if (!meRes.ok || !meRes.payload?.id) {
+        console.error('Meta identity verification failed; HTTP status:', meRes.status);
+        return finish('error', 'identity_verification_failed');
+      }
+
+      const tokenExpiresAt = new Date(Date.now() + longExpiresIn * 1000).toISOString();
+      const pendingLabel = `Meta user: ${String(meRes.payload.name || meRes.payload.id).slice(0, 120)} (select an ad account)`;
+
+      const { data: connection, error: connectionError } = await serviceDb
+        .from('integration_connections')
+        .upsert(
+          {
+            organization_id: orgId,
+            provider_key: 'meta_ads',
+            category: 'advertising',
+            status: 'needs_setup',
+            external_account_id: null,
+            account_label: pendingLabel,
+            granted_scopes: grantedScopes,
+            token_expires_at: tokenExpiresAt,
+            error_detail: null,
+          },
+          { onConflict: 'organization_id,provider_key' }
+        )
+        .select('id')
+        .single();
+      if (connectionError || !connection?.id) {
+        console.error('Meta integration row upsert failed:', connectionError?.code || 'unknown');
+        return finish('error', 'connection_record_failed');
+      }
+
+      try {
+        await storeMetaAccessToken(serviceDb, connection.id, longAccessToken, {
+          accountLabel: pendingLabel,
+          grantedScopes,
+          tokenExpiresAt,
+        });
+      } catch {
+        await serviceDb
+          .from('integration_connections')
+          .update({
+            status: 'error',
+            error_detail: 'Secure credential storage failed.',
+          })
+          .eq('id', connection.id)
+          .eq('organization_id', orgId);
+        return finish('error', 'secure_storage_failed');
+      }
+
+      await recordAuditLog(serviceDb, {
+        organizationId: orgId,
+        actorUserId: userId,
+        actorName: user.fullName,
+        action: 'META_ADS_CONNECTED',
+        entityType: 'integration_connections',
+        entityId: connection.id,
+        details: 'Meta Marketing API authorisation completed; ad account selection pending.',
+      });
+      return finish('connected');
+    } catch (error) {
+      console.error('Meta OAuth callback failed; error type:', error instanceof Error ? error.name : 'unknown');
+      return finish('error', 'callback_failed');
+    }
+  });
+
+  // List only the Meta ad accounts the authorised user can access.
+  app.get('/api/integrations/meta/ad-accounts', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      if (!hasValidServiceRole(serviceDb)) {
+        return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
+      }
+      const { orgId, error: orgError } = resolveOrgIdFromQueryOrHeader(req);
+      if (orgError) {
+        return res.status(400).json({ error: orgError });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+
+      const config = resolveMetaOAuthConfig({ requireSecret: true });
+
+      const { data: connection, error } = await serviceDb
+        .from('integration_connections')
+        .select('id, external_account_id, status')
+        .eq('organization_id', orgId)
+        .eq('provider_key', 'meta_ads')
+        .maybeSingle();
+      if (error || !connection || connection.status !== 'connected') {
+        return res.status(409).json({ error: 'Connect a Meta account before selecting an ad account.' });
+      }
+
+      let accessToken: string;
+      try {
+        accessToken = await getMetaAccessToken(serviceDb, connection.id);
+      } catch {
+        return res.status(409).json({ error: 'Meta credentials are unavailable. Reconnect the Meta account.' });
+      }
+
+      const proof = crypto.createHmac('sha256', config.appSecret).update(accessToken).digest('hex');
+      const url = new URL(`https://graph.facebook.com/${config.graphVersion}/me/adaccounts`);
+      url.searchParams.set('fields', 'id,account_id,name,currency,timezone_name,account_status');
+      url.searchParams.set('limit', '100');
+      url.searchParams.set('access_token', accessToken);
+      url.searchParams.set('appsecret_proof', proof);
+      const response = await safeFetchJson<{
+        data?: Array<{
+          id?: string;
+          account_id?: string;
+          name?: string;
+          currency?: string;
+          timezone_name?: string;
+          account_status?: number;
+        }>;
+      }>(fetchImpl, url, 'list_adaccounts');
+      if (!response.ok || !Array.isArray(response.payload?.data)) {
+        return res.status(502).json({ error: 'Meta could not return ad accounts for this connection.' });
+      }
+      const accounts = response.payload.data
+        .filter((account) => account.id && (account.account_id || account.id.startsWith('act_')) && account.account_status === 1)
+        .map((account) => {
+          const normalizedId = String(account.account_id || account.id!.replace(/^act_/, ''));
+          return {
+            accountId: normalizedId,
+            name: String(account.name || normalizedId),
+            currency: account.currency || null,
+            timezone: account.timezone_name || null,
+            selected: normalizedId === connection.external_account_id,
+          };
+        });
+      return res.json({ accounts });
+    } catch (error) {
+      if (error instanceof MetaConfigError) {
+        console.error('Meta ad-accounts config error:', error.code);
+        return res.status(503).json({ error: error.message });
+      }
+      console.error('Meta ad-accounts error:', error instanceof Error ? error.name : 'unknown');
+      return res.status(500).json({ error: 'Unable to retrieve Meta ad accounts.' });
+    }
+  });
+
+  // Validate the selected account against Meta itself before saving it to this tenant's integration.
+  app.post('/api/integrations/meta/ad-accounts/select', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      if (!hasValidServiceRole(serviceDb)) {
+        return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
+      }
+      // Resolve exclusively from trusted active organization context / header; never trust req.body.organizationId.
+      const orgId = resolveTrustedOrgId(req);
+      const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
+      if (!orgId || orgId === 'all' || orgId === 'org-dsp' || !UUID_REGEX.test(orgId)) {
+        return res.status(400).json({ error: 'Select a valid workspace.' });
+      }
+      if (!/^\d{5,30}$/.test(accountId)) {
+        return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+
+      const config = resolveMetaOAuthConfig({ requireSecret: true });
+
+      const { data: connection, error } = await serviceDb
+        .from('integration_connections')
+        .select('id, status')
+        .eq('organization_id', orgId)
+        .eq('provider_key', 'meta_ads')
+        .maybeSingle();
+      if (error || !connection || connection.status !== 'connected') {
+        return res.status(409).json({ error: 'Connect a Meta account first.' });
+      }
+
+      let accessToken: string;
+      try {
+        accessToken = await getMetaAccessToken(serviceDb, connection.id);
+      } catch {
+        return res.status(409).json({ error: 'Meta credentials are unavailable. Reconnect the Meta account.' });
+      }
+
+      const proof = crypto.createHmac('sha256', config.appSecret).update(accessToken).digest('hex');
+      const url = new URL(`https://graph.facebook.com/${config.graphVersion}/act_${accountId}`);
+      url.searchParams.set('fields', 'id,account_id,name,currency,timezone_name,account_status');
+      url.searchParams.set('access_token', accessToken);
+      url.searchParams.set('appsecret_proof', proof);
+      const response = await safeFetchJson<{
+        id?: string;
+        account_id?: string;
+        name?: string;
+        currency?: string;
+        timezone_name?: string;
+        account_status?: number;
+      }>(fetchImpl, url, 'verify_adaccount');
+      const account = response.payload;
+      if (
+        !response.ok ||
+        !account?.id ||
+        account.account_status !== 1 ||
+        String(account.account_id || account.id.replace(/^act_/, '')) !== accountId
+      ) {
+        return res.status(403).json({ error: 'This ad account is not accessible with the authorised Meta connection.' });
+      }
+
+      const label = String(account.name || accountId).slice(0, 160);
+      const { error: updateError } = await serviceDb
+        .from('integration_connections')
+        .update({
+          external_account_id: accountId,
+          account_label: label,
+          status: 'connected',
+          last_synced_at: new Date().toISOString(),
+          error_detail: null,
+        })
+        .eq('id', connection.id)
+        .eq('organization_id', orgId);
+      if (updateError) {
+        return res.status(500).json({ error: 'Unable to save the selected Meta ad account.' });
+      }
+
+      const actor = req.user as UserProfile;
+      await recordAuditLog(serviceDb, {
+        organizationId: orgId,
+        actorUserId: actor.id,
+        actorName: actor.fullName,
+        action: 'META_AD_ACCOUNT_SELECTED',
+        entityType: 'integration_connections',
+        entityId: connection.id,
+        details: `Selected Meta ad account ${accountId} (${label}).`,
+      });
+      return res.json({
+        selected: true,
+        account: {
+          accountId,
+          name: label,
+          currency: account.currency || null,
+          timezone: account.timezone_name || null,
+        },
+      });
+    } catch (error) {
+      if (error instanceof MetaConfigError) {
+        console.error('Meta ad-account select config error:', error.code);
+        return res.status(503).json({ error: error.message });
+      }
+      console.error('Meta ad-account select error:', error instanceof Error ? error.name : 'unknown');
+      return res.status(500).json({ error: 'Unable to select Meta ad account.' });
+    }
+  });
+}

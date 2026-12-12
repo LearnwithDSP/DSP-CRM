@@ -5,6 +5,11 @@ import {
   isSupabaseConfigured,
   getSupabaseConfigurationError,
 } from '../lib/supabase';
+import {
+  parseMetaOAuthCallbackSearch,
+  stripMetaOAuthQueryParams,
+  type MetaOAuthNotice,
+} from '../modules/integrations/metaOAuthFeedback';
 import type {
   UserProfile,
   Organization,
@@ -103,6 +108,8 @@ interface AppContextValue {
   upgradePrompt: UpgradePromptContext | null;
   supabaseRecoveryMode: boolean;
   supabaseConfigError: string | null;
+  metaOAuthNotice: MetaOAuthNotice | null;
+  dismissMetaOAuthNotice: () => void;
   setCurrentSection: (section: NavSectionKey) => void;
   openUpgradePrompt: (prompt: UpgradePromptContext | null) => void;
   switchOrganization: (orgId: string) => Promise<void>;
@@ -147,10 +154,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [agents, setAgents] = useState<AiAgentMeta[]>([]);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [currentSection, setCurrentSectionState] = useState<NavSectionKey>(resolveInitialSectionFromPath);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [authStatusReady, setAuthStatusReady] = useState<boolean>(false);
+  const [sessionReady, setSessionReady] = useState<boolean>(
+    () => !isSupabaseConfigured || !supabase
+  );
+  const loading = !(authStatusReady && sessionReady);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptContext | null>(null);
   const [supabaseRecoveryMode, setSupabaseRecoveryMode] = useState<boolean>(false);
+  const [metaOAuthNotice, setMetaOAuthNotice] = useState<MetaOAuthNotice | null>(null);
   const hydrationPromiseRef = useRef<{ token: string; promise: Promise<void> } | null>(null);
 
   const setCurrentSection = useCallback((section: NavSectionKey) => {
@@ -191,13 +203,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       console.error('Failed to check auth status:', err);
     } finally {
-      setLoading(false);
+      setAuthStatusReady(true);
     }
   }, []);
 
   useEffect(() => {
     loadAuthStatus();
   }, [loadAuthStatus]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || loading || !user) return;
+    const notice = parseMetaOAuthCallbackSearch(window.location.search);
+    if (!notice) return;
+    const cleanedUrl = stripMetaOAuthQueryParams(window.location);
+    window.history.replaceState({}, document.title, cleanedUrl);
+    setMetaOAuthNotice(notice);
+    setCurrentSectionState('integrations');
+    showToast(notice.message);
+  }, [loading, user, showToast]);
 
   const loadWorkspaceData = useCallback(async (orgId: string) => {
     setApiOrgId(orgId);
@@ -259,7 +282,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    if (!isSupabaseConfigured || !supabase) {
+      setSessionReady(true);
+      return;
+    }
+
+    let cancelled = false;
 
     const urlSignalsRecovery =
       typeof window !== 'undefined' &&
@@ -269,14 +297,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSupabaseRecoveryMode(true);
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      const token = data.session?.access_token;
-      if (token && !urlSignalsRecovery) {
-        hydrateAfterAuth(token).catch(() => {
-          setApiToken(null);
-        });
-      }
-    });
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        const token = data.session?.access_token;
+        if (token && !urlSignalsRecovery && !cancelled) {
+          try {
+            await hydrateAfterAuth(token);
+          } catch {
+            if (!cancelled) {
+              setApiToken(null);
+              setUser(null);
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore session lookup errors and allow unauthenticated view to render
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSessionReady(true);
+        }
+      });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') {
@@ -301,6 +344,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     return () => {
+      cancelled = true;
       listener.subscription.unsubscribe();
     };
   }, [hydrateAfterAuth]);
@@ -420,6 +464,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = () => {
+    hydrationPromiseRef.current = null;
     void supabase?.auth.signOut();
     setApiToken(null);
     setUser(null);
@@ -477,6 +522,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         upgradePrompt,
         supabaseRecoveryMode,
         supabaseConfigError: getSupabaseConfigurationError(),
+        metaOAuthNotice,
+        dismissMetaOAuthNotice: () => setMetaOAuthNotice(null),
         setCurrentSection,
         openUpgradePrompt: setUpgradePrompt,
         switchOrganization,

@@ -2,10 +2,13 @@ import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   dbStore,
   resolveSupabaseServerConfig,
+  isValidSupabaseKey,
+  normalizeEnvValue,
   hashPassword,
   verifyPassword,
   getAccessibleOrganizationsForUser,
@@ -14,6 +17,7 @@ import {
   ROLE_PERMISSIONS,
   CLIENT_MODULES,
 } from './server/dataStore.ts';
+import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import {
   isPlatformAdminUser,
@@ -75,6 +79,23 @@ const supabaseServer: SupabaseClient | null = isSupabaseServerConfigured
       auth: { persistSession: false, autoRefreshToken: false },
     })
   : null;
+
+/**
+ * Dedicated Supabase service-role client strictly for server-only Vault & OAuth-state operations.
+ * Requires SUPABASE_SERVICE_ROLE_KEY and intentionally has no anon-key fallback.
+ */
+export function createVaultServiceRoleClient(
+  env: Record<string, string | undefined> = process.env
+): SupabaseClient | null {
+  const cfg = resolveSupabaseServerConfig(env);
+  const serviceRoleKey = normalizeEnvValue(env.SUPABASE_SERVICE_ROLE_KEY);
+  if (!cfg.url || !isValidSupabaseKey(serviceRoleKey)) {
+    return null;
+  }
+  return createClient(cfg.url, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
 function buildAllowedOrigins(): Set<string> {
   const origins = new Set<string>(['http://localhost:3000', 'http://127.0.0.1:3000']);
@@ -383,7 +404,11 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
   return parsed;
 }
 
-export function createApiApp(): express.Express {
+export interface CreateApiAppOptions {
+  metaOAuth?: Partial<MetaOAuthOptions>;
+}
+
+export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
   const app = express();
   const allowedOrigins = buildAllowedOrigins();
 
@@ -3400,6 +3425,18 @@ export function createApiApp(): express.Express {
     }
   });
 
+  const metaServiceDb =
+    options.metaOAuth?.serviceDb !== undefined
+      ? options.metaOAuth.serviceDb
+      : createVaultServiceRoleClient();
+
+  registerMetaOAuthRoutes(app, {
+    ...options.metaOAuth,
+    serviceDb: metaServiceDb,
+    requireAuth: options.metaOAuth?.requireAuth ?? requireAuth,
+    assertOrgAccess: options.metaOAuth?.assertOrgAccess ?? assertOrgAccess,
+  });
+
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     console.error('Unhandled API error:', err);
     if (res.headersSent) return;
@@ -3438,7 +3475,11 @@ async function startServer() {
   });
 }
 
-if (!process.env.VERCEL) {
+const isDirectEntry =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry && !process.env.VERCEL && process.env.NODE_ENV !== 'test') {
   startServer().catch((err) => {
     console.error('Failed to start DSP SMART server:', err);
     process.exit(1);
