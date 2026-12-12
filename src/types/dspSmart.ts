@@ -217,6 +217,67 @@ export interface AdCampaign {
   status: 'proposal' | 'pending_approval' | 'approved' | 'active' | 'paused' | 'rejected';
 }
 
+export type MetaDatePreset =
+  | 'today'
+  | 'yesterday'
+  | 'last_7d'
+  | 'last_30d'
+  | 'this_month'
+  | 'custom';
+
+export interface MetaCampaignReportItem {
+  id: string;
+  name: string;
+  objective: string | null;
+  effectiveStatus: string;
+  configuredStatus: string | null;
+  budgetType: 'daily' | 'lifetime' | null;
+  budgetAmount: number | null;
+  startTime: string | null;
+  stopTime: string | null;
+  spend: number | null;
+  impressions: number | null;
+  reach: number | null;
+  clicks: number | null;
+  linkClicks: number | null;
+  ctr: number | null;
+  cpc: number | null;
+  cpm: number | null;
+  conversions: number | null;
+  conversionValue: number | null;
+}
+
+export interface MetaReportingSummary {
+  totalSpend: number | null;
+  totalImpressions: number | null;
+  totalReach: number | null;
+  totalClicks: number | null;
+  totalLinkClicks: number | null;
+  averageCtr: number | null;
+  averageCpc: number | null;
+  averageCpm: number | null;
+  totalConversions: number | null;
+  totalConversionValue: number | null;
+}
+
+export interface MetaReportingResponse {
+  organizationId: string;
+  adAccount: {
+    accountId: string;
+    name: string;
+    currency: string | null;
+    timezone: string | null;
+  };
+  dateRange: {
+    preset: MetaDatePreset;
+    since: string | null;
+    until: string | null;
+  };
+  summary: MetaReportingSummary;
+  campaigns: MetaCampaignReportItem[];
+  fetchedAt: string;
+}
+
 // =============================================================================
 // PROGRAMMATIC DSP, PUBLISHER NETWORK & SUPPLY PARTNER TYPES (v3.0)
 // =============================================================================

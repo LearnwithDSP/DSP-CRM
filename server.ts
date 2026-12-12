@@ -18,6 +18,7 @@ import {
   CLIENT_MODULES,
 } from './server/dataStore.ts';
 import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
+import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import {
   isPlatformAdminUser,
@@ -318,7 +319,7 @@ async function assertOrgAccess(
   req: AuthedRequest,
   res: Response,
   orgId: string,
-  requiredPerm?: string
+  requiredPerm?: string | string[]
 ): Promise<boolean> {
   const user = req.user;
   if (!user) {
@@ -335,16 +336,24 @@ async function assertOrgAccess(
     return true;
   }
 
+  const requiredList = Array.isArray(requiredPerm)
+    ? requiredPerm
+    : requiredPerm
+    ? [requiredPerm]
+    : [];
+
   if (db) {
     const allowed = await canUserAccessOrganizationDb(db, user, orgId, Boolean(req.isPlatformAdmin));
     if (!allowed) {
       res.status(403).json({ error: 'Access denied: you are not an active member or assigned agency staff for this workspace.' });
       return false;
     }
-    if (requiredPerm) {
+    if (requiredList.length > 0) {
       const perms = await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
-      if (!perms.includes('*') && !perms.includes(requiredPerm)) {
-        res.status(403).json({ error: `Permission denied: missing "${requiredPerm}" authorization.` });
+      if (!perms.includes('*') && !requiredList.some((p) => perms.includes(p))) {
+        res.status(403).json({
+          error: `Permission denied: missing "${requiredList.join(' or ')}" authorization.`,
+        });
         return false;
       }
     }
@@ -355,10 +364,12 @@ async function assertOrgAccess(
     res.status(403).json({ error: 'Access denied.' });
     return false;
   }
-  if (requiredPerm) {
+  if (requiredList.length > 0) {
     const perms = getUserPermissionsForOrganization(user, orgId);
-    if (!perms.includes('*') && !perms.includes(requiredPerm)) {
-      res.status(403).json({ error: `Permission denied: missing "${requiredPerm}".` });
+    if (!perms.includes('*') && !requiredList.some((p) => perms.includes(p))) {
+      res.status(403).json({
+        error: `Permission denied: missing "${requiredList.join(' or ')}".`,
+      });
       return false;
     }
   }
@@ -406,6 +417,7 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
 
 export interface CreateApiAppOptions {
   metaOAuth?: Partial<MetaOAuthOptions>;
+  metaReporting?: Partial<MetaReportingOptions>;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
@@ -3435,6 +3447,18 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: metaServiceDb,
     requireAuth: options.metaOAuth?.requireAuth ?? requireAuth,
     assertOrgAccess: options.metaOAuth?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  const metaReportingServiceDb =
+    options.metaReporting?.serviceDb !== undefined
+      ? options.metaReporting.serviceDb
+      : metaServiceDb;
+
+  registerMetaReportingRoutes(app, {
+    ...options.metaReporting,
+    serviceDb: metaReportingServiceDb,
+    requireAuth: options.metaReporting?.requireAuth ?? requireAuth,
+    assertOrgAccess: options.metaReporting?.assertOrgAccess ?? assertOrgAccess,
   });
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

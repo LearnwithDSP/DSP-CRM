@@ -3,12 +3,14 @@ import { TrendingUp, Target, CreditCard, CheckCircle2, Plus } from 'lucide-react
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel, ModalShell, EmptyState } from '../../components/ui/DataPrimitives';
+import { MetaCampaignReportingPanel } from './MetaCampaignReportingPanel';
 import type { AdCampaign } from '../../types/dspSmart';
 
 export const AdvertisingModule: React.FC = () => {
   const { activeOrgId, organizations, workspace, hasPermission, refreshWorkspace, showToast } =
     useApp();
 
+  const [activeTab, setActiveTab] = useState<'live_meta' | 'proposals'>('live_meta');
   const [showCreate, setShowCreate] = useState(false);
   const [targetOrgId, setTargetOrgId] = useState(
     activeOrgId === 'all' ? organizations[0]?.id || 'org-dsp' : activeOrgId
@@ -79,9 +81,9 @@ export const AdvertisingModule: React.FC = () => {
       <PageHeader
         eyebrow="Paid Acquisition"
         title="Advertising manager"
-        subtitle="Plan, approve, and monitor campaigns across connected ad platforms with strict budget safeguards."
+        subtitle="Inspect live Meta Ads campaign performance and manage workspace ad proposals with strict approval safeguards."
         actions={
-          canWriteAds ? (
+          canWriteAds && activeTab === 'proposals' ? (
             <button
               onClick={() => {
                 setTargetOrgId(
@@ -98,6 +100,35 @@ export const AdvertisingModule: React.FC = () => {
         }
       />
 
+      <div className="flex items-center gap-2 mb-5 border-b border-[#e6ece8] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('live_meta')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            activeTab === 'live_meta'
+              ? 'bg-[#16834b] text-white'
+              : 'bg-white border border-[#e6ece8] text-[#33453a] hover:bg-[#f5f8f6]'
+          }`}
+        >
+          Live Meta Ads reporting
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('proposals')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            activeTab === 'proposals'
+              ? 'bg-[#16834b] text-white'
+              : 'bg-white border border-[#e6ece8] text-[#33453a] hover:bg-[#f5f8f6]'
+          }`}
+        >
+          Ad proposals &amp; approvals ({ads.length})
+        </button>
+      </div>
+
+      {activeTab === 'live_meta' ? (
+        <MetaCampaignReportingPanel />
+      ) : (
+        <>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
           label="Total campaigns"
@@ -255,6 +286,8 @@ export const AdvertisingModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+      )}
+        </>
       )}
 
       <ModalShell
