@@ -147,7 +147,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [agents, setAgents] = useState<AiAgentMeta[]>([]);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [currentSection, setCurrentSectionState] = useState<NavSectionKey>(resolveInitialSectionFromPath);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [authStatusReady, setAuthStatusReady] = useState<boolean>(false);
+  const [sessionReady, setSessionReady] = useState<boolean>(
+    () => !isSupabaseConfigured || !supabase
+  );
+  const loading = !(authStatusReady && sessionReady);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptContext | null>(null);
   const [supabaseRecoveryMode, setSupabaseRecoveryMode] = useState<boolean>(false);
@@ -191,7 +195,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       console.error('Failed to check auth status:', err);
     } finally {
-      setLoading(false);
+      setAuthStatusReady(true);
     }
   }, []);
 
@@ -259,7 +263,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    if (!isSupabaseConfigured || !supabase) {
+      setSessionReady(true);
+      return;
+    }
+
+    let cancelled = false;
 
     const urlSignalsRecovery =
       typeof window !== 'undefined' &&
@@ -269,14 +278,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSupabaseRecoveryMode(true);
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      const token = data.session?.access_token;
-      if (token && !urlSignalsRecovery) {
-        hydrateAfterAuth(token).catch(() => {
-          setApiToken(null);
-        });
-      }
-    });
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        const token = data.session?.access_token;
+        if (token && !urlSignalsRecovery && !cancelled) {
+          try {
+            await hydrateAfterAuth(token);
+          } catch {
+            if (!cancelled) {
+              setApiToken(null);
+              setUser(null);
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore session lookup errors and allow unauthenticated view to render
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSessionReady(true);
+        }
+      });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') {
@@ -301,6 +325,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     return () => {
+      cancelled = true;
       listener.subscription.unsubscribe();
     };
   }, [hydrateAfterAuth]);
@@ -420,6 +445,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = () => {
+    hydrationPromiseRef.current = null;
     void supabase?.auth.signOut();
     setApiToken(null);
     setUser(null);
