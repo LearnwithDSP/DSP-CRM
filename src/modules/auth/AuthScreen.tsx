@@ -17,7 +17,6 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { isSupabaseConfigured } from '../../lib/supabase';
 import { AnimatedAfricaGlobe } from '../../components/auth/AnimatedAfricaGlobe';
 
 interface AuthScreenProps {
@@ -52,9 +51,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onBackToHome,
 }) => {
   const {
-    authStatus,
     supabaseRecoveryMode,
-    claimAdmin,
+    supabaseConfigError,
     login,
     registerSaas,
     requestPasswordReset,
@@ -62,8 +60,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     resendVerificationEmail,
   } = useApp();
 
-  const supabaseActive = Boolean(isSupabaseConfigured || authStatus?.supabaseConfigured);
-  const needsAdminClaim = Boolean(authStatus && !authStatus.adminClaimed && !supabaseActive);
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(
     isPlatformAdminPortal ? 'login' : initialMode
   );
@@ -77,22 +73,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   }, [isPlatformAdminPortal, mode]);
 
-  // First-run admin claim state (local-only mode without Supabase)
-  const [adminName, setAdminName] = useState('Patrick Ezeji');
-  const [adminPassword, setAdminPassword] = useState('');
-
   // Login state
-  const [email, setEmail] = useState(() =>
-    isPlatformAdminPortal && isSupabaseConfigured ? '' : 'patrick@dspacademy.org'
-  );
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
-
-  useEffect(() => {
-    if (isPlatformAdminPortal && supabaseActive && email === 'patrick@dspacademy.org') {
-      setEmail('');
-    }
-  }, [isPlatformAdminPortal, supabaseActive, email]);
 
   // Free Trial Sign-Up state (exact fields from reference design)
   const [regName, setRegName] = useState('');
@@ -131,19 +115,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     regConfirmPassword.length > 0 && regPassword === regConfirmPassword;
   const confirmMismatch =
     touchedConfirm && regConfirmPassword.length > 0 && regPassword !== regConfirmPassword;
-
-  const handleClaimAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSubmitting(true);
-    try {
-      await claimAdmin(adminName, adminPassword);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to set up administrator password.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -503,13 +474,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </p>
                   </div>
 
-                  {/* Error Message (smoothly reserved) */}
-                  {errorMsg && (
+                  {/* Configuration or Error Message */}
+                  {(errorMsg || supabaseConfigError) && (
                     <div
                       role="alert"
                       className="mb-4 px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5] font-medium transition-opacity duration-200"
                     >
-                      {errorMsg}
+                      {errorMsg || supabaseConfigError}
                     </div>
                   )}
 
@@ -814,103 +785,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <span className="h-px flex-1 bg-[#173a24]" />
                   </div>
                 </form>
-              ) : needsAdminClaim ? (
-                /* First-Run Platform Admin Claim inside Sign-In Mode */
-                <form onSubmit={handleClaimAdmin} className="relative z-10 space-y-4">
-                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0c2d19] border border-[#2e6c3d] text-[12px] font-semibold text-[#d2ff7a]">
-                    <span>First-Run Setup</span>
-                  </div>
-                  <div>
-                    <h2 className="font-display text-2xl font-extrabold text-white m-0">
-                      Claim Platform Owner Access
-                    </h2>
-                    <p className="text-xs text-[#a7c2b0] mt-1">
-                      Set an administrator password to initialize your DSP SMART session.
-                    </p>
-                  </div>
-
-                  {errorMsg && (
-                    <div className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">
-                      {errorMsg}
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-[#9fc0aa] mb-1">
-                      Platform Owner Name
-                    </label>
-                    <input
-                      value={adminName}
-                      onChange={(e) => setAdminName(e.target.value)}
-                      required
-                      className="w-full rounded-[10px] bg-[#0a2315] border border-[#235235] focus:border-[#a4f53b] px-3.5 py-2.5 text-sm text-white outline-none transition-colors"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-[#9fc0aa] mb-1">
-                      Administrator Email
-                    </label>
-                    <input
-                      value="patrick@dspacademy.org"
-                      disabled
-                      className="w-full rounded-[10px] bg-[#07190f] border border-[#193d26] text-[#80a08b] px-3.5 py-2.5 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-[#9fc0aa] mb-1">
-                      Choose Password (min. 8 characters) *
-                    </label>
-                    <input
-                      type="password"
-                      value={adminPassword}
-                      onChange={(e) => setAdminPassword(e.target.value)}
-                      required
-                      minLength={8}
-                      placeholder="Enter a strong password"
-                      className="w-full rounded-[10px] bg-[#0a2315] border border-[#235235] focus:border-[#a4f53b] px-3.5 py-2.5 text-sm text-white placeholder-[#799984] outline-none transition-colors"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="group w-full py-3.5 rounded-[11px] bg-[#a4f53b] hover:bg-[#b6ff54] hover:-translate-y-[2px] text-[#06160a] font-bold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Initializing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Initialize & Enter DSP SMART</span>
-                        <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
-                      </>
-                    )}
-                  </button>
-
-                  {isPlatformAdminPortal ? (
-                    <div className="pt-2 text-center text-xs text-[#9eb9a8]">
-                      Restricted to authorised DSP SMART platform administrators.
-                    </div>
-                  ) : (
-                    <div className="pt-2 text-center text-xs text-[#9eb9a8]">
-                      Want a fresh SaaS trial workspace instead?{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('register');
-                          setErrorMsg(null);
-                        }}
-                        className="text-[#a4f53b] hover:text-[#c7ff78] font-semibold underline cursor-pointer"
-                      >
-                        Create Account
-                      </button>
-                    </div>
-                  )}
-                </form>
               ) : mode === 'forgot' ? (
                 <form onSubmit={handleRequestReset} className="relative z-10 space-y-4">
                   <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0c2d19] border border-[#2e6c3d] text-[12px] font-semibold text-[#d2ff7a]">
@@ -986,9 +860,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </p>
                   </div>
 
-                  {errorMsg && (
-                    <div className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">
-                      {errorMsg}
+                  {(errorMsg || supabaseConfigError) && (
+                    <div
+                      role="alert"
+                      className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]"
+                    >
+                      {errorMsg || supabaseConfigError}
                     </div>
                   )}
 
@@ -1050,34 +927,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       </button>
                     </div>
                   </div>
-
-                  {!supabaseActive && (() => {
-                    const visibleAccounts = (authStatus?.demoUsers || []).filter((u) =>
-                      isPlatformAdminPortal ? u.isPlatformAdmin || u.isPlatformSuperAdmin : true
-                    );
-                    if (visibleAccounts.length === 0) return null;
-                    return (
-                      <div className="pt-1">
-                        <span className="text-[11px] text-[#8fad99] block mb-1.5">
-                          {isPlatformAdminPortal
-                            ? 'Authorised platform administrator accounts:'
-                            : 'Configured workspace accounts:'}
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {visibleAccounts.map((u) => (
-                            <button
-                              key={u.email}
-                              type="button"
-                              onClick={() => setEmail(u.email)}
-                              className="text-[11px] px-2.5 py-1 rounded-md bg-[#0c2918] hover:bg-[#143d25] border border-[#204f32] text-[#dcebe1] cursor-pointer transition-colors"
-                            >
-                              {u.fullName}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
 
                   <button
                     type="submit"

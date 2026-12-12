@@ -46,8 +46,20 @@ export async function apiRequest<T>(
     headers,
   });
 
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : await res.text();
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const isJson = contentType.includes('application/json') || contentType.includes('+json');
+  const rawBody = await res.text();
+  let data: any = rawBody;
+
+  if (isJson && rawBody) {
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      const parseErr = new Error(`Invalid JSON response from ${path} (${res.status})`) as ApiError;
+      parseErr.status = res.status;
+      throw parseErr;
+    }
+  }
 
   if (!res.ok) {
     const err = new Error(
@@ -58,6 +70,22 @@ export async function apiRequest<T>(
       err.upgradeRequired = Boolean(data.upgradeRequired);
       err.upgradePrompt = data.upgradePrompt;
     }
+    throw err;
+  }
+
+  const trimmedBody = typeof rawBody === 'string' ? rawBody.trimStart().toLowerCase() : '';
+  const looksLikeHtml =
+    contentType.includes('text/html') ||
+    trimmedBody.startsWith('<!doctype html') ||
+    trimmedBody.startsWith('<html');
+
+  if (!isJson && (path.startsWith('/api/') || looksLikeHtml)) {
+    const err = new Error(
+      looksLikeHtml
+        ? `API endpoint ${path} returned HTML instead of JSON. Check API routing configuration.`
+        : `Unexpected non-JSON response (${contentType || 'unknown'}) from ${path}.`
+    ) as ApiError;
+    err.status = res.status;
     throw err;
   }
 
