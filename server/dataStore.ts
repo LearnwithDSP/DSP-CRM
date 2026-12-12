@@ -190,16 +190,92 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformAdminSettings = {
   updatedBy: 'Platform Configuration',
 };
 
-const createEmptyState = (): ServerDatabaseState => {
-  const hasSupabase = Boolean(
-    (process.env.SUPABASE_URL?.trim() || process.env.VITE_SUPABASE_URL?.trim()) &&
-      (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-        process.env.SUPABASE_SECRET_KEY?.trim() ||
-        process.env.SUPABASE_ANON_KEY?.trim())
+export function normalizeEnvValue(raw?: string | null): string {
+  let value = (raw || '').trim();
+  if (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+const PLACEHOLDER_URL_PATTERNS = [
+  'your-project-id',
+  'your-project-ref',
+  'your-dsp-smart-project',
+  'example.supabase.co',
+  'placeholder',
+];
+
+export function isValidSupabaseUrl(rawUrl?: string | null): boolean {
+  const url = normalizeEnvValue(rawUrl);
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) return false;
+  } catch {
+    return false;
+  }
+  const lower = url.toLowerCase();
+  return !PLACEHOLDER_URL_PATTERNS.some((p) => lower.includes(p));
+}
+
+export function isValidSupabaseKey(rawKey?: string | null): boolean {
+  const key = normalizeEnvValue(rawKey);
+  if (!key || key.length < 20) return false;
+  const lower = key.toLowerCase();
+  if (
+    lower.startsWith('your-') ||
+    lower.startsWith('your_') ||
+    key.startsWith('MY_') ||
+    key.startsWith('<') ||
+    key.endsWith('>') ||
+    lower === 'changeme' ||
+    lower.includes('your-anon-key') ||
+    lower.includes('your-publishable-key') ||
+    lower.includes('your-service-role') ||
+    lower.includes('placeholder')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function resolveSupabaseServerConfig(env: Record<string, string | undefined> = process.env) {
+  const urlCandidates = [env.SUPABASE_URL, env.VITE_SUPABASE_URL].map(normalizeEnvValue);
+  const url = urlCandidates.find((candidate) => isValidSupabaseUrl(candidate)) || '';
+
+  const serviceCandidates = [env.SUPABASE_SERVICE_ROLE_KEY, env.SUPABASE_SECRET_KEY].map(
+    normalizeEnvValue
   );
+  const serviceRoleKey = serviceCandidates.find((candidate) => isValidSupabaseKey(candidate)) || '';
+
+  const anonCandidates = [
+    env.SUPABASE_ANON_KEY,
+    env.SUPABASE_PUBLISHABLE_KEY,
+    env.VITE_SUPABASE_ANON_KEY,
+    env.VITE_SUPABASE_PUBLISHABLE_KEY,
+  ].map(normalizeEnvValue);
+  const anonKey = anonCandidates.find((candidate) => isValidSupabaseKey(candidate)) || '';
+
+  const isConfigured = Boolean(url && (serviceRoleKey || anonKey));
 
   return {
-    adminClaimed: hasSupabase || Boolean(process.env.ADMIN_PASSCODE?.trim()),
+    url,
+    serviceRoleKey,
+    anonKey,
+    isConfigured,
+  };
+}
+
+const createEmptyState = (): ServerDatabaseState => {
+  const hasSupabase = resolveSupabaseServerConfig(process.env).isConfigured;
+
+  return {
+    adminClaimed: hasSupabase || Boolean(normalizeEnvValue(process.env.ADMIN_PASSCODE)),
     platformSettings: { ...DEFAULT_PLATFORM_SETTINGS },
     platformTeamMembers: [],
     users: [],

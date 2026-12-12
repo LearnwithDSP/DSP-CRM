@@ -78,12 +78,6 @@ interface AuthStatusInfo {
   adminClaimed: boolean;
   supabaseConfigured: boolean;
   aiConfigured: boolean;
-  demoUsers: {
-    email: string;
-    fullName: string;
-    isPlatformSuperAdmin: boolean;
-    isPlatformAdmin?: boolean;
-  }[];
 }
 
 export interface UpgradePromptContext {
@@ -115,7 +109,6 @@ interface AppContextValue {
   refreshWorkspace: () => Promise<void>;
   hasPermission: (perm: string) => boolean;
   showToast: (msg: string) => void;
-  claimAdmin: (fullName: string, password: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   registerSaas: (
     payload: {
@@ -312,38 +305,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [hydrateAfterAuth]);
 
-  const claimAdmin = async (fullName: string, password: string) => {
-    const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/claim-admin', {
-      method: 'POST',
-      body: JSON.stringify({ fullName, password }),
-    });
-    await hydrateAfterAuth(res.token, 'org-dsp');
-    await loadAuthStatus();
-    showToast(`Welcome to DSP SMART, ${res.user.fullName}.`);
-  };
-
   const login = async (email: string, password: string) => {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (!error && data.session?.access_token) {
-        await hydrateAfterAuth(data.session.access_token);
-        showToast('Signed in via Supabase Auth.');
-        return;
-      }
-      if (error) {
-        const isInvalidCreds = error.message.toLowerCase().includes('invalid login credentials');
-        if (!isInvalidCreds || !authStatus?.adminClaimed) {
-          throw new Error(isInvalidCreds ? 'Invalid email or password.' : error.message);
-        }
-      }
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error(
+        getSupabaseConfigurationError() ||
+          'Supabase Auth is not configured for this environment.'
+      );
     }
 
-    const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
     });
-    await hydrateAfterAuth(res.token);
-    showToast(`Signed in as ${res.user.fullName}.`);
+    if (error) {
+      const isInvalidCreds = error.message.toLowerCase().includes('invalid login credentials');
+      throw new Error(isInvalidCreds ? 'Invalid email or password.' : error.message);
+    }
+    if (!data.session?.access_token) {
+      throw new Error('Unable to establish an authenticated Supabase session.');
+    }
+
+    await hydrateAfterAuth(data.session.access_token);
+    showToast('Signed in via Supabase Auth.');
   };
 
   const registerSaas = async (
@@ -356,46 +339,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     onBeforeHydrate?: () => Promise<void>
   ): Promise<'authenticated' | 'verification_required'> => {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.auth.signUp({
-        email: payload.email,
-        password: payload.password,
-        options: {
-          emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
-          data: {
-            full_name: payload.fullName,
-            organization_name: payload.organizationName,
-          },
-        },
-      });
-      if (error) {
-        throw new Error(error.message);
-      }
-      if (!data.session) {
-        if (onBeforeHydrate) await onBeforeHydrate();
-        showToast('Verification link sent to your work email.');
-        return 'verification_required';
-      }
-      if (onBeforeHydrate) await onBeforeHydrate();
-      await hydrateAfterAuth(data.session.access_token);
-      await loadAuthStatus();
-      showToast(`Workspace "${payload.organizationName}" ready.`);
-      return 'authenticated';
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error(
+        getSupabaseConfigurationError() ||
+          'Supabase Auth is not configured for this environment.'
+      );
     }
 
-    const res = await apiRequest<{ token: string; user: UserProfile; defaultOrgId: string }>(
-      '/api/auth/register',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
-    if (onBeforeHydrate) {
-      await onBeforeHydrate();
+    const { data, error } = await supabase.auth.signUp({
+      email: payload.email,
+      password: payload.password,
+      options: {
+        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        data: {
+          full_name: payload.fullName,
+          organization_name: payload.organizationName,
+        },
+      },
+    });
+    if (error) {
+      throw new Error(error.message);
     }
-    await hydrateAfterAuth(res.token, res.defaultOrgId);
+    if (!data.session) {
+      if (onBeforeHydrate) await onBeforeHydrate();
+      showToast('Verification link sent to your work email.');
+      return 'verification_required';
+    }
+    if (onBeforeHydrate) await onBeforeHydrate();
+    await hydrateAfterAuth(data.session.access_token);
     await loadAuthStatus();
-    showToast(`Workspace "${payload.organizationName}" created.`);
+    showToast(`Workspace "${payload.organizationName}" ready.`);
     return 'authenticated';
   };
 
@@ -510,7 +483,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshWorkspace,
         hasPermission,
         showToast,
-        claimAdmin,
         login,
         registerSaas,
         requestPasswordReset,

@@ -2,10 +2,10 @@ import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { registerMetaOAuthRoutes } from './server/metaOAuth.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   dbStore,
+  resolveSupabaseServerConfig,
   hashPassword,
   verifyPassword,
   getAccessibleOrganizationsForUser,
@@ -64,27 +64,11 @@ const PORT = Number(process.env.PORT) || 3000;
 const SIGNING_SECRET =
   process.env.SESSION_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
-const SUPABASE_URL =
-  process.env.SUPABASE_URL?.trim() || process.env.VITE_SUPABASE_URL?.trim() || '';
-const SUPABASE_SERVICE_ROLE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-  process.env.SUPABASE_SECRET_KEY?.trim() ||
-  '';
-const SUPABASE_ANON_KEY =
-  process.env.SUPABASE_ANON_KEY?.trim() ||
-  process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ||
-  process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
-  process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
-  '';
-
-const isSupabaseServerConfigured = Boolean(
-  SUPABASE_URL &&
-    SUPABASE_URL.startsWith('https://') &&
-    !SUPABASE_URL.includes('your-dsp-smart-project') &&
-    !SUPABASE_URL.includes('your-project-ref') &&
-    !SUPABASE_URL.includes('your-project-id') &&
-    (SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY)
-);
+const supabaseEnv = resolveSupabaseServerConfig(process.env);
+const SUPABASE_URL = supabaseEnv.url;
+const SUPABASE_SERVICE_ROLE_KEY = supabaseEnv.serviceRoleKey;
+const SUPABASE_ANON_KEY = supabaseEnv.anonKey;
+const isSupabaseServerConfigured = supabaseEnv.isConfigured;
 
 const supabaseServer: SupabaseClient | null = isSupabaseServerConfigured
   ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY, {
@@ -421,14 +405,6 @@ export function createApiApp(): express.Express {
     next();
   });
   app.use(express.json({ limit: '4mb' }));
-
-  // Meta OAuth routes use the service-role client only after explicit user/org authorization.
-  registerMetaOAuthRoutes(app, {
-    serviceDb: SUPABASE_SERVICE_ROLE_KEY ? supabaseServer : null,
-    requireAuth,
-    assertOrgAccess: (req, res, orgId, permission) =>
-      assertOrgAccess(req as AuthedRequest, res, orgId, permission),
-  });
 
   // ---------------------------------------------------------------------------
   // PUBLIC HEALTH & AUTH STATUS
