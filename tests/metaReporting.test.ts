@@ -1156,3 +1156,57 @@ test('Pure helper validation for budget conversion, conversion deduplication, an
   const invalidPreset = resolveMetaDateRange('lifetime', undefined, undefined);
   assert.ok(invalidPreset.error);
 });
+
+test('KPI metric cards enforce clamp typography, grid/flex containment, and full value visibility across small and extreme values', async () => {
+  const { getKpiValueSizeClass } = await import('../src/components/ui/DataPrimitives.tsx');
+
+  // Small values (e.g. Today preset)
+  assert.equal(getKpiValueSizeClass('$0.00'), 'dsp-kpi-value--sm');
+  assert.equal(getKpiValueSizeClass('2.50%'), 'dsp-kpi-value--sm');
+  assert.equal(getKpiValueSizeClass('420'), 'dsp-kpi-value--sm');
+
+  // Medium values
+  assert.equal(getKpiValueSizeClass('NGN 15,000.50'), 'dsp-kpi-value--md');
+  assert.equal(getKpiValueSizeClass('12,345,678'), 'dsp-kpi-value--sm');
+
+  // Large values (e.g. Last 30 days / Custom range)
+  assert.equal(getKpiValueSizeClass('NGN 125,450,890.50'), 'dsp-kpi-value--lg');
+  assert.equal(getKpiValueSizeClass('NGN 15,000,000.50'), 'dsp-kpi-value--lg');
+  assert.equal(getKpiValueSizeClass('NGN 1,125,450,890.50'), 'dsp-kpi-value--xl');
+
+  // Extreme values
+  assert.equal(getKpiValueSizeClass('NGN 999,999,999,999.99'), 'dsp-kpi-value--xl');
+  assert.equal(getKpiValueSizeClass('NGN 999,999,999,999,999.99'), 'dsp-kpi-value--xxl');
+
+  const cssSource = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  assert.ok(cssSource.includes('.dsp-kpi-card'));
+  assert.ok(cssSource.includes('.dsp-kpi-value'));
+  assert.ok(cssSource.includes('clamp('));
+  assert.ok(cssSource.includes('min-width: 0'));
+  assert.ok(cssSource.includes('max-width: 100%'));
+  assert.ok(cssSource.includes('box-sizing: border-box'));
+  assert.ok(!cssSource.includes('text-overflow: ellipsis'));
+
+  const dataPrimitivesSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ui/DataPrimitives.tsx'),
+    'utf8'
+  );
+  assert.ok(dataPrimitivesSource.includes('min-w-0'));
+  assert.ok(dataPrimitivesSource.includes('max-w-full'));
+  assert.ok(dataPrimitivesSource.includes('box-border'));
+  assert.ok(dataPrimitivesSource.includes('h-full flex flex-col justify-between'));
+
+  // Ensure the KPI value element never uses truncate / overflow-hidden / text-ellipsis
+  const kpiValueLineMatch = dataPrimitivesSource.match(/className=\{`dsp-kpi-value[\s\S]*?>/);
+  assert.ok(kpiValueLineMatch);
+  assert.ok(!kpiValueLineMatch[0].includes('truncate'));
+  assert.ok(!kpiValueLineMatch[0].includes('overflow-hidden'));
+  assert.ok(!kpiValueLineMatch[0].includes('text-ellipsis'));
+
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/modules/ads/MetaCampaignReportingPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(panelSource.includes('grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'));
+  assert.ok(!panelSource.includes('xl:grid-cols-6'));
+});

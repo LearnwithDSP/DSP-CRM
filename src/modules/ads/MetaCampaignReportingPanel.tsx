@@ -292,7 +292,7 @@ export const MetaCampaignReportingPanel: React.FC = () => {
     DATE_PRESETS.find((p) => p.key === preset)?.label || 'Last 30 days';
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0 max-w-full box-border">
       {/* Controls & Account Context Bar */}
       <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-[#eff3f0]">
@@ -430,8 +430,8 @@ export const MetaCampaignReportingPanel: React.FC = () => {
 
       {/* Initial Loading Skeleton */}
       {loading && !report && !errorState && (
-        <div className="space-y-4" aria-busy="true">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div className="space-y-4 min-w-0 max-w-full" aria-busy="true">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0 max-w-full">
             {Array.from({ length: 6 }).map((_, idx) => (
               <div
                 key={idx}
@@ -475,7 +475,7 @@ export const MetaCampaignReportingPanel: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0 max-w-full">
             <StatCard
               label="Total ad spend"
               value={formatCurrencyValue(report.summary.totalSpend, currency)}

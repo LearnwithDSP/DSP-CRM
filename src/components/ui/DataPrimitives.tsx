@@ -20,6 +20,15 @@ export const PageHeader: React.FC<{
   </div>
 );
 
+export function getKpiValueSizeClass(value: string | number): string {
+  const len = String(value).trim().length;
+  if (len <= 10) return 'dsp-kpi-value--sm';
+  if (len <= 14) return 'dsp-kpi-value--md';
+  if (len <= 18) return 'dsp-kpi-value--lg';
+  if (len <= 24) return 'dsp-kpi-value--xl';
+  return 'dsp-kpi-value--xxl';
+}
+
 export const StatCard: React.FC<{
   label: string;
   value: string | number;
@@ -33,17 +42,22 @@ export const StatCard: React.FC<{
       : tone === 'warning'
       ? 'text-[#a96a12]'
       : 'text-[#16834b]';
+  const valueSizeClass = getKpiValueSizeClass(value);
 
   return (
-    <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)] min-w-0">
-      <div className="flex items-center justify-between text-[12px] text-[#718078]">
-        <span className="truncate">{label}</span>
-        {icon && <span className="text-[#718078] shrink-0">{icon}</span>}
+    <div className="dsp-kpi-card bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)] min-w-0 max-w-full w-full box-border h-full flex flex-col justify-between">
+      <div className="flex items-start justify-between gap-2 text-[12px] text-[#718078] min-w-0 max-w-full">
+        <span className="min-w-0 flex-1 leading-snug break-words">{label}</span>
+        {icon && <span className="text-[#718078] shrink-0 mt-0.5">{icon}</span>}
       </div>
-      <div className="text-[26px] font-extrabold tracking-tight text-[#15221b] my-2 tabular-nums leading-none">
+      <div
+        className={`dsp-kpi-value ${valueSizeClass} font-extrabold tracking-tight text-[#15221b] my-2.5 tabular-nums`}
+      >
         {value}
       </div>
-      <div className={`text-[11px] font-semibold ${detailColor}`}>{detail}</div>
+      <div className={`text-[11px] font-semibold leading-snug min-w-0 max-w-full break-words ${detailColor}`}>
+        {detail}
+      </div>
     </div>
   );
 };
