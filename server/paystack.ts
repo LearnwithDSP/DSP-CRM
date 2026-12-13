@@ -81,29 +81,53 @@ export async function verifyPaystackTransaction(
 }
 
 /**
- * Verify Paystack's current timestamped webhook signature.
- * Paystack signs: timestamp + "." + raw request body using HMAC-SHA512.
+ * Verify both current timestamped Paystack-Signature (whsec_) and legacy
+ * X-Paystack-Signature (secret key) headers against the exact raw request body.
  */
 export function verifyPaystackWebhookSignature(
   rawBody: Buffer,
   signatureHeader: string | undefined,
   webhookSecret: string | undefined,
   nowSeconds = Math.floor(Date.now() / 1000),
-  toleranceSeconds = 300
+  toleranceSeconds = 300,
+  legacySignatureHeader?: string,
+  legacySecretKey?: string
 ): boolean {
-  if (!signatureHeader || !webhookSecret) return false;
-  const match = /^t=(\d+),v1=([a-f0-9]{128})$/i.exec(signatureHeader.trim());
-  if (!match) return false;
-  const timestamp = Number(match[1]);
-  if (!Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > toleranceSeconds) {
-    return false;
+  if (signatureHeader && webhookSecret) {
+    const fields = signatureHeader.split(',').map((part) => part.trim());
+    let timestamp: number | null = null;
+    const signatures: string[] = [];
+    for (const field of fields) {
+      const separator = field.indexOf('=');
+      if (separator < 1) continue;
+      const key = field.slice(0, separator).trim();
+      const value = field.slice(separator + 1).trim();
+      if (key === 't') {
+        if (timestamp !== null || !/^\\d+$/.test(value)) return false;
+        timestamp = Number(value);
+      } else if (key === 'v1') {
+        const colon = value.indexOf(':');
+        if (colon >= 0) signatures.push(value.slice(colon + 1));
+      }
+    }
+    if (timestamp !== null && signatures.length > 0 &&
+        Number.isSafeInteger(timestamp) &&
+        Math.abs(nowSeconds - timestamp) <= toleranceSeconds) {
+      const expected = crypto.createHmac('sha512', webhookSecret)
+        .update(`${timestamp}.`).update(rawBody).digest();
+      for (const signature of signatures) {
+        if (!/^[a-f0-9]{128}$/i.test(signature)) continue;
+        const supplied = Buffer.from(signature, 'hex');
+        if (supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected)) return true;
+      }
+    }
   }
-  const expected = crypto
-    .createHmac('sha512', webhookSecret)
-    .update(`${timestamp}.`)
-    .update(rawBody)
-    .digest('hex');
-  const supplied = Buffer.from(match[2], 'hex');
-  const calculated = Buffer.from(expected, 'hex');
-  return supplied.length === calculated.length && crypto.timingSafeEqual(supplied, calculated);
+
+  // Legacy header is a raw-body HMAC with no timestamp.
+  if (legacySignatureHeader && legacySecretKey && /^[a-f0-9]{128}$/i.test(legacySignatureHeader.trim())) {
+    const expected = crypto.createHmac('sha512', legacySecretKey).update(rawBody).digest();
+    const supplied = Buffer.from(legacySignatureHeader.trim(), 'hex');
+    return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+  }
+  return false;
 }
