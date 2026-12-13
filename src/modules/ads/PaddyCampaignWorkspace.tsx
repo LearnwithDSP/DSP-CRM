@@ -494,7 +494,7 @@ export const PaddyCampaignWorkspace: React.FC = () => {
     setErrMsg(null);
     try {
       let currentBp = selectedBlueprint;
-      if (currentBp.status === 'approved') {
+      if (currentBp.status === 'approved' || currentBp.status === 'failed') {
         currentBp = await apiRequest<PaddyCampaignBlueprint>(
           `/api/paddy/campaigns/${currentBp.id}/authorize-launch`,
           {
