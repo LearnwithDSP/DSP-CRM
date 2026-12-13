@@ -11,6 +11,7 @@ const APP_SECRET = 'test-meta-app-secret';
 
 async function withServer(run: (baseUrl: string, stored: any[]) => Promise<void>) {
   const stored: any[] = [];
+  const processed: string[] = [];
   const serviceDb: any = {
     from(table: string) {
       assert.equal(table, 'whatsapp_webhook_events');
@@ -22,7 +23,15 @@ async function withServer(run: (baseUrl: string, stored: any[]) => Promise<void>
           stored.push(row);
           return { error: null };
         },
+        update: (_values: any) => ({
+          eq: async (_column: string, _value: string) => ({ error: null }),
+        }),
       };
+    },
+    rpc: async (name: string, args: any) => {
+      assert.equal(name, 'process_whatsapp_webhook_event');
+      processed.push(args.p_event_hash);
+      return { data: { status: 'processed' }, error: null };
     },
   };
   const app = express();
@@ -65,6 +74,7 @@ test('WhatsApp webhook POST validates signature and persists the raw event once'
     assert.equal((await send()).status, 200);
     assert.equal(stored.length, 1);
     assert.equal(stored[0].payload.object, 'whatsapp_business_account');
+    assert.equal(processed.length, 2, 'both initial and duplicate deliveries may resume idempotent processing');
   });
 });
 
