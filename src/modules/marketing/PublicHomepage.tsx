@@ -457,30 +457,42 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
             {[
               {
-                name: 'Starter SaaS',
-                price: '₦49,000',
+                name: 'Starter',
+                price: '₦29,900',
+                annual: '₦299,000',
                 period: '/ month',
-                summary: 'Self-service CRM, marketing campaigns, and AI planning for growing businesses.',
-                features: ['Up to 5 team members', 'CRM & Unified Inbox', 'AI Draft & Approve Mode'],
+                summary: 'Get your customer relationships and marketing organised without stretching your budget.',
+                features: ['3 team members', 'CRM & lead management', 'Campaign reporting', '75 AI requests monthly'],
                 featured: false,
               },
               {
-                name: 'Growth Programmatic',
-                price: '₦149,000',
+                name: 'Growth',
+                price: '₦59,900',
+                annual: '₦599,000',
                 period: '/ month',
-                summary: 'Full programmatic DSP buying, ad inventory tracking, and automated CRM workflows.',
-                features: ['Up to 20 team members', 'Programmatic DSP Desk', 'Multi-currency Media Ledger'],
+                summary: 'The complete growth workspace for teams ready to attract, engage and convert more customers.',
+                features: ['10 team members', 'AI, content & marketing tools', 'Unified Inbox & automations', '4 connected ad accounts'],
                 featured: true,
               },
               {
-                name: 'Agency & Enterprise',
-                price: 'Custom',
-                period: 'multi-workspace',
-                summary: 'Manage multiple client organizations, publisher onboarding, and agency retainers.',
-                features: ['Unlimited client workspaces', 'Publisher verification tools', 'Dedicated staff assignment'],
+                name: 'Pro + Ads',
+                price: '₦99,900',
+                annual: '₦999,000',
+                period: '/ month',
+                summary: 'Advanced campaign operations, multi-account oversight and deeper business intelligence.',
+                features: ['25 team members', 'Programmatic advertising tools', 'Finance & advanced analytics', '12 connected ad accounts'],
+                featured: false,
+              },
+              {
+                name: 'Programmatic',
+                price: '₦199,900',
+                annual: '₦1,999,000',
+                period: '/ month',
+                summary: 'Powerful buying and inventory controls for serious advertisers and media operations.',
+                features: ['40 team members', 'Direct & exchange DSP controls', 'Advanced pacing and attribution', '30 connected ad accounts'],
                 featured: false,
               },
             ].map((tier) => (
@@ -488,18 +500,22 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 key={tier.name}
                 className={`rounded-xl p-6 flex flex-col justify-between border ${
                   tier.featured
-                    ? 'bg-[#092415] border-[#4ca832]'
+                    ? 'bg-[#092415] border-[#4ca832] shadow-[0_0_30px_rgba(76,168,50,0.12)]'
                     : 'bg-[#071b0f] border-[#163823]'
                 }`}
               >
                 <div>
+                  {tier.featured && (
+                    <span className="inline-flex rounded-full bg-[#a4f53b] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wide text-[#06160a] mb-3">
+                      Most Popular
+                    </span>
+                  )}
                   <h3 className="font-display text-lg font-bold text-white mb-1">{tier.name}</h3>
                   <div className="flex items-baseline gap-1.5 my-3">
-                    <span className="text-2xl font-extrabold text-white tabular-nums">
-                      {tier.price}
-                    </span>
+                    <span className="text-2xl font-extrabold text-white tabular-nums">{tier.price}</span>
                     <span className="text-xs text-[#89a993]">{tier.period}</span>
                   </div>
+                  <p className="text-[11px] text-[#a4f53b] mb-3">or {tier.annual} yearly — 2 months free</p>
                   <p className="text-xs text-[#9eb7a6] leading-relaxed mb-5">{tier.summary}</p>
                   <ul className="space-y-2 mb-6 text-xs text-[#d6e7dc]">
                     {tier.features.map((f) => (
@@ -510,7 +526,6 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     ))}
                   </ul>
                 </div>
-
                 <button
                   type="button"
                   onClick={onStartTrial}
@@ -520,11 +535,14 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                       : 'bg-[#0d2d1b] hover:bg-[#144227] border border-[#245336] text-white'
                   }`}
                 >
-                  Start Free Trial
+                  Start 7-Day Free Trial
                 </button>
               </div>
             ))}
           </div>
+          <p className="text-center text-xs text-[#89a993] mt-7">
+            Try DSP SMART free for 7 days. No payment required to explore your Growth workspace. Media spend is funded separately.
+          </p>
         </div>
       </section>
 

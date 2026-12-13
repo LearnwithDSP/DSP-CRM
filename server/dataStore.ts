@@ -151,7 +151,7 @@ export const ROLE_PERMISSIONS: Record<PlatformRoleKey, string[]> = {
 };
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformAdminSettings = {
-  defaultTrialDays: 14,
+  defaultTrialDays: 7,
   defaultTrialPlanKey: 'growth',
   trialEndingSoonThresholdDays: 3,
   defaultGracePeriodDays: 3,

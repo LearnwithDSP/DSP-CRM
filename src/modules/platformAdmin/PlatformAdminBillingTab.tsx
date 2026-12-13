@@ -20,7 +20,7 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
 }) => {
   const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null);
   const [planPriceNaira, setPlanPriceNaira] = useState('');
-  const [planTrialDays, setPlanTrialDays] = useState('14');
+  const [planTrialDays, setPlanTrialDays] = useState('7');
   const [planTrialEnabled, setPlanTrialEnabled] = useState(true);
   const [planDefaultTrial, setPlanDefaultTrial] = useState(false);
 
