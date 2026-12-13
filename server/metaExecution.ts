@@ -716,6 +716,8 @@ export async function publishApprovedCampaignToMetaDb(params: {
   }
 
   const steps: Array<{ step: string; status: 'ok' | 'failed' | 'rolled_back'; detail: string }> = [];
+  // Resume a safely-paused partial attempt instead of creating duplicate Meta objects.
+  const previousMetaIds = current.metaIds || {};
   const metaIds: {
     campaignId?: string;
     adSetIds: string[];
@@ -723,20 +725,33 @@ export async function publishApprovedCampaignToMetaDb(params: {
     adIds: string[];
     imageHashes: Record<string, string>;
   } = {
-    adSetIds: [],
-    creativeIds: [],
-    adIds: [],
-    imageHashes: {},
+    campaignId: previousMetaIds.campaignId,
+    adSetIds: previousMetaIds.adSetIds || [],
+    creativeIds: previousMetaIds.creativeIds || [],
+    adIds: previousMetaIds.adIds || [],
+    imageHashes: previousMetaIds.imageHashes || {},
   };
 
+  // The current retry path can safely resume only before any ad sets/ads were created.
+  // Do not risk duplicating partially-created ad sets or ads.
+  if (metaIds.adSetIds.length > 0 || metaIds.creativeIds.length > 0 || metaIds.adIds.length > 0) {
+    const err: any = new Error(
+      'A previous Meta attempt already created ad sets or ads. Automatic retry is blocked to prevent duplicates; inspect the paused Meta objects before retrying.'
+    );
+    err.status = 409;
+    throw err;
+  }
+
+  const isCboCampaign =
+    current.aiBlueprint.budget?.budgetLevel === 'CBO' &&
+    Number(current.aiBlueprint.budget?.dailyBudgetAmount || 0) > 0;
+
   try {
-    // 1. Create Meta Campaign strictly PAUSED first
+    // 1. Reuse an existing paused campaign from a previous partial attempt; otherwise create one PAUSED.
+    if (!metaIds.campaignId) {
     const campaignUrl = new URL(
       `https://graph.facebook.com/${creds.graphVersion}/act_${creds.adAccountId}/campaigns`
     );
-    const isCboCampaign =
-      current.aiBlueprint.budget?.budgetLevel === 'CBO' &&
-      Number(current.aiBlueprint.budget?.dailyBudgetAmount || 0) > 0;
     const campBody = new URLSearchParams();
     campBody.set('access_token', creds.accessToken);
     campBody.set('appsecret_proof', creds.proof);
@@ -768,6 +783,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
     }
     metaIds.campaignId = String(campRes.payload.id);
     steps.push({ step: 'create_campaign_paused', status: 'ok', detail: `Campaign ${metaIds.campaignId} created PAUSED.` });
+    } else {
+      steps.push({ step: 'reuse_campaign_paused', status: 'ok', detail: `Reusing existing partial campaign ${metaIds.campaignId}; it will remain PAUSED.` });
+    }
 
     // 2. Upload ONLY approved selected creative assets to Meta adimages
     for (const cr of approvedCreatives) {
@@ -780,29 +798,34 @@ export async function publishApprovedCampaignToMetaDb(params: {
         throw new Error(`Approved asset ${targetAssetId} could not be loaded for workspace.`);
       }
 
-      const imgUrl = new URL(
-        `https://graph.facebook.com/${creds.graphVersion}/act_${creds.adAccountId}/adimages`
-      );
-      const form = new FormData();
-      form.append('access_token', creds.accessToken);
-      form.append('appsecret_proof', creds.proof);
-      form.append(
-        'filename',
-        new Blob([new Uint8Array(loaded.buffer)], { type: loaded.asset.mimeType }),
-        loaded.asset.fileName
-      );
+      let hash = metaIds.imageHashes[cr.id];
+      if (!hash) {
+        const imgUrl = new URL(
+          `https://graph.facebook.com/${creds.graphVersion}/act_${creds.adAccountId}/adimages`
+        );
+        const form = new FormData();
+        form.append('access_token', creds.accessToken);
+        form.append('appsecret_proof', creds.proof);
+        form.append(
+          'filename',
+          new Blob([new Uint8Array(loaded.buffer)], { type: loaded.asset.mimeType }),
+          loaded.asset.fileName
+        );
 
-      const imgRes = await callMetaGraphJson<{ images?: Record<string, { hash?: string }> }>(
-        fetchImpl,
-        imgUrl,
-        { method: 'POST', body: form }
-      );
-      const firstImg = imgRes.payload?.images ? Object.values(imgRes.payload.images)[0] : undefined;
-      const hash = firstImg?.hash;
-      if (!imgRes.ok || !hash) {
-        throw new Error(imgRes.errorMessage || `Meta rejected image upload for "${cr.conceptName}".`);
+        const imgRes = await callMetaGraphJson<{ images?: Record<string, { hash?: string }> }>(
+          fetchImpl,
+          imgUrl,
+          { method: 'POST', body: form }
+        );
+        const firstImg = imgRes.payload?.images ? Object.values(imgRes.payload.images)[0] : undefined;
+        if (!imgRes.ok || !firstImg?.hash) {
+          throw new Error(imgRes.errorMessage || `Meta rejected image upload for "${cr.conceptName}".`);
+        }
+        hash = firstImg.hash;
+        metaIds.imageHashes[cr.id] = hash;
+      } else {
+        steps.push({ step: `reuse_image_${cr.conceptKey}`, status: 'ok', detail: 'Reusing previously uploaded Meta image hash.' });
       }
-      metaIds.imageHashes[cr.id] = hash;
       await serviceDb
         .from('paddy_campaign_creatives')
         .update({ meta_image_hash: hash })
@@ -860,7 +883,15 @@ export async function publishApprovedCampaignToMetaDb(params: {
       body.set('name', adSet.name);
       body.set('status', 'PAUSED');
       body.set('billing_event', adSet.billingEvent || 'IMPRESSIONS');
-      body.set('optimization_goal', adSet.optimizationGoal || 'LINK_CLICKS');
+      // Website lead campaigns use OFFSITE_CONVERSIONS; LEAD_GENERATION is for Meta-native lead flows.
+      const isWebsiteLeadCampaign =
+        current.aiBlueprint.overview?.metaObjective === 'OUTCOME_LEADS' &&
+        (current.aiBlueprint.conversion?.conversionLocation || '').toUpperCase() === 'WEBSITE' &&
+        Boolean(current.aiBlueprint.conversion?.pixelOrDatasetId);
+      const optimizationGoal = isWebsiteLeadCampaign
+        ? 'OFFSITE_CONVERSIONS'
+        : (adSet.optimizationGoal || 'LINK_CLICKS');
+      body.set('optimization_goal', optimizationGoal);
       if (!isCboCampaign) {
         body.set('bid_strategy', adSet.bidStrategy || 'LOWEST_COST_WITHOUT_CAP');
         body.set('daily_budget', String(Math.max(100, Math.round(Number(adSet.dailyBudgetAmount || 5000) * 100))));

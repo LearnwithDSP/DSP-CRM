@@ -1030,7 +1030,7 @@ export async function fetchWorkspaceDataDb(
     }),
   ];
 
-  const programsMap = new Map((programsRes.data || []).map((p: any) => [p.id, p]));
+  const programsMap = new Map<string, any>((programsRes.data || []).map((p: any) => [String(p.id), p]));
   const students: StudentEnrollment[] = (studentsRes.data || []).map((s: any) => {
     const ct = contactById.get(s.contact_id);
     const prog = programsMap.get(s.program_id);
