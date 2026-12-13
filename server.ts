@@ -22,6 +22,7 @@ import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
+import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature } from './server/paystack.ts';
 import {
   isPlatformAdminUser,
   isDspInternalTeamMember,
@@ -2448,6 +2449,56 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       });
     } catch (err) {
       next(err);
+    }
+  });
+
+  app.post('/api/billing/paystack/initialize', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured on the server.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a valid workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId))) return;
+      const perms = await getUserPermissionsForOrgDb(db, req.user!, orgId, Boolean(req.isPlatformAdmin));
+      if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
+        return res.status(403).json({ error: 'Workspace owner or billing permissions required.' });
+      }
+      const planKey = String(req.body?.planKey || '').trim();
+      const billingCycle = req.body?.billingCycle === 'annual' ? 'annual' : 'monthly';
+      const { data: plan, error: planError } = await db.from('subscription_plans').select('*')
+        .eq('plan_key', planKey).eq('is_active', true).eq('is_public', true).maybeSingle();
+      if (planError || !plan) return res.status(404).json({ error: 'Selected subscription plan is unavailable.' });
+      const amount = billingCycle === 'annual'
+        ? Number(plan.annual_price_minor || Number(plan.monthly_price_minor) * 10)
+        : Number(plan.monthly_price_minor);
+      if (!Number.isSafeInteger(amount) || amount <= 0) return res.status(400).json({ error: 'This plan has no payable price configured.' });
+      const { data: org } = await db.from('organizations').select('id,name').eq('id', orgId).maybeSingle();
+      if (!org) return res.status(404).json({ error: 'Workspace not found.' });
+      const reference = `DSP-${crypto.randomUUID().replace(/-/g, '')}`;
+      const baseUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://dsp-crm-theta.vercel.app').replace(/\/$/, '');
+      const callbackUrl = `${baseUrl}/billing?payment=paystack`;
+      const { data: pending, error: pendingError } = await db.from('payment_transactions').insert({
+        organization_id: orgId, provider: 'paystack', provider_reference: reference,
+        payment_method: 'Paystack', currency: plan.currency || 'NGN', amount_minor: amount,
+        status: 'pending', raw_metadata: { planKey, billingCycle, initiatedBy: req.user!.id },
+      }).select('id').single();
+      if (pendingError || !pending) return res.status(500).json({ error: 'Unable to create payment record.' });
+      try {
+        const checkout = await initializePaystackTransaction({
+          secretKey: process.env.PAYSTACK_SECRET_KEY!,
+        }, {
+          email: req.user!.email, amount, currency: plan.currency || 'NGN', reference,
+          callback_url: callbackUrl,
+          metadata: { organizationId: orgId, organizationName: org.name, planKey, billingCycle, paymentRecordId: pending.id },
+        });
+        return res.status(201).json({ authorizationUrl: checkout.authorization_url, reference: checkout.reference });
+      } catch (error) {
+        await db.from('payment_transactions').update({ status: 'failed', failure_reason: 'Paystack checkout initialization failed.' }).eq('id', pending.id);
+        throw error;
+      }
+    } catch (error) {
+      next(error);
     }
   });
 
