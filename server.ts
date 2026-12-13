@@ -473,11 +473,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         secretKey: process.env.PAYSTACK_SECRET_KEY || '',
         webhookSecret: process.env.PAYSTACK_WEBHOOK_SECRET,
       }, reference);
+      const verifiedMeta = typeof verified.metadata === 'string'
+        ? (() => { try { return JSON.parse(verified.metadata) as Record<string, any>; } catch { return {}; } })()
+        : (verified.metadata && typeof verified.metadata === 'object' ? verified.metadata : {});
       const meta = (pending.raw_metadata && typeof pending.raw_metadata === 'object' ? pending.raw_metadata : {}) as Record<string, any>;
       if (verified.status !== 'success' || verified.currency !== pending.currency ||
           Number(verified.amount) !== Number(pending.amount_minor) ||
-          String(verified.metadata?.organizationId || '') !== String(pending.organization_id) ||
-          String(verified.metadata?.planKey || '') !== String(meta.planKey || '')) {
+          String(verifiedMeta.organizationId || '') !== String(pending.organization_id) ||
+          String(verifiedMeta.planKey || '') !== String(meta.planKey || '')) {
         await db.from('payment_transactions').update({ status: 'failed', failure_reason: 'Paystack verification details did not match checkout.' }).eq('id', pending.id);
         return;
       }
