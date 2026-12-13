@@ -1,5 +1,4 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { GoogleGenAI, Type } from '@google/genai';
 import {
   isMissingTableError,
   isUuid,
@@ -383,9 +382,8 @@ export async function runAiOrchestrator(input: AiOrchestrationInput): Promise<Ai
   }
 
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
 
-  if (!openaiKey && !geminiKey) {
+  if (!openaiKey) {
     throw new Error(
       'OPENAI_API_KEY is not configured on the server. Add OPENAI_API_KEY in environment variables to enable the DSP SMART GPT AI Brain.'
     );
@@ -472,126 +470,94 @@ STRICT RULES:
   let estimatedCostUsd = 0;
   const toolCallsMade: Array<{ name: string; summary: string }> = [];
 
-  if (openaiKey) {
-    const tools = getToolDefinitions(scope);
-    const messages: any[] = [
-      { role: 'system', content: systemInstruction },
-      ...priorMessages,
-      {
-        role: 'user',
-        content: `Live ${scope === 'platform' ? 'Platform' : 'Workspace'} Snapshot JSON:\n${JSON.stringify(contextSnapshot)}\n\nUser Request:\n${prompt}\n\nRespond ONLY with valid JSON containing: analysis, recommendedActions (array of strings), proposesHighImpactTool (boolean), toolName (optional string), toolDescription (optional string).`,
-      },
-    ];
+  const tools = getToolDefinitions(scope);
+  const messages: any[] = [
+    { role: 'system', content: systemInstruction },
+    ...priorMessages,
+    {
+      role: 'user',
+      content: `Live ${scope === 'platform' ? 'Platform' : 'Workspace'} Snapshot JSON:\n${JSON.stringify(contextSnapshot)}\n\nUser Request:\n${prompt}\n\nRespond ONLY with valid JSON containing: analysis, recommendedActions (array of strings), proposesHighImpactTool (boolean), toolName (optional string), toolDescription (optional string).`,
+    },
+  ];
 
-    for (let round = 0; round < 3; round++) {
-      const isFinalRound = round === 2;
-      const bodyPayload: Record<string, any> = {
-        model: modelUsed,
-        messages,
-        temperature: 0.2,
-      };
-      if (!isFinalRound) {
-        bodyPayload.tools = tools;
-        bodyPayload.tool_choice = 'auto';
-      } else {
-        bodyPayload.response_format = { type: 'json_object' };
-      }
-
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${openaiKey}`,
-        },
-        body: JSON.stringify(bodyPayload),
-      });
-
-      if (!res.ok) {
-        const errBody = await res.text();
-        throw new Error(`OpenAI API error (${res.status}): ${errBody}`);
-      }
-
-      const json: any = await res.json();
-      if (json.model) modelUsed = json.model;
-      if (json.usage) {
-        promptTokens += Number(json.usage.prompt_tokens || 0);
-        completionTokens += Number(json.usage.completion_tokens || 0);
-        totalTokens += Number(json.usage.total_tokens || 0);
-      }
-
-      const choiceMsg = json.choices?.[0]?.message;
-      if (!choiceMsg) {
-        throw new Error('OpenAI returned an empty response.');
-      }
-
-      if (Array.isArray(choiceMsg.tool_calls) && choiceMsg.tool_calls.length > 0 && !isFinalRound) {
-        messages.push(choiceMsg);
-        for (const tc of choiceMsg.tool_calls) {
-          const fnName = tc.function?.name || '';
-          let parsedArgs: Record<string, any> = {};
-          try {
-            parsedArgs = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
-          } catch {
-            parsedArgs = {};
-          }
-          const exec = await executeReadTool(fnName, parsedArgs, supabase, scope, organization);
-          toolCallsMade.push({ name: fnName, summary: exec.summary });
-          messages.push({
-            role: 'tool',
-            tool_call_id: tc.id,
-            content: JSON.stringify(exec.result),
-          });
-        }
-        continue;
-      }
-
-      const rawContent = String(choiceMsg.content || '{}').trim();
-      try {
-        const cleaned = rawContent.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-        parsedOutput = JSON.parse(cleaned);
-      } catch {
-        parsedOutput = {
-          analysis: rawContent,
-          recommendedActions: [],
-          proposesHighImpactTool: false,
-        };
-      }
-      break;
+  for (let round = 0; round < 3; round++) {
+    const isFinalRound = round === 2;
+    const bodyPayload: Record<string, any> = {
+      model: modelUsed,
+      messages,
+      temperature: 0.2,
+    };
+    if (!isFinalRound) {
+      bodyPayload.tools = tools;
+      bodyPayload.tool_choice = 'auto';
+    } else {
+      bodyPayload.response_format = { type: 'json_object' };
     }
 
-    if (totalTokens === 0) totalTokens = promptTokens + completionTokens;
-    estimatedCostUsd = estimateOpenAiCostUsd(modelUsed, promptTokens, completionTokens);
-  } else if (geminiKey) {
-    modelUsed = 'gemini-2.5-flash';
-    const ai = new GoogleGenAI({
-      apiKey: geminiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-    const response = await ai.models.generateContent({
-      model: modelUsed,
-      contents: `Context JSON:\n${JSON.stringify(contextSnapshot, null, 2)}\n\nUser Request:\n${prompt}`,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            analysis: { type: Type.STRING },
-            recommendedActions: { type: Type.ARRAY, items: { type: Type.STRING } },
-            proposesHighImpactTool: { type: Type.BOOLEAN },
-            toolName: { type: Type.STRING },
-            toolDescription: { type: Type.STRING },
-          },
-          required: ['analysis', 'recommendedActions', 'proposesHighImpactTool'],
-        },
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${openaiKey}`,
       },
+      body: JSON.stringify(bodyPayload),
     });
-    parsedOutput = JSON.parse((response.text ?? '{}').trim());
-    const meta = (response as any).usageMetadata;
-    promptTokens = Number(meta?.promptTokenCount || 0);
-    completionTokens = Number(meta?.candidatesTokenCount || 0);
-    totalTokens = Number(meta?.totalTokenCount || promptTokens + completionTokens);
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`OpenAI API error (${res.status}): ${errBody}`);
+    }
+
+    const json: any = await res.json();
+    if (json.model) modelUsed = json.model;
+    if (json.usage) {
+      promptTokens += Number(json.usage.prompt_tokens || 0);
+      completionTokens += Number(json.usage.completion_tokens || 0);
+      totalTokens += Number(json.usage.total_tokens || 0);
+    }
+
+    const choiceMsg = json.choices?.[0]?.message;
+    if (!choiceMsg) {
+      throw new Error('OpenAI returned an empty response.');
+    }
+
+    if (Array.isArray(choiceMsg.tool_calls) && choiceMsg.tool_calls.length > 0 && !isFinalRound) {
+      messages.push(choiceMsg);
+      for (const tc of choiceMsg.tool_calls) {
+        const fnName = tc.function?.name || '';
+        let parsedArgs: Record<string, any> = {};
+        try {
+          parsedArgs = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
+        } catch {
+          parsedArgs = {};
+        }
+        const exec = await executeReadTool(fnName, parsedArgs, supabase, scope, organization);
+        toolCallsMade.push({ name: fnName, summary: exec.summary });
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: JSON.stringify(exec.result),
+        });
+      }
+      continue;
+    }
+
+    const rawContent = String(choiceMsg.content || '{}').trim();
+    try {
+      const cleaned = rawContent.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      parsedOutput = JSON.parse(cleaned);
+    } catch {
+      parsedOutput = {
+        analysis: rawContent,
+        recommendedActions: [],
+        proposesHighImpactTool: false,
+      };
+    }
+    break;
   }
+
+  if (totalTokens === 0) totalTokens = promptTokens + completionTokens;
+  estimatedCostUsd = estimateOpenAiCostUsd(modelUsed, promptTokens, completionTokens);
 
   const requiresApproval =
     Boolean(parsedOutput.proposesHighImpactTool) ||

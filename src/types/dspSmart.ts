@@ -845,7 +845,6 @@ export interface SystemDiagnostics {
   databaseConnected: boolean;
   openaiConfigured: boolean;
   openaiModel: string;
-  geminiConfigured: boolean;
   missingTables: string[];
   migrationRequired: boolean;
   tables: SystemDiagnosticTableStatus[];
@@ -887,4 +886,663 @@ export type NavSectionKey =
   | 'reports'
   | 'settings'
   | 'platform_admin';
+
+// =============================================================================
+// PADDY AI CAMPAIGN ARCHITECT & CREATIVE STUDIO TYPES
+// =============================================================================
+
+export type BrandAssetRole =
+  | 'product_photo'
+  | 'service_photo'
+  | 'staff_photo'
+  | 'testimonial_photo'
+  | 'spokesperson_photo'
+  | 'logo_primary'
+  | 'logo_secondary'
+  | 'marketing_example'
+  | 'reference_design'
+  | 'packaging'
+  | 'location_photo'
+  | 'video'
+  | 'ai_generated'
+  | 'composited_final'
+  | 'supporting_media';
+
+export type CreativeApprovalStatus =
+  | 'draft'
+  | 'generation_pending'
+  | 'generated'
+  | 'ready_for_review'
+  | 'revision_requested'
+  | 'approved'
+  | 'rejected'
+  | 'selected_for_campaign'
+  | 'published';
+
+export type CampaignBlueprintStatus =
+  | 'draft'
+  | 'ai_planning'
+  | 'ready_for_review'
+  | 'revision_requested'
+  | 'approved'
+  | 'ready_for_launch'
+  | 'publishing'
+  | 'live'
+  | 'failed'
+  | 'paused'
+  | 'rejected';
+
+export interface BrandProductService {
+  id: string;
+  name: string;
+  description: string;
+  priceLabel?: string;
+  category?: string;
+  url?: string;
+  keyBenefits?: string[];
+}
+
+export interface BrandColorPalette {
+  primary: string;
+  secondary: string;
+  accent: string;
+  background: string;
+  text: string;
+}
+
+export interface BrandTypography {
+  headingFont: string;
+  bodyFont: string;
+  styleNotes?: string;
+}
+
+export interface BrandCreativeMemory {
+  preferredHooks: string[];
+  preferredLayouts: string[];
+  approvedNotes: string[];
+  rejectedPatterns: string[];
+  updatedAt: string | null;
+}
+
+export interface OrganizationBrandProfile {
+  organizationId: string;
+  businessName: string;
+  industry: string;
+  description: string;
+  website: string;
+  productsServices: BrandProductService[];
+  locationsServiceAreas: string[];
+  usps: string[];
+  competitiveAdvantages: string[];
+  targetCustomers: string;
+  brandPositioning: string;
+  businessObjectives: string[];
+  primaryLogoAssetId: string | null;
+  secondaryLogoAssetId: string | null;
+  brandColors: BrandColorPalette;
+  brandTypography: BrandTypography;
+  brandGuidelines: string;
+  toneOfVoice: string;
+  visualPreferences: string;
+  photographyPreferences: string;
+  prohibitedStyles: string[];
+  verifiedFacts: Record<string, string | string[]>;
+  creativeMemory: BrandCreativeMemory;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  updatedAt: string;
+}
+
+export interface BrandCreativeAsset {
+  id: string;
+  organizationId: string;
+  campaignBlueprintId: string | null;
+  creativeId: string | null;
+  assetRole: BrandAssetRole;
+  category: string;
+  tags: string[];
+  title: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  width: number | null;
+  height: number | null;
+  aspectRatio: string | null;
+  storagePath: string;
+  fileUrl: string;
+  generationPrompt: string | null;
+  creativeSpec: PaddyCreativeSpec | null;
+  referenceAssetIds: string[];
+  generationProvider: string | null;
+  generationModel: string | null;
+  parentAssetId: string | null;
+  versionNumber: number;
+  approvalStatus: CreativeApprovalStatus;
+  reviewNotes: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaddyCampaignBrief {
+  campaignGoal: string;
+  productOrService: string;
+  targetLocation: string;
+  budgetAmount: number;
+  budgetType: 'daily' | 'lifetime';
+  currency: string;
+  durationDays: number;
+  startDate?: string;
+  endDate?: string;
+  offerOrHook: string;
+  ctaPreference: string;
+  destinationUrl: string;
+  landingPageNotes?: string;
+  specialNotes?: string;
+  specialAdCategory: 'NONE' | 'HOUSING' | 'EMPLOYMENT' | 'CREDIT' | 'ISSUES_ELECTIONS_POLITICS';
+  funnelStage: 'awareness' | 'consideration' | 'conversion' | 'retention' | 'full_funnel';
+  targetFormats: Array<'1:1' | '4:5' | '9:16' | '1.91:1'>;
+  selectedReferenceAssetIds: string[];
+}
+
+export interface PaddyFollowUpQuestion {
+  id: string;
+  question: string;
+  whyNeeded: string;
+  fieldKey: string;
+  required: boolean;
+}
+
+export interface PaddyAudiencePersona {
+  name: string;
+  summary: string;
+  painPoints: string[];
+  motivations: string[];
+  objections: string[];
+  messagingAngle: string;
+}
+
+export interface PaddyMetaTargetingSpec {
+  geoLocations: Array<{ type: 'country' | 'region' | 'city'; name: string; key?: string; radiusKm?: number }>;
+  ageMin: number;
+  ageMax: number;
+  genders: Array<'all' | 'male' | 'female'>;
+  languages: string[];
+  interests: Array<{ id?: string; name: string; verifiedWithMeta?: boolean }>;
+  behaviors: string[];
+  demographics: string[];
+  customAudiencesNote: string;
+  lookalikeNote: string;
+  exclusions: string[];
+  broadVsDetailedRationale: string;
+  specialAdCategoryComplianceNote: string;
+}
+
+export interface PaddyAdSetPlan {
+  key: string;
+  name: string;
+  funnelRole: string;
+  budgetSharePercent: number;
+  dailyBudgetAmount: number;
+  optimizationGoal: string;
+  billingEvent: 'IMPRESSIONS' | 'LINK_CLICKS';
+  bidStrategy: string;
+  conversionEvent: string;
+  placementsMode: 'advantage_plus' | 'manual';
+  targetingAutomationMode?: 'advantage_plus_audience' | 'original_manual_audience';
+  publisherPlatforms: Array<'facebook' | 'instagram' | 'audience_network' | 'messenger'>;
+  facebookPositions: string[];
+  instagramPositions: string[];
+  targeting: PaddyMetaTargetingSpec;
+}
+
+export interface PaddyCreativeSpec {
+  visualConceptDescription: string;
+  subjectFocus: string;
+  environmentBackground: string;
+  lightingMood: string;
+  colorPalette: string[];
+  compositionFraming: string;
+  aspectRatio: '1:1' | '4:5' | '9:16' | '1.91:1';
+  dimensions: string;
+  referenceAssetsToPreserve: string[];
+  brandElementsToInclude: string[];
+  safeZonesForTextOverlay: string;
+  textOverlayGuidance: string;
+  adCopyAlignment: string;
+  ctaAlignment: string;
+  targetAudiencePersona: string;
+  platformPlacementNotes: string;
+}
+
+export interface PaddyCreativeOverlayConfig {
+  showHeadline: boolean;
+  showSubheadline: boolean;
+  showCta: boolean;
+  showLogo: boolean;
+  showSafeZones: boolean;
+  headlineText: string;
+  subheadlineText: string;
+  ctaText: string;
+  position: 'bottom' | 'top' | 'center_lower';
+  logoPosition: 'top_left' | 'top_right' | 'bottom_right';
+  accentColor: string;
+  textColor: string;
+  scrimOpacity: number;
+}
+
+export interface PaddyCampaignCreative {
+  id: string;
+  organizationId: string;
+  campaignBlueprintId: string;
+  conceptKey: string;
+  conceptName: string;
+  creativeFormat: 'single_image' | 'vertical_story_reel' | 'landscape_link' | 'carousel_card';
+  intendedAudience: string;
+  placementRecommendation: string;
+  aspectRatio: '1:1' | '4:5' | '9:16' | '1.91:1';
+  dimensions: string;
+  creativeSpec: PaddyCreativeSpec;
+  generationPrompt: string;
+  referenceAssetIds: string[];
+  referenceAssetsUsed: string[];
+  headline: string;
+  primaryText: string;
+  description: string;
+  ctaType: string;
+  ctaLabel: string;
+  destinationUrl: string;
+  overlayConfig: PaddyCreativeOverlayConfig;
+  baseAssetId: string | null;
+  baseAssetUrl: string | null;
+  finalAssetId: string | null;
+  finalAssetUrl: string | null;
+  versionNumber: number;
+  status: CreativeApprovalStatus;
+  selectedForCampaign: boolean;
+  reviewComment: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  metaImageHash: string | null;
+  metaCreativeId: string | null;
+  metaAdId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CampaignSectionKey =
+  | 'overview'
+  | 'strategy'
+  | 'conversion'
+  | 'audiences'
+  | 'budget'
+  | 'placements'
+  | 'creative_concepts'
+  | 'ad_copy'
+  | 'creatives'
+  | 'tracking';
+
+export interface PaddySectionReviewState {
+  status: 'ai_recommended' | 'human_edited' | 'approved' | 'revision_requested';
+  note?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface PaddyAiBlueprintData {
+  overview: {
+    campaignName: string;
+    metaObjective: string;
+    buyingType: 'AUCTION';
+    specialAdCategories: string[];
+    summary: string;
+    factVsRecommendationNote: string;
+  };
+  strategy: {
+    funnelArchitecture: string;
+    positioningAngle: string;
+    recommendedFormats: string[];
+    kpiBenchmarks: Array<{ metric: string; target: string; rationale: string }>;
+  };
+  conversion: {
+    conversionLocation: 'WEBSITE' | 'MESSAGING' | 'LEAD_FORM' | 'APP';
+    conversionEvent: string;
+    pixelOrDatasetId: string | null;
+    pageId: string | null;
+    attributionSetting: string;
+    landingPageCheck: string;
+  };
+  audiences: {
+    personas: PaddyAudiencePersona[];
+    adSets: PaddyAdSetPlan[];
+  };
+  budget: {
+    budgetLevel: 'CBO' | 'ABO';
+    budgetType: 'daily' | 'lifetime';
+    totalBudgetAmount: number;
+    dailyBudgetAmount: number;
+    currency: string;
+    durationDays: number;
+    bidStrategy: string;
+    scheduleNotes: string;
+  };
+  placements: {
+    mode: 'advantage_plus' | 'manual';
+    rationale: string;
+    selectedPlacements: string[];
+    advantagePlusCreativeEnhancements?: boolean;
+  };
+  creativeConcepts: Array<{
+    conceptKey: string;
+    conceptName: string;
+    archetype?: CreativeConceptArchetype;
+    hook?: string;
+    customerMotivation?: string;
+    angle: string;
+    intendedAudience: string;
+    placementRecommendation: string;
+    recommendedAspectRatios: Array<'1:1' | '4:5' | '9:16' | '1.91:1'>;
+    recommendedReferenceAssetIds: string[];
+    creativeSpec: PaddyCreativeSpec;
+    generationPrompt: string;
+  }>;
+  adCopy: {
+    variants: Array<{
+      conceptKey: string;
+      primaryText: string;
+      headline: string;
+      description: string;
+      ctaType: string;
+      ctaLabel: string;
+      destinationUrl: string;
+    }>;
+  };
+  tracking: {
+    utmSource: string;
+    utmMedium: string;
+    utmCampaign: string;
+    utmContentTemplate: string;
+    attributionReadiness: string;
+    launchChecklist: string[];
+  };
+  andromedaReadiness?: AndromedaReadinessReport;
+}
+
+export interface PaddyCampaignBlueprint {
+  id: string;
+  organizationId: string;
+  linkedAdCampaignId: string | null;
+  adAccountId: string | null;
+  title: string;
+  status: CampaignBlueprintStatus;
+  briefInput: PaddyCampaignBrief;
+  followUpQuestions: PaddyFollowUpQuestion[];
+  followUpAnswers: Record<string, string>;
+  verifiedFactsUsed: string[];
+  assumptionsNotes: string[];
+  aiBlueprint: PaddyAiBlueprintData;
+  humanOverrides: Record<string, any>;
+  sectionReviews: Partial<Record<CampaignSectionKey, PaddySectionReviewState>>;
+  approvalHash: string | null;
+  createdBy: string | null;
+  reviewedBy: string | null;
+  modifiedBy: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  launchAuthorizedBy: string | null;
+  launchAuthorizedAt: string | null;
+  idempotencyKey: string | null;
+  metaIds: {
+    campaignId?: string;
+    adSetIds?: string[];
+    creativeIds?: string[];
+    adIds?: string[];
+    imageHashes?: Record<string, string>;
+  };
+  launchResult: {
+    status?: string;
+    message?: string;
+    launchedAt?: string;
+    activatedAt?: string;
+    steps?: Array<{ step: string; status: 'ok' | 'failed' | 'rolled_back'; detail: string }>;
+  } | null;
+  creatives: PaddyCampaignCreative[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaddyApprovalEvent {
+  id: string;
+  organizationId: string;
+  campaignBlueprintId: string | null;
+  creativeId: string | null;
+  actorUserId: string | null;
+  actorName: string;
+  eventType: string;
+  details: string;
+  metadata: Record<string, any>;
+  createdAt: string;
+}
+
+export interface MetaExecutionCapabilities {
+  connected: boolean;
+  adAccountId: string | null;
+  adAccountLabel: string | null;
+  currency: string | null;
+  timezone: string | null;
+  pixels: Array<{
+    id: string;
+    name: string;
+    lastFiredTime?: string | null;
+    isUnavailable?: boolean;
+    creationTime?: string | null;
+    dataUseSetting?: string | null;
+  }>;
+  pages: Array<{ id: string; name: string }>;
+  capiStatus?: 'detected' | 'pixel_only_or_unverified' | 'not_configured';
+  warnings: string[];
+}
+
+// =============================================================================
+// DSP SMART — ANDROMEDA READINESS & AD INTELLIGENCE ENGINE TYPES
+// =============================================================================
+
+export type CreativeConceptArchetype =
+  | 'product_focused'
+  | 'problem_solution'
+  | 'lifestyle'
+  | 'educational'
+  | 'testimonial_verified'
+  | 'demonstration'
+  | 'offer_led_verified'
+  | 'brand_trust'
+  | 'founder_expert_led'
+  | 'customer_experience';
+
+export interface CreativeDiversityProfile {
+  recommendedConceptCount: number;
+  budgetTier: 'starter_learning' | 'growth_testing' | 'scale_portfolio';
+  scalingRationale: string;
+  archetypesCovered: CreativeConceptArchetype[];
+  uniqueHooksCount: number;
+  uniqueVisualDirectionsCount: number;
+  uniqueFormatsCount: number;
+  nearDuplicateWarnings: string[];
+  diversityStatus: 'strong' | 'moderate' | 'needs_expansion';
+}
+
+export interface AdvantagePlusEvaluation {
+  advantagePlusAudienceRecommended: boolean;
+  advantagePlusAudienceMode: 'advantage_plus_audience' | 'original_manual_audience';
+  advantagePlusPlacementsRecommended: boolean;
+  advantagePlusCampaignBudgetRecommended: boolean;
+  advantagePlusCreativeEnhancementsRecommended: boolean;
+  automatedBiddingStrategy: string;
+  comparisonRows: Array<{
+    capability: string;
+    automatedOption: string;
+    manualOption: string;
+    recommended: 'automated' | 'manual' | 'hybrid';
+    rationale: string;
+  }>;
+  specialAdCategoryImpact: string;
+  audienceMixSummary: string;
+}
+
+export type OptimizationEventTier =
+  | 'actual_revenue_value'
+  | 'qualified_crm_purchase'
+  | 'qualified_appointment_or_lead'
+  | 'standard_pixel_lead'
+  | 'landing_page_views_or_clicks'
+  | 'impressions_awareness';
+
+export interface ConversionSignalAssessment {
+  pixelConfigured: boolean;
+  pixelId: string | null;
+  conversionsApiStatus: 'verified_active' | 'unverified_or_pixel_only' | 'missing';
+  datasetConfigured: boolean;
+  deduplicationReadiness: 'ready' | 'needs_event_id_setup' | 'not_applicable';
+  landingPageStatus: 'verified_url_present' | 'missing_or_unverified';
+  crmIntegrationStatus: 'active_with_outcomes' | 'connected_no_attributed_leads' | 'not_used';
+  crmSummary: {
+    totalContacts: number;
+    totalOpportunities: number;
+    qualifiedLeads: number;
+    wonDealsCount: number;
+    wonRevenueMinor: number;
+    currency: string;
+  };
+  funnelSignalLadder: Array<{
+    level: 'impressions' | 'clicks' | 'leads' | 'qualified_leads' | 'appointments' | 'purchases' | 'actual_revenue';
+    label: string;
+    available: boolean;
+    evidence: string;
+  }>;
+  recommendedOptimizationEvent: string;
+  optimizationTier: OptimizationEventTier;
+  honestLimitationNotice: string;
+  actionItems: string[];
+}
+
+export type AndromedaDimensionKey =
+  | 'creative_diversity'
+  | 'creative_asset_quality'
+  | 'meaningful_concepts_count'
+  | 'audience_strategy'
+  | 'advantage_plus_suitability'
+  | 'conversion_tracking_readiness'
+  | 'campaign_objective_alignment'
+  | 'budget_suitability'
+  | 'placement_compatibility'
+  | 'measurement_readiness';
+
+export interface AndromedaReadinessDimension {
+  key: AndromedaDimensionKey;
+  label: string;
+  status: 'ready' | 'needs_improvement' | 'missing';
+  scoreOutOf10: number;
+  summary: string;
+  reason: string;
+  recommendedAction: string;
+}
+
+export interface AndromedaReadinessReport {
+  assessmentLabel: string;
+  disclaimer: string;
+  generatedAt: string;
+  internalReadinessPercent: number;
+  overallStatus: 'ready' | 'needs_improvement' | 'incomplete';
+  creativeDiversity: CreativeDiversityProfile;
+  advantagePlus: AdvantagePlusEvaluation;
+  conversionSignals: ConversionSignalAssessment;
+  dimensions: AndromedaReadinessDimension[];
+  whatIsReady: string[];
+  whatNeedsImprovement: string[];
+  whatIsMissing: string[];
+  recommendedActions: Array<{
+    priority: 'high' | 'medium' | 'low';
+    action: string;
+    reason: string;
+    requiresHumanApproval: boolean;
+  }>;
+}
+
+export interface MetaAdCreativePerformanceItem {
+  adId: string;
+  adName: string;
+  adSetId: string | null;
+  adSetName: string | null;
+  campaignId: string | null;
+  campaignName: string | null;
+  effectiveStatus: string;
+  spend: number | null;
+  impressions: number | null;
+  reach: number | null;
+  frequency: number | null;
+  linkClicks: number | null;
+  ctr: number | null;
+  cpc: number | null;
+  cpm: number | null;
+  conversions: number | null;
+  costPerConversion: number | null;
+  conversionValue: number | null;
+  roas: number | null;
+  placementBreakdown?: Array<{
+    publisherPlatform: string;
+    platformPosition: string;
+    spend: number | null;
+    impressions: number | null;
+    ctr: number | null;
+    conversions: number | null;
+  }>;
+  linkedPaddyCreativeId: string | null;
+  linkedBlueprintId: string | null;
+  linkedConceptKey: string | null;
+  linkedConceptName: string | null;
+  linkedArchetype: CreativeConceptArchetype | null;
+  linkedAssetId: string | null;
+  fatigueStatus: 'healthy' | 'watch_frequency' | 'fatigue_risk' | 'insufficient_data';
+  fatigueReason: string | null;
+}
+
+export interface MetaCreativePerformanceResponse {
+  organizationId: string;
+  adAccountId: string;
+  currency: string | null;
+  dateRange: { preset: MetaDatePreset; since: string | null; until: string | null };
+  isTruncated: boolean;
+  ads: MetaAdCreativePerformanceItem[];
+  paddyIntelligence: {
+    highPerformingConcepts: string[];
+    lowPerformingConcepts: string[];
+    fatigueWarnings: string[];
+    placementInsights: string[];
+    dataLimitations: string[];
+  };
+  fetchedAt: string;
+}
+
+export interface ContinuousLearningInsights {
+  organizationId: string;
+  analyzedAt: string;
+  campaignsAnalyzed: number;
+  adsAnalyzed: number;
+  crmQualifiedRatePercent: number | null;
+  winningConcepts: Array<{ title: string; evidence: string }>;
+  underperformingPatterns: Array<{ title: string; evidence: string }>;
+  placementFindings: string[];
+  audienceAndBudgetFindings: string[];
+  proposedNextCampaignActions: Array<{
+    title: string;
+    rationale: string;
+    targetSection: string;
+    requiresHumanApproval: true;
+  }>;
+  modelUsed: string;
+}
+
+
 

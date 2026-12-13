@@ -1,0 +1,1065 @@
+# DSP SMART — AI CAMPAIGN ARCHITECT & AI CREATIVE STUDIO
+
+## Comprehensive Product Implementation Brief
+### AI-Powered Advertising Strategy, Audience Intelligence, Creative Generation, Human Approval and Meta Campaign Execution
+
+---
+
+# 1. PRODUCT VISION
+
+Build a complete AI-powered advertising planning and execution system inside DSP SMART.
+
+The AI marketing partner, Paddy, must operate like an experienced:
+
+- Digital advertising strategist.
+- Media buyer.
+- Audience research specialist.
+- Campaign planner.
+- Creative director.
+- Advertising copywriter.
+- Graphic designer.
+- Performance marketing analyst.
+- Campaign optimisation specialist.
+
+Paddy must be capable of planning an entire advertising campaign from the initial business brief through strategy, audience selection, targeting, budgets, bidding, placements, copywriting, image and video creative production, tracking and performance measurement.
+
+Most importantly, Paddy must be able to generate actual advertising creatives, not merely describe what those creatives should look like.
+
+The system must also allow marketers to upload their own photographs, product images, logos, reference designs and other brand assets for AI-assisted creative production.
+
+The final workflow MUST be:
+
+1. Marketer provides a campaign brief.
+2. Paddy researches and understands the organisation, its products, services and audience.
+3. Paddy develops the complete advertising strategy.
+4. Paddy develops creative concepts and writes its own image-generation prompts.
+5. Paddy generates advertising images in multiple appropriate formats and sizes.
+6. Marketer reviews, edits, regenerates, uploads or replaces creative assets.
+7. Marketer approves the campaign strategy and individual creative assets.
+8. Authorised human reviewer approves the complete campaign.
+9. An authorised human explicitly confirms final launch.
+10. DSP SMART creates and publishes the approved campaign through the connected advertising platform.
+
+AI must NEVER independently approve or publish advertisements or activate advertising expenditure.
+
+---
+
+# 2. PHASE 1 — INSPECT THE EXISTING APPLICATION
+
+Before writing code:
+
+1. Inspect the existing Advertising Manager.
+2. Inspect the current Meta OAuth and Marketing API integration.
+3. Inspect the existing campaign proposal and approval workflow.
+4. Inspect the existing AI integration and Paddy's architecture.
+5. Inspect available image-generation and media-generation integrations.
+6. Inspect database tables, migrations, Storage buckets and RLS policies.
+7. Inspect organisation profiles, client information and existing knowledge sources.
+8. Inspect existing creative, media upload and asset management functionality.
+9. Identify reusable components and services.
+10. Identify missing functionality.
+
+Do not create duplicate systems where existing functionality can be extended.
+
+Preserve the working:
+- Meta OAuth connection.
+- Ad-account selection.
+- Live Meta campaign reporting.
+- Trusted active workspace context.
+- Multi-tenant organisation isolation.
+- Existing authentication and permissions.
+- Existing advertising approval safeguards.
+
+Do not weaken existing security controls.
+
+---
+
+# 3. PHASE 2 — ORGANISATION INTELLIGENCE AND BRAND KNOWLEDGE
+
+Paddy must understand the organisation before generating advertising campaigns and creatives.
+
+Create or extend an organisation-level knowledge system.
+
+Paddy should be able to access authorised information from:
+
+### A. Organisation profile
+
+- Business name.
+- Industry.
+- Business description.
+- Products and services.
+- Locations and service areas.
+- Unique selling propositions.
+- Competitive advantages.
+- Target customers.
+- Brand positioning.
+- Business objectives.
+
+### B. Brand identity
+
+Allow organisations to provide:
+
+- Primary logo.
+- Secondary logo.
+- Brand colours.
+- Brand typography.
+- Brand guidelines.
+- Brand tone of voice.
+- Visual design preferences.
+- Photography preferences.
+- Existing advertising examples.
+- Brand restrictions and prohibited design styles.
+
+### C. Brand asset library
+
+Allow users to upload:
+
+- Product photographs.
+- Service photographs.
+- Staff photographs.
+- Customer-approved testimonials and photographs.
+- Founder or spokesperson photographs.
+- Logos.
+- Existing marketing graphics.
+- Reference designs.
+- Product packaging.
+- Location photographs.
+- Videos.
+- Other supporting media.
+
+Allow assets to be categorised and tagged.
+
+### D. Existing business knowledge
+
+Where authorised, Paddy should retrieve relevant information from:
+
+- Organisation knowledge documents.
+- Website content.
+- Product and service catalogues.
+- CRM records.
+- Previous campaigns.
+- Existing advertising performance.
+- Approved marketing materials.
+- Uploaded business documents.
+- Previous creative assets.
+
+Paddy must distinguish verified business facts from assumptions and recommendations.
+
+Never invent:
+- Product specifications.
+- Prices.
+- Discounts.
+- Testimonials.
+- Business achievements.
+- Medical or financial claims.
+- Guarantees.
+- Customer results.
+
+Ask for missing critical information rather than fabricating it.
+
+### E. Organisation-specific memory
+
+Paddy should retain useful approved brand and creative knowledge within the correct organisation.
+
+For example, if an organisation consistently prefers minimalistic, premium, professional graphics, Paddy should use that preference in subsequent campaigns.
+
+Organisation knowledge must never leak across tenants.
+
+Only authorised users should be able to add, modify or approve persistent brand knowledge.
+
+---
+
+# 4. PHASE 3 — AI CAMPAIGN BRIEF
+
+Create an AI campaign creation workflow.
+
+The marketer should provide:
+
+- Organisation/client.
+- Product or service.
+- Campaign objective or desired business outcome.
+- Target geographical market.
+- Ideal customer description, if known.
+- Landing page or destination URL.
+- Available advertising budget.
+- Campaign duration.
+- Available brand assets.
+- Available photographs and videos.
+- Existing campaign references.
+- Additional instructions.
+
+Paddy must be able to ask relevant follow-up questions when critical information is missing.
+
+Paddy should also identify relevant information already available in the organisation's knowledge base so users do not need to repeatedly provide information.
+
+---
+
+# 5. PHASE 4 — COMPLETE AI CAMPAIGN STRATEGY
+
+Paddy must generate a comprehensive campaign blueprint.
+
+## A. Campaign strategy
+
+Generate:
+
+- Recommended campaign objective.
+- Business rationale.
+- Campaign strategy.
+- Funnel stage.
+- Primary conversion goal.
+- Secondary objectives.
+- Recommended campaign structure.
+- Recommended number of campaigns and ad sets.
+- Recommended creative testing strategy.
+
+## B. Conversion configuration
+
+Determine:
+
+- Conversion location.
+- Performance goal.
+- Optimisation event.
+- Pixel/dataset selection.
+- Attribution settings where supported.
+- Landing page and tracking parameters.
+- Conversion tracking requirements.
+
+## C. Audience intelligence and deep targeting
+
+This is a major capability.
+
+Generate:
+
+- Ideal customer profiles.
+- Audience personas.
+- Geographic targeting.
+- Age and gender settings where permitted.
+- Relevant interests.
+- Relevant behaviours where available.
+- Demographic targeting where permitted.
+- Custom audience recommendations.
+- Lookalike audience recommendations.
+- Retargeting strategies.
+- Audience exclusions.
+- Audience overlap considerations.
+- Prospecting versus retargeting segmentation.
+- Audience size estimates where Meta provides them.
+
+Allow marketers to inspect and modify individual targeting criteria.
+
+Respect Meta's current targeting capabilities, data requirements, Special Ad Category restrictions and advertising policies.
+
+Never fabricate unavailable targeting options or use prohibited sensitive personal attributes.
+
+## D. Budget and bidding
+
+Determine:
+
+- Recommended daily budget.
+- Lifetime budget.
+- Campaign duration.
+- Budget allocation across ad sets.
+- Bid strategy.
+- Bid cap or cost controls where supported.
+- Optimisation and delivery settings.
+- Budget justification.
+- Estimated outcomes only when supported by reliable data.
+
+## E. Placements
+
+Recommend:
+
+- Facebook placements.
+- Instagram placements.
+- Messenger placements.
+- Audience Network placements.
+- Advantage+ placements where suitable.
+- Manual placements where justified.
+- Placement-specific creative requirements.
+
+Use actual Meta API-supported settings.
+
+## F. Tracking and measurement
+
+Determine:
+
+- Meta Pixel requirements.
+- Conversions API requirements.
+- Dataset selection.
+- Conversion events.
+- Primary KPIs.
+- Secondary KPIs.
+- Attribution requirements.
+- Reporting recommendations.
+- Optimisation recommendations.
+
+---
+
+# 6. PHASE 5 — AI CREATIVE STUDIO
+
+This is a core component of the AI Campaign Architect.
+
+Build a dedicated AI Creative Studio that allows Paddy to plan, generate, edit, organise and prepare actual advertising creatives.
+
+It must be integrated into the campaign planning and review workflow.
+
+## A. AI creative direction
+
+For every campaign, Paddy should independently develop a creative direction based on:
+
+- Campaign objective.
+- Target audience.
+- Product or service.
+- Organisation brand identity.
+- Available brand knowledge.
+- Uploaded photographs and other assets.
+- Campaign message.
+- Advertising placement.
+- Creative testing strategy.
+
+Paddy must decide what type of visual will best communicate the advertising message.
+
+Possible creative formats include:
+
+- Product advertisements.
+- Service advertisements.
+- Lifestyle advertisements.
+- Promotional graphics.
+- Educational advertising graphics.
+- Testimonial graphics.
+- Before-and-after concepts where appropriate and policy-compliant.
+- Event advertisements.
+- Brand awareness graphics.
+- Carousel graphics.
+- Editorial-style advertisements.
+- Promotional banners.
+- Video cover images.
+- Other campaign-specific visual formats.
+
+Do not force every campaign into the same visual template.
+
+The creative should be appropriate for the organisation and its target audience.
+
+## B. AI-generated image creation prompts
+
+Paddy must be capable of writing its own detailed image-generation prompts.
+
+The marketer should not have to write image prompts manually.
+
+For each proposed creative, Paddy should generate an internal creative specification containing:
+
+1. Creative objective.
+2. Visual concept.
+3. Intended audience.
+4. Subject and scene.
+5. Composition.
+6. Visual style.
+7. Lighting.
+8. Background.
+9. Colour direction.
+10. Brand integration.
+11. Image dimensions.
+12. Aspect ratio.
+13. Text placement.
+14. Required text.
+15. Negative instructions and exclusions.
+16. Reference assets to use.
+
+Paddy should convert this creative specification into an image-generation prompt suitable for the connected image-generation service.
+
+The prompt should be generated automatically from the campaign context and organisation knowledge.
+
+The marketer should also be able to inspect and edit the generated prompt if desired.
+
+Support regeneration with instructions such as:
+
+- Make it more premium.
+- Use a more realistic photographic style.
+- Make the product more prominent.
+- Use the organisation's brand colours.
+- Make the background cleaner.
+- Make the headline more visible.
+- Use a different model or setting.
+- Create another creative direction.
+
+Do not require users to understand prompt engineering.
+
+## C. User-uploaded reference images and creative assets
+
+The marketer must be able to upload images directly into the AI Creative Studio.
+
+Support:
+
+- JPEG.
+- PNG.
+- WebP.
+- Other safe formats supported by the media processing pipeline.
+
+Allow multiple image uploads where useful.
+
+The uploaded images may include:
+
+- Product photographs.
+- Human photographs.
+- Logos.
+- Brand identity materials.
+- Existing advertisements.
+- Reference designs.
+- Background images.
+- Product packaging.
+- Other visual assets.
+
+Paddy must be able to use these uploaded images as references when generating new graphics.
+
+Examples:
+
+1. A marketer uploads a photograph of a product. Paddy creates a professional advertising graphic featuring the actual product.
+2. A marketer uploads a photograph of a doctor. Paddy creates a healthcare advertising graphic using the supplied person as the reference.
+3. A marketer uploads an organisation logo. Paddy incorporates the logo into generated advertising designs.
+4. A marketer uploads an existing advertisement. Paddy analyses its visual direction and creates alternative campaign creatives.
+5. A marketer uploads multiple product photographs. Paddy proposes several different advertising concepts.
+
+Preserve important subject identity and product appearance when using reference images.
+
+Do not arbitrarily change:
+- Product colours.
+- Product packaging.
+- Brand logos.
+- Product labels.
+- Important product features.
+- A real person's identity.
+
+Respect user rights, permissions and applicable image-generation policies.
+
+Do not claim that an uploaded asset was used as a reference if the selected generation service did not actually receive or process it.
+
+## D. Actual AI image generation
+
+Integrate a real image-generation capability into DSP SMART.
+
+Paddy must be able to:
+
+1. Generate its own image prompts.
+2. Select suitable uploaded reference images.
+3. Send the prompt and supported reference images to the image-generation service.
+4. Receive actual generated image files.
+5. Store the generated files securely.
+6. Associate each generated asset with its organisation, campaign and creative concept.
+7. Display the generated image in the Creative Studio.
+8. Allow regeneration and alternative variations.
+
+Do not implement a fake image-generation interface that only displays placeholder images.
+
+If an existing image-generation integration is available, inspect and reuse it.
+
+If no image-generation integration exists, identify the most suitable supported provider and implement it through a secure server-side integration.
+
+Keep provider API keys and credentials server-side.
+
+Do not assume a text-generation model automatically has image-generation capability.
+
+Separate image generation from ordinary text generation.
+
+## E. Generate multiple creative variations
+
+Paddy should be able to generate multiple creative concepts for one campaign.
+
+For example:
+
+- Concept A: Product-focused advertisement.
+- Concept B: Lifestyle advertisement.
+- Concept C: Problem-and-solution advertisement.
+- Concept D: Offer-led advertisement.
+- Concept E: Educational advertisement.
+
+Each concept should have its own:
+
+- Visual direction.
+- Image-generation prompt.
+- Advertising copy.
+- Headline.
+- CTA.
+- Intended audience.
+- Placement recommendation.
+
+Allow marketers to generate additional variations of any selected concept.
+
+Do not automatically use every generated variation in the final campaign.
+
+The marketer decides which assets to approve.
+
+## F. Text and graphic composition
+
+Generated advertising images should be professionally composed.
+
+Where images contain text, use a reliable design/compositing process where possible rather than relying entirely on image-generation models to reproduce exact wording.
+
+Ensure:
+
+- Correct spelling.
+- Readable typography.
+- Proper text hierarchy.
+- Appropriate contrast.
+- Consistent margins.
+- Correct logo placement.
+- Correct brand colours.
+- Clear CTA positioning.
+- Professional layout.
+- No unwanted visual distortions.
+
+Keep editable text and design elements separate from the generated background where the implementation supports it.
+
+This will make it easier to modify headlines, prices, offers, logos and CTA text without regenerating the entire image.
+
+Never invent prices, discounts, claims or offers.
+
+## G. Generate multiple image sizes and aspect ratios
+
+This requirement is essential.
+
+Paddy must not generate only one image size and stretch or crop it indiscriminately across every placement.
+
+The AI Creative Studio must support generating or adapting creatives for the actual advertising placements selected in the campaign.
+
+Examples of common creative formats include:
+
+| Creative use | Aspect ratio | Typical output |
+|---|---|---|
+| Instagram/Facebook feed | 1:1 | 1080 × 1080 |
+| Portrait feed | 4:5 | 1080 × 1350 |
+| Stories | 9:16 | 1080 × 1920 |
+| Reels | 9:16 | 1080 × 1920 |
+| Landscape advertising | 1.91:1 | 1200 × 628 |
+
+These are common working formats, not a permanent list of Meta specifications.
+
+The system must check current platform and placement requirements before generating final assets.
+
+For every selected creative concept, Paddy should be able to:
+
+1. Generate the master creative.
+2. Generate the square version.
+3. Generate the portrait version.
+4. Generate the vertical Story/Reels version.
+5. Generate landscape versions where needed.
+6. Adapt the composition for each format.
+7. Reposition headlines, logos and CTA elements.
+8. Ensure that important visual subjects remain visible.
+9. Respect placement-specific safe zones.
+10. Preview each version independently.
+
+Do not simply resize one finished image if doing so makes the design unsuitable.
+
+Use intelligent image adaptation or regenerate the composition for each aspect ratio.
+
+Allow the marketer to select which formats are required for a particular campaign.
+
+The marketer should also be able to request custom dimensions when supported.
+
+## H. Creative editing and regeneration
+
+The marketer must be able to:
+
+- Preview generated images.
+- Download approved images.
+- Regenerate an image.
+- Generate alternative variations.
+- Change the image-generation prompt.
+- Upload a replacement image.
+- Replace the background where supported.
+- Request targeted modifications.
+- Generate a new format.
+- Approve or reject individual assets.
+- Compare different creative versions.
+
+A marketer should be able to say:
+
+"Keep the same product, but change the background to a modern office."
+
+Or:
+
+"Use this photograph, but make the advertisement more premium and minimalistic."
+
+Paddy should understand the instruction in the context of the existing creative.
+
+Preserve previously approved elements unless the marketer requests a change.
+
+## I. Creative asset library
+
+Create an organisation-specific Creative Asset Library.
+
+Store:
+
+- Uploaded source images.
+- Uploaded logos.
+- Reference images.
+- AI-generated images.
+- Creative variations.
+- Approved advertising graphics.
+- Rejected graphics.
+- Final placement-specific versions.
+
+Each asset should have:
+
+- Asset ID.
+- Organisation ID.
+- Campaign ID where applicable.
+- Creative concept.
+- File location.
+- Image dimensions.
+- Aspect ratio.
+- Generation prompt.
+- Reference assets used.
+- Generation provider.
+- Version number.
+- Approval status.
+- Created by.
+- Created date.
+
+Support searching, filtering, previewing and reusing previously approved brand assets.
+
+Never expose another organisation's assets.
+
+Use appropriate secure storage, access policies and file validation.
+
+---
+
+# 7. PHASE 6 — CREATIVE REVIEW AND APPROVAL
+
+Creative approval must be distinct from general campaign approval.
+
+A campaign should not be considered fully approved if its required creative assets are still pending review.
+
+Build a creative review workspace where the marketer can inspect each proposed advertisement.
+
+For each creative, display:
+
+- Image preview.
+- Creative concept.
+- Intended audience.
+- Headline.
+- Primary text.
+- Description.
+- CTA.
+- Recommended placement.
+- Image dimensions.
+- Aspect ratio.
+- Image-generation prompt.
+- Reference assets used.
+- Creative version.
+- Approval status.
+
+Allow the marketer to:
+
+- Approve.
+- Reject.
+- Request changes.
+- Edit copy.
+- Replace images.
+- Regenerate images.
+- Select preferred variations.
+- Approve individual placement formats.
+
+Support statuses:
+
+- Generation pending.
+- Generated.
+- Ready for review.
+- Revision requested.
+- Approved.
+- Rejected.
+- Selected for campaign.
+- Published.
+
+The campaign review workspace must clearly show which creatives have been approved and which still require attention.
+
+A rejected or unapproved creative must never be published.
+
+---
+
+# 8. PHASE 7 — CAMPAIGN REVIEW WORKSPACE
+
+Build a dedicated campaign review interface.
+
+Present the complete campaign in editable sections:
+
+1. Strategy and objective.
+2. Conversion configuration.
+3. Audience and targeting.
+4. Budget and bidding.
+5. Placements.
+6. Creative concepts.
+7. Generated advertising images.
+8. Advertising copy.
+9. Tracking.
+10. Measurement and KPIs.
+
+Every section should support:
+
+- View.
+- Edit.
+- Save.
+- Regenerate with AI where appropriate.
+- Approve.
+- Flag for revision.
+
+The marketer must be able to modify Paddy's recommendations.
+
+Maintain a clear distinction between:
+
+- AI recommendations.
+- Human modifications.
+- Approved campaign settings.
+- Approved creative assets.
+- Final launch settings.
+
+Show the estimated budget, selected Meta ad account, campaign schedule and all important launch settings before approval.
+
+---
+
+# 9. PHASE 8 — HUMAN APPROVAL AND FINAL LAUNCH AUTHORISATION
+
+Integrate with the existing DSP SMART advertising approval workflow.
+
+Support these campaign statuses:
+
+- Draft.
+- AI planning.
+- Ready for review.
+- Revision requested.
+- Approved.
+- Ready for launch.
+- Publishing.
+- Live.
+- Failed.
+- Paused.
+- Rejected.
+
+Record:
+
+- Who created the proposal.
+- Who reviewed it.
+- Who modified it.
+- Who approved it.
+- Who approved each creative.
+- Who authorised the final launch.
+- Approval timestamps.
+- Approved campaign configuration.
+- Approved creative asset IDs and versions.
+- Launch results.
+- Meta campaign IDs.
+
+An approved campaign must not automatically become live.
+
+Require separate explicit final launch authorisation by an authorised user.
+
+Before launch, show:
+
+- Organisation.
+- Meta ad account.
+- Campaign objective.
+- Daily and lifetime budget.
+- Campaign schedule.
+- Number of ad sets.
+- Number of advertisements.
+- Selected audiences.
+- Selected placements.
+- Final approved images.
+- Final approved advertising copy.
+- Expected spend limits.
+
+Require explicit confirmation.
+
+If any campaign setting or creative changes after approval, invalidate the relevant approval and require re-review.
+
+---
+
+# 10. PHASE 9 — META MARKETING API EXECUTION
+
+Connect the approved campaign blueprint and approved creative assets to the existing Meta Marketing API integration.
+
+Implement actual campaign creation:
+
+1. Meta campaign.
+2. Ad sets.
+3. Audience targeting.
+4. Budget and bidding.
+5. Placements.
+6. Ad creatives.
+7. Image and video uploads where required.
+8. Ads.
+9. Tracking configuration.
+
+Use Meta's currently supported API structures and permissions.
+
+For image creatives:
+
+- Use the approved final image version.
+- Upload the image through the appropriate Meta API process.
+- Verify successful upload.
+- Associate the image with the correct ad creative.
+- Associate the ad creative with the approved ad set and campaign.
+- Record the returned Meta identifiers.
+
+Do not publish placeholder images or unapproved assets.
+
+Important safety requirements:
+
+- Create campaign objects in PAUSED status first.
+- Validate the entire configuration before submission.
+- Verify the selected Meta ad account belongs to the authorised organisation connection.
+- Verify that the approved configuration has not changed.
+- Keep Meta credentials server-side.
+- Enforce trusted active workspace context.
+- Enforce organisation membership and role permissions.
+- Prevent duplicate submissions.
+- Implement idempotency.
+- Record API responses and external IDs.
+- Require explicit final launch authorisation before activation.
+- If any component fails, do not leave partially created advertisements active.
+- Never silently increase budgets.
+- Never publish unapproved creative assets.
+
+If an API does not support a requested feature, report the limitation and offer a supported alternative.
+
+---
+
+# 11. PHASE 10 — TESTING
+
+Test the entire workflow.
+
+### Campaign strategy
+
+1. Submit a campaign brief.
+2. Generate a complete AI campaign plan.
+3. Review the objective.
+4. Review audience targeting.
+5. Modify budget and bidding.
+6. Modify placements.
+7. Save modifications.
+
+### Creative production
+
+8. Upload a product photograph.
+9. Upload a brand logo.
+10. Ask Paddy to develop a creative concept.
+11. Verify that Paddy generates its own image prompt.
+12. Generate an actual advertising image.
+13. Generate alternative creative concepts.
+14. Generate square, portrait and vertical versions.
+15. Preview each format.
+16. Request modifications to an existing image.
+17. Verify that reference assets are used correctly.
+18. Approve one creative.
+19. Reject another creative.
+20. Verify that rejected creatives cannot enter the launch process.
+21. Verify that the approved asset versions are retained.
+
+### Human approval
+
+22. Submit the campaign for review.
+23. Approve the campaign.
+24. Verify that approval alone does not publish it.
+25. Modify an approved campaign setting.
+26. Verify that the affected approval becomes invalid.
+27. Reapprove the modified campaign.
+28. Authorise final launch.
+
+### Meta execution
+
+29. Create the Meta campaign in PAUSED status.
+30. Upload approved creative assets.
+31. Create ad sets and ads.
+32. Verify campaign objects and settings.
+33. Activate only after final launch authorisation.
+34. Retrieve the campaign through existing reporting.
+
+### Additional testing
+
+Test:
+- Missing image-generation credentials.
+- Image-generation failures.
+- Unsupported image formats.
+- Oversized uploads.
+- Expired Meta tokens.
+- Missing permissions.
+- Invalid targeting.
+- Missing creative assets.
+- Invalid budgets.
+- Duplicate launch requests.
+- Cross-organisation access attempts.
+- Failed Meta API requests.
+- Partial campaign creation.
+- Rejected proposals.
+- Modified campaigns after approval.
+- Asset storage permissions.
+- Creative versioning.
+- Image aspect ratio and layout integrity.
+
+---
+
+# 12. SECURITY, PRIVACY AND MULTI-TENANT REQUIREMENTS
+
+All organisation data and creative assets must remain isolated.
+
+Enforce:
+
+- Trusted active workspace context.
+- Organisation membership.
+- Role-based permissions.
+- Row Level Security.
+- Secure Storage policies.
+- Server-side AI provider credentials.
+- Server-side Meta credentials.
+- Secure file upload validation.
+- Access control for generated images.
+- Audit trails.
+- Approval history.
+- Launch authorisation history.
+
+Never allow one organisation to access another organisation's uploaded photographs, generated images, prompts, brand knowledge or advertising data.
+
+Do not send private organisation documents or customer data to external AI providers unless the relevant integration and permissions explicitly allow it.
+
+---
+
+# 13. DEVELOPMENT RULES
+
+1. Extend the existing DSP SMART application.
+2. Do not create a disconnected advertising application.
+3. Preserve existing Meta OAuth and reporting functionality.
+4. Preserve existing security and multi-tenant isolation.
+5. Do not hardcode API credentials.
+6. Do not simulate image generation.
+7. Do not create fake Meta campaign success.
+8. Do not use placeholder creative assets in production.
+9. Do not publish unapproved advertisements.
+10. Do not bypass human approval.
+11. Do not automatically activate advertising expenditure.
+12. Do not deploy or merge without explicit authorisation.
+13. Reuse existing components and services where appropriate.
+14. Keep image-generation operations separate from ordinary text-generation operations.
+15. Use actual supported APIs and report limitations honestly.
+
+---
+
+# 14. IMPLEMENTATION APPROACH — BUILD IN MANAGEABLE PHASES
+
+Do not attempt to build the entire system in one untested change.
+
+Start with a complete codebase audit.
+
+Produce a report showing:
+
+- What already exists.
+- What can be reused.
+- What is missing.
+- Which image-generation services are available.
+- What new integrations are required.
+- Which database changes are necessary.
+- Which Meta API capabilities are already working.
+- What needs to be implemented.
+
+Then implement in these phases:
+
+### Phase A — Organisation Knowledge and Creative Asset Foundation
+
+- Organisation brand knowledge.
+- Brand asset library.
+- Upload functionality.
+- Secure image storage.
+- Asset organisation and retrieval.
+
+### Phase B — AI Campaign Architect
+
+- Campaign brief.
+- Campaign research.
+- Objective selection.
+- Audience intelligence.
+- Budget and bidding.
+- Placement recommendations.
+- Campaign blueprint.
+
+### Phase C — AI Creative Studio
+
+- AI creative direction.
+- Automatic image prompt generation.
+- Image-generation integration.
+- Reference image uploads.
+- Multiple creative concepts.
+- Image variations.
+- Multiple aspect ratios and dimensions.
+- Image adaptation and editing.
+- Creative asset library.
+
+### Phase D — Human Review and Approval
+
+- Editable campaign blueprint.
+- Creative previews.
+- Individual creative approval.
+- Campaign approval.
+- Revision workflow.
+- Approval history.
+- Final launch authorisation.
+
+### Phase E — Meta Campaign Execution
+
+- Campaign creation.
+- Ad-set creation.
+- Audience targeting.
+- Budget and bidding configuration.
+- Placement configuration.
+- Creative uploads.
+- Ad creation.
+- Paused campaign validation.
+- Final authorised activation.
+
+### Phase F — Testing and Production Readiness
+
+- End-to-end testing.
+- Security testing.
+- Organisation isolation testing.
+- Image-generation testing.
+- Creative approval testing.
+- Meta API integration testing.
+- Production build.
+- TypeScript checks.
+
+After each phase, provide a concise implementation report.
+
+Do not move into a risky production deployment without approval.
+
+---
+
+# 15. DEFINITION OF SUCCESS
+
+The feature is successful when a marketer can enter a business advertising brief and Paddy can independently:
+
+1. Understand the organisation and its brand.
+2. Develop a complete advertising strategy.
+3. Identify and recommend suitable audiences.
+4. Plan targeting, budgets, bidding and placements.
+5. Develop creative concepts.
+6. Write advertising copy.
+7. Generate its own detailed image-generation prompts.
+8. Use uploaded photographs, products, logos and reference images.
+9. Generate actual advertising images.
+10. Produce multiple creative variations.
+11. Produce different image dimensions and aspect ratios for different placements.
+12. Allow the marketer to inspect and modify every generated asset.
+13. Obtain approval for individual creatives.
+14. Present the entire campaign for human review.
+15. Allow human modifications and final approval.
+16. Obtain separate final launch authorisation.
+17. Create and publish the approved campaign through Meta Marketing API.
+18. Retrieve the actual campaign and report its performance.
+
+The ultimate goal is for DSP SMART to become a genuine AI-powered advertising operating system.
+
+Paddy does the strategic thinking, campaign planning, audience research, copywriting and creative production.
+
+The human retains complete decision-making authority.
+
+DSP SMART executes the approved campaign and measures the results.
+
+**Begin with the codebase audit. Do not start by blindly rewriting existing modules.**

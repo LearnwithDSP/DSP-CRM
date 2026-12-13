@@ -78,12 +78,21 @@ export const AiBrainModule: React.FC = () => {
         title="DSP AI Brain"
         subtitle="Cross-functional AI operator for sales intelligence, marketing strategy, content creation, and client operations."
         actions={
-          <button
-            onClick={() => setCurrentSection('settings')}
-            className="px-3.5 py-2 rounded-lg bg-white border border-[#e6ece8] hover:bg-[#f5f8f6] text-[#33453a] text-xs font-bold cursor-pointer whitespace-nowrap"
-          >
-            Autonomy policy
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setCurrentSection('ads')}
+              className="px-3.5 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Open Paddy Ad Studio
+            </button>
+            <button
+              onClick={() => setCurrentSection('settings')}
+              className="px-3.5 py-2 rounded-lg bg-white border border-[#e6ece8] hover:bg-[#f5f8f6] text-[#33453a] text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              Autonomy policy
+            </button>
+          </div>
         }
       />
 

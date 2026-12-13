@@ -19,6 +19,7 @@ import {
 } from './server/dataStore.ts';
 import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
+import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import {
   isPlatformAdminUser,
@@ -418,6 +419,7 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
 export interface CreateApiAppOptions {
   metaOAuth?: Partial<MetaOAuthOptions>;
   metaReporting?: Partial<MetaReportingOptions>;
+  paddy?: Partial<PaddyRoutesOptions>;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
@@ -441,7 +443,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
     next();
   });
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '35mb' }));
 
   // ---------------------------------------------------------------------------
   // PUBLIC HEALTH & AUTH STATUS
@@ -454,7 +456,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       aiProviders: {
         openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
         openaiModel: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
-        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+        openaiPaddyModel:
+          process.env.OPENAI_PADDY_MODEL?.trim() ||
+          process.env.OPENAI_MODEL?.trim() ||
+          'gpt-4o',
+        openaiImageModel: process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2.6-flare',
+        openaiImageProModel:
+          process.env.OPENAI_IMAGE_PRO_MODEL?.trim() || 'gpt-image-2.6-sunburst',
       },
     });
   });
@@ -463,7 +471,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     res.json({
       adminClaimed: isSupabaseServerConfigured || dbStore.adminClaimed,
       supabaseConfigured: isSupabaseServerConfigured,
-      aiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim()),
+      aiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
     });
   });
 
@@ -3459,6 +3467,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: metaReportingServiceDb,
     requireAuth: options.metaReporting?.requireAuth ?? requireAuth,
     assertOrgAccess: options.metaReporting?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  const paddyServiceDb =
+    options.paddy?.serviceDb !== undefined ? options.paddy.serviceDb : metaServiceDb;
+
+  registerPaddyRoutes(app, {
+    ...options.paddy,
+    serviceDb: paddyServiceDb,
+    requireAuth: options.paddy?.requireAuth ?? requireAuth,
+    assertOrgAccess: options.paddy?.assertOrgAccess ?? assertOrgAccess,
   });
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

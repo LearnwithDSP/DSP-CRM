@@ -661,7 +661,6 @@ export async function runSystemDiagnosticsDb(
 
   const openaiConfigured = Boolean(process.env.OPENAI_API_KEY?.trim());
   const openaiModel = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
 
   if (!supabase) {
     return {
@@ -671,7 +670,6 @@ export async function runSystemDiagnosticsDb(
       databaseConnected: false,
       openaiConfigured,
       openaiModel,
-      geminiConfigured,
       missingTables: tablesToCheck,
       migrationRequired: true,
       tables: tablesToCheck.map((t) => ({ table: t, exists: false, rowCount: null, error: 'Supabase not configured' })),
@@ -704,7 +702,6 @@ export async function runSystemDiagnosticsDb(
     databaseConnected,
     openaiConfigured,
     openaiModel,
-    geminiConfigured,
     missingTables,
     migrationRequired: missingTables.length > 0,
     tables: results,

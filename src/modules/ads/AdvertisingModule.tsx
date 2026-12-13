@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { TrendingUp, Target, CreditCard, CheckCircle2, Plus } from 'lucide-react';
+import { TrendingUp, Target, CreditCard, CheckCircle2, Plus, Sparkles, BookOpen } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel, ModalShell, EmptyState } from '../../components/ui/DataPrimitives';
 import { MetaCampaignReportingPanel } from './MetaCampaignReportingPanel';
+import { PaddyCampaignWorkspace } from './PaddyCampaignWorkspace';
+import { BrandKnowledgeAndAssetsPanel } from './BrandKnowledgeAndAssetsPanel';
 import type { AdCampaign } from '../../types/dspSmart';
 
 export const AdvertisingModule: React.FC = () => {
   const { activeOrgId, organizations, workspace, hasPermission, refreshWorkspace, showToast } =
     useApp();
 
-  const [activeTab, setActiveTab] = useState<'live_meta' | 'proposals'>('live_meta');
+  const [activeTab, setActiveTab] = useState<'paddy_studio' | 'brand_assets' | 'live_meta' | 'proposals'>('paddy_studio');
   const [showCreate, setShowCreate] = useState(false);
   const [targetOrgId, setTargetOrgId] = useState(
     activeOrgId === 'all' ? organizations[0]?.id || 'org-dsp' : activeOrgId
@@ -79,9 +81,9 @@ export const AdvertisingModule: React.FC = () => {
   return (
     <div>
       <PageHeader
-        eyebrow="Paid Acquisition"
+        eyebrow="Paid Acquisition & Paddy AI Studio"
         title="Advertising manager"
-        subtitle="Inspect live Meta Ads campaign performance and manage workspace ad proposals with strict approval safeguards."
+        subtitle="Architect full Meta campaigns and AI creatives with Paddy, enforce human approval, publish safely, and monitor live Meta Ads performance."
         actions={
           canWriteAds && activeTab === 'proposals' ? (
             <button
@@ -100,7 +102,31 @@ export const AdvertisingModule: React.FC = () => {
         }
       />
 
-      <div className="flex items-center gap-2 mb-5 border-b border-[#e6ece8] pb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-5 border-b border-[#e6ece8] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('paddy_studio')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+            activeTab === 'paddy_studio'
+              ? 'bg-[#16834b] text-white'
+              : 'bg-white border border-[#e6ece8] text-[#33453a] hover:bg-[#f5f8f6]'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          Paddy AI Campaign Studio
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('brand_assets')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+            activeTab === 'brand_assets'
+              ? 'bg-[#16834b] text-white'
+              : 'bg-white border border-[#e6ece8] text-[#33453a] hover:bg-[#f5f8f6]'
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          Brand &amp; Creative Assets
+        </button>
         <button
           type="button"
           onClick={() => setActiveTab('live_meta')}
@@ -125,7 +151,11 @@ export const AdvertisingModule: React.FC = () => {
         </button>
       </div>
 
-      {activeTab === 'live_meta' ? (
+      {activeTab === 'paddy_studio' ? (
+        <PaddyCampaignWorkspace />
+      ) : activeTab === 'brand_assets' ? (
+        <BrandKnowledgeAndAssetsPanel />
+      ) : activeTab === 'live_meta' ? (
         <MetaCampaignReportingPanel />
       ) : (
         <>

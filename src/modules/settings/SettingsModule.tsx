@@ -30,6 +30,7 @@ export const SettingsModule: React.FC = () => {
     activeOrganization,
     workspace,
     hasPermission,
+    setCurrentSection,
     refreshWorkspace,
     showToast,
   } = useApp();
@@ -99,6 +100,14 @@ export const SettingsModule: React.FC = () => {
         eyebrow="Workspace Configuration & Audit Trail"
         title="Settings"
         subtitle="Configure organization defaults, AI autonomy guardrails, module entitlements, and inspect the audit trail."
+        actions={
+          <button
+            onClick={() => setCurrentSection('ads')}
+            className="px-3.5 py-2 rounded-lg bg-[#eaf5ee] border border-[#d4ebdc] hover:bg-[#dcefe3] text-[#17683c] text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            Open Paddy Brand &amp; Assets
+          </button>
+        }
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-4">

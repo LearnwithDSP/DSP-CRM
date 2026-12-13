@@ -20,8 +20,10 @@ Set the following in `.env.local` for local development (never commit `.env` or 
 - `SUPABASE_URL`: DSP SMART Supabase Project URL
 - `SUPABASE_SERVICE_ROLE_KEY`: DSP SMART Supabase service-role secret key (also supports `SUPABASE_SECRET_KEY` alias)
 - `SUPABASE_ANON_KEY`: Optional server-side Supabase anon key (also supports `SUPABASE_PUBLISHABLE_KEY` alias)
-- `OPENAI_API_KEY`: OpenAI API key for server-side AI features
-- `GEMINI_API_KEY`: Google Gemini API key for server-side DSP AI Brain
+- `OPENAI_API_KEY`: OpenAI API key for server-side DSP AI Brain & Paddy Creative Studio
+- `OPENAI_MODEL`: Default OpenAI chat model (`gpt-4o-mini`)
+- `OPENAI_PADDY_MODEL`: Optional override for Paddy Architect (`gpt-4o`)
+- `OPENAI_IMAGE_MODEL` / `OPENAI_IMAGE_PRO_MODEL`: OpenAI GPT Image models (`gpt-image-2.6-flare` / `gpt-image-2.6-sunburst`)
 - `APP_URL`: Deployed public origin (used for CORS and callback URLs)
 - `FRONTEND_URL`: Frontend origin allowed by backend CORS (typically matches `APP_URL`)
 - `SESSION_SIGNING_SECRET`: Random 32+ byte secret for HMAC session tokens across Vercel serverless invocations

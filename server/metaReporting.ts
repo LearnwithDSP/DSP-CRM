@@ -4,11 +4,15 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isValidSupabaseKey, normalizeEnvValue } from './dataStore.ts';
 import { getMetaAccessToken } from './metaVault.ts';
 import type {
+  CreativeConceptArchetype,
+  MetaAdCreativePerformanceItem,
   MetaCampaignReportItem,
+  MetaCreativePerformanceResponse,
   MetaDatePreset,
   MetaReportingResponse,
   MetaReportingSummary,
 } from '../src/types/dspSmart.ts';
+import { classifyCreativePerformanceIntelligence } from './paddyAndromedaEngine.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (
@@ -507,9 +511,16 @@ interface RawMetaCampaignRow {
 interface RawMetaInsightRow {
   campaign_id?: string;
   campaign_name?: string;
+  adset_id?: string;
+  adset_name?: string;
+  ad_id?: string;
+  ad_name?: string;
+  publisher_platform?: string;
+  platform_position?: string;
   spend?: string;
   impressions?: string;
   reach?: string;
+  frequency?: string;
   clicks?: string;
   inline_link_clicks?: string;
   ctr?: string;
@@ -517,6 +528,22 @@ interface RawMetaInsightRow {
   cpm?: string;
   actions?: MetaActionEntry[];
   action_values?: MetaActionEntry[];
+  cost_per_action_type?: MetaActionEntry[];
+  purchase_roas?: MetaActionEntry[];
+}
+
+interface RawMetaAdRow {
+  id?: string;
+  name?: string;
+  adset_id?: string;
+  campaign_id?: string;
+  effective_status?: string;
+  status?: string;
+  creative?: {
+    id?: string;
+    name?: string;
+    image_hash?: string;
+  };
 }
 
 function sumOptional(values: (number | null)[]): number | null {
@@ -920,6 +947,416 @@ export function registerMetaReportingRoutes(
       return res.status(500).json({
         error: 'Unable to retrieve Meta Ads reporting data.',
         code: 'META_REPORTING_FAILED',
+      });
+    }
+  });
+
+  app.get('/api/integrations/meta/creatives-performance', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const rateKey = `meta_creatives_perf:${req.user?.id || 'anon'}:${req.ip || 'unknown'}`;
+      const rate = checkLimit(rateKey);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({
+          error: 'Too many Meta reporting requests. Please wait a moment and try again.',
+          code: 'RATE_LIMITED',
+        });
+      }
+
+      if (!hasValidServiceRole(serviceDb)) {
+        return res.status(503).json({
+          error: 'Secure server-side credential storage is not configured.',
+          code: 'SERVER_NOT_CONFIGURED',
+        });
+      }
+
+      if (!req.user?.id || !UUID_REGEX.test(req.user.id)) {
+        return res.status(401).json({ error: 'Authentication required.' });
+      }
+
+      const { orgId, error: orgError } = resolveTrustedActiveWorkspaceOrgId(req);
+      if (orgError) {
+        return res.status(400).json({ error: orgError });
+      }
+
+      if (!(await assertOrgAccess(req, res, orgId, REPORTING_PERMISSIONS))) return;
+
+      const dateRange = resolveMetaDateRange(
+        req.query?.datePreset,
+        req.query?.since,
+        req.query?.until
+      );
+      if (dateRange.error) {
+        return res.status(400).json({ error: dateRange.error });
+      }
+
+      const config = resolveReportingMetaConfig();
+
+      const { data: connection, error: connErr } = await serviceDb
+        .from('integration_connections')
+        .select('id, status, external_account_id, account_label')
+        .eq('organization_id', orgId)
+        .eq('provider_key', 'meta_ads')
+        .maybeSingle();
+
+      if (connErr) {
+        return res.status(500).json({ error: 'Unable to load workspace Meta integration state.' });
+      }
+      if (!connection || connection.status !== 'connected') {
+        return res.status(409).json({
+          error: 'Meta Ads is not connected for this workspace. Connect Meta Ads in Integrations first.',
+          code: connection?.status === 'expired' ? 'META_TOKEN_EXPIRED' : 'META_NOT_CONNECTED',
+        });
+      }
+
+      const adAccountId =
+        typeof connection.external_account_id === 'string'
+          ? connection.external_account_id.trim()
+          : '';
+      if (!/^\d{5,30}$/.test(adAccountId)) {
+        return res.status(409).json({
+          error: 'No Meta ad account has been selected for this workspace. Select an ad account in Integrations.',
+          code: 'META_AD_ACCOUNT_NOT_SELECTED',
+        });
+      }
+
+      let accessToken: string;
+      try {
+        accessToken = await getMetaAccessToken(serviceDb, connection.id);
+      } catch {
+        return res.status(409).json({
+          error: 'Meta credentials are unavailable. Please reconnect Meta Ads in Integrations.',
+          code: 'META_TOKEN_UNAVAILABLE',
+        });
+      }
+
+      const appSecretProof = crypto
+        .createHmac('sha256', config.appSecret)
+        .update(accessToken)
+        .digest('hex');
+
+      try {
+        const accountUrl = new URL(
+          `https://graph.facebook.com/${config.graphVersion}/act_${adAccountId}`
+        );
+        accountUrl.searchParams.set('fields', 'id,account_id,name,currency,timezone_name');
+        accountUrl.searchParams.set('access_token', accessToken);
+        accountUrl.searchParams.set('appsecret_proof', appSecretProof);
+
+        const accountMeta = await fetchMetaGraphJson<{ currency?: string }>(
+          fetchImpl,
+          accountUrl,
+          'ad_account_creatives'
+        );
+        const accountCurrency = accountMeta.currency || null;
+
+        const adsUrl = new URL(
+          `https://graph.facebook.com/${config.graphVersion}/act_${adAccountId}/ads`
+        );
+        adsUrl.searchParams.set(
+          'fields',
+          'id,name,adset_id,campaign_id,effective_status,status,creative{id,name,image_hash}'
+        );
+        adsUrl.searchParams.set('limit', '100');
+        adsUrl.searchParams.set('access_token', accessToken);
+        adsUrl.searchParams.set('appsecret_proof', appSecretProof);
+
+        const adInsightsUrl = new URL(
+          `https://graph.facebook.com/${config.graphVersion}/act_${adAccountId}/insights`
+        );
+        adInsightsUrl.searchParams.set('level', 'ad');
+        adInsightsUrl.searchParams.set(
+          'fields',
+          'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,cpc,cpm,actions,action_values,cost_per_action_type,purchase_roas'
+        );
+        adInsightsUrl.searchParams.set('limit', '100');
+        if (dateRange.preset === 'custom' && dateRange.since && dateRange.until) {
+          adInsightsUrl.searchParams.set(
+            'time_range',
+            JSON.stringify({ since: dateRange.since, until: dateRange.until })
+          );
+        } else {
+          adInsightsUrl.searchParams.set('date_preset', dateRange.preset);
+        }
+        adInsightsUrl.searchParams.set('access_token', accessToken);
+        adInsightsUrl.searchParams.set('appsecret_proof', appSecretProof);
+
+        const includeBreakdowns = req.query?.includeBreakdowns !== '0';
+
+        const [adsPage, adInsightsPage] = await Promise.all([
+          fetchAllMetaPages<RawMetaAdRow>(fetchImpl, adsUrl, accessToken, appSecretProof, 'ads'),
+          fetchAllMetaPages<RawMetaInsightRow>(
+            fetchImpl,
+            adInsightsUrl,
+            accessToken,
+            appSecretProof,
+            'ad_insights'
+          ),
+        ]);
+
+        // Optional placement breakdowns (non-fatal if Meta omits or rejects breakdowns)
+        const breakdownByAdId = new Map<
+          string,
+          Array<{
+            publisherPlatform: string;
+            platformPosition: string;
+            spend: number | null;
+            impressions: number | null;
+            ctr: number | null;
+            conversions: number | null;
+          }>
+        >();
+
+        if (includeBreakdowns) {
+          try {
+            const breakdownUrl = new URL(
+              `https://graph.facebook.com/${config.graphVersion}/act_${adAccountId}/insights`
+            );
+            breakdownUrl.searchParams.set('level', 'ad');
+            breakdownUrl.searchParams.set('breakdowns', 'publisher_platform,platform_position');
+            breakdownUrl.searchParams.set('fields', 'ad_id,spend,impressions,ctr,actions');
+            breakdownUrl.searchParams.set('limit', '100');
+            if (dateRange.preset === 'custom' && dateRange.since && dateRange.until) {
+              breakdownUrl.searchParams.set(
+                'time_range',
+                JSON.stringify({ since: dateRange.since, until: dateRange.until })
+              );
+            } else {
+              breakdownUrl.searchParams.set('date_preset', dateRange.preset);
+            }
+            breakdownUrl.searchParams.set('access_token', accessToken);
+            breakdownUrl.searchParams.set('appsecret_proof', appSecretProof);
+
+            const bdPage = await fetchAllMetaPages<RawMetaInsightRow>(
+              fetchImpl,
+              breakdownUrl,
+              accessToken,
+              appSecretProof,
+              'ad_placement_breakdown'
+            );
+            for (const row of bdPage.items) {
+              if (!row.ad_id) continue;
+              const list = breakdownByAdId.get(row.ad_id) || [];
+              const { conversions } = extractMetaConversionMetrics(row.actions, undefined);
+              list.push({
+                publisherPlatform: String(row.publisher_platform || 'unknown'),
+                platformPosition: String(row.platform_position || 'unknown'),
+                spend: parseOptionalNumber(row.spend),
+                impressions: parseOptionalNumber(row.impressions),
+                ctr: parseOptionalNumber(row.ctr),
+                conversions,
+              });
+              breakdownByAdId.set(row.ad_id, list);
+            }
+          } catch {
+            // Non-fatal if breakdown edge unavailable
+          }
+        }
+
+        // Cross-link to workspace-isolated Paddy creatives & concept archetypes
+        const paddyByMetaAdId = new Map<string, any>();
+        const paddyByMetaCreativeId = new Map<string, any>();
+        const archetypeByBlueprintAndConcept = new Map<string, CreativeConceptArchetype>();
+        try {
+          const [paddyCreativesRes, paddyBlueprintsRes] = await Promise.all([
+            serviceDb
+              .from('paddy_campaign_creatives')
+              .select('id, campaign_blueprint_id, concept_key, concept_name, final_asset_id, base_asset_id, meta_ad_id, meta_creative_id')
+              .eq('organization_id', orgId)
+              .limit(200),
+            serviceDb
+              .from('paddy_campaign_blueprints')
+              .select('id, ai_blueprint')
+              .eq('organization_id', orgId)
+              .limit(50),
+          ]);
+          for (const bp of paddyBlueprintsRes.data || []) {
+            const concepts = bp.ai_blueprint?.creativeConcepts || [];
+            for (const c of concepts) {
+              if (c?.conceptKey && c?.archetype) {
+                archetypeByBlueprintAndConcept.set(`${bp.id}:${c.conceptKey}`, c.archetype);
+              }
+            }
+          }
+          for (const pc of paddyCreativesRes.data || []) {
+            if (pc.meta_ad_id) paddyByMetaAdId.set(String(pc.meta_ad_id), pc);
+            if (pc.meta_creative_id) paddyByMetaCreativeId.set(String(pc.meta_creative_id), pc);
+          }
+        } catch {
+          // Graceful skip if Paddy tables not present in mocked reporting DB
+        }
+
+        const insightsByAdId = new Map<string, RawMetaInsightRow>();
+        for (const row of adInsightsPage.items) {
+          if (row.ad_id) insightsByAdId.set(row.ad_id, row);
+        }
+
+        const seenAdIds = new Set<string>();
+        const items: MetaAdCreativePerformanceItem[] = [];
+
+        const mapAdItem = (
+          adRow: RawMetaAdRow | null,
+          insight: RawMetaInsightRow | undefined,
+          fallbackAdId: string
+        ): MetaAdCreativePerformanceItem => {
+          const adId = adRow?.id || fallbackAdId;
+          const spend = parseOptionalNumber(insight?.spend);
+          const impressions = parseOptionalNumber(insight?.impressions);
+          const reach = parseOptionalNumber(insight?.reach);
+          const frequency =
+            parseOptionalNumber(insight?.frequency) ??
+            (impressions !== null && reach !== null && reach > 0
+              ? Number((impressions / reach).toFixed(2))
+              : null);
+          const ctr = parseOptionalNumber(insight?.ctr);
+          const cpc = parseOptionalNumber(insight?.cpc);
+          const cpm = parseOptionalNumber(insight?.cpm);
+          const linkClicks = extractLinkClicks(insight?.inline_link_clicks, insight?.actions);
+
+          const { conversions, conversionValue } = extractMetaConversionMetrics(
+            insight?.actions,
+            insight?.action_values
+          );
+          const costPerConversion =
+            spend !== null && conversions !== null && conversions > 0
+              ? Number((spend / conversions).toFixed(2))
+              : null;
+
+          // Honest ROAS: ONLY compute from Meta purchase_roas or real purchase action_values
+          let roas: number | null = null;
+          if (Array.isArray(insight?.purchase_roas) && insight.purchase_roas.length > 0) {
+            const pRoas = parseOptionalNumber(insight.purchase_roas[0]?.value);
+            if (pRoas !== null && pRoas >= 0) {
+              roas = Number(pRoas.toFixed(2));
+            }
+          } else if (Array.isArray(insight?.action_values)) {
+            const purchaseValEntry = insight.action_values.find((av) =>
+              ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'].includes(
+                String(av?.action_type || '')
+              )
+            );
+            const purchaseValue = parseOptionalNumber(purchaseValEntry?.value);
+            if (purchaseValue !== null && purchaseValue > 0 && spend !== null && spend > 0) {
+              roas = Number((purchaseValue / spend).toFixed(2));
+            }
+          }
+
+          let fatigueStatus: MetaAdCreativePerformanceItem['fatigueStatus'] = 'insufficient_data';
+          let fatigueReason: string | null = null;
+          if (frequency !== null && (impressions ?? 0) >= 300) {
+            if (frequency >= 4.0 || (frequency >= 3.0 && ctr !== null && ctr < 1.0)) {
+              fatigueStatus = 'fatigue_risk';
+              fatigueReason =
+                ctr !== null && ctr < 1.0
+                  ? `Frequency ${frequency.toFixed(2)} with depressed CTR (${ctr.toFixed(2)}%) indicates creative fatigue.`
+                  : `High delivery frequency (${frequency.toFixed(2)}). Prepare fresh hook/visual concept.`;
+            } else if (frequency >= 2.6) {
+              fatigueStatus = 'watch_frequency';
+              fatigueReason = `Frequency ${frequency.toFixed(2)} approaching saturation threshold.`;
+            } else {
+              fatigueStatus = 'healthy';
+            }
+          }
+
+          const paddyMatch =
+            paddyByMetaAdId.get(adId) ||
+            (adRow?.creative?.id ? paddyByMetaCreativeId.get(String(adRow.creative.id)) : undefined);
+
+          const linkedArchetype = paddyMatch
+            ? archetypeByBlueprintAndConcept.get(
+                `${paddyMatch.campaign_blueprint_id}:${paddyMatch.concept_key}`
+              ) || null
+            : null;
+
+          return {
+            adId,
+            adName: adRow?.name || insight?.ad_name || `Ad ${adId}`,
+            adSetId: adRow?.adset_id || insight?.adset_id || null,
+            adSetName: insight?.adset_name || null,
+            campaignId: adRow?.campaign_id || insight?.campaign_id || null,
+            campaignName: insight?.campaign_name || null,
+            effectiveStatus: adRow?.effective_status || adRow?.status || 'UNKNOWN',
+            spend,
+            impressions,
+            reach,
+            frequency,
+            linkClicks,
+            ctr,
+            cpc,
+            cpm,
+            conversions,
+            costPerConversion,
+            conversionValue,
+            roas,
+            placementBreakdown: breakdownByAdId.get(adId),
+            linkedPaddyCreativeId: paddyMatch?.id || null,
+            linkedBlueprintId: paddyMatch?.campaign_blueprint_id || null,
+            linkedConceptKey: paddyMatch?.concept_key || null,
+            linkedConceptName: paddyMatch?.concept_name || null,
+            linkedArchetype,
+            linkedAssetId: paddyMatch?.final_asset_id || paddyMatch?.base_asset_id || null,
+            fatigueStatus,
+            fatigueReason,
+          };
+        };
+
+        for (const adRow of adsPage.items) {
+          if (!adRow.id) continue;
+          seenAdIds.add(adRow.id);
+          items.push(mapAdItem(adRow, insightsByAdId.get(adRow.id), adRow.id));
+        }
+
+        for (const [adId, insight] of insightsByAdId.entries()) {
+          if (!seenAdIds.has(adId)) {
+            items.push(mapAdItem(null, insight, adId));
+          }
+        }
+
+        items.sort((a, b) => (b.spend ?? -1) - (a.spend ?? -1));
+
+        const responsePayload: MetaCreativePerformanceResponse = {
+          organizationId: orgId,
+          adAccountId,
+          currency: accountCurrency,
+          dateRange: {
+            preset: dateRange.preset,
+            since: dateRange.since,
+            until: dateRange.until,
+          },
+          isTruncated: adsPage.isTruncated || adInsightsPage.isTruncated,
+          ads: items,
+          paddyIntelligence: classifyCreativePerformanceIntelligence(items, accountCurrency),
+          fetchedAt: new Date().toISOString(),
+        };
+
+        return res.json(responsePayload);
+      } catch (err) {
+        if (err instanceof MetaGraphApiError) {
+          if (err.retryAfterSec) {
+            res.setHeader('Retry-After', String(err.retryAfterSec));
+          }
+          return res.status(err.httpStatus).json({
+            error: err.message,
+            code: err.errorCode,
+          });
+        }
+        throw err;
+      }
+    } catch (error) {
+      if (error instanceof MetaReportingConfigError) {
+        return res.status(503).json({
+          error: error.message,
+          code: 'SERVER_NOT_CONFIGURED',
+        });
+      }
+      console.error(
+        'Meta creative performance unexpected error:',
+        error instanceof Error ? error.name : 'unknown'
+      );
+      return res.status(500).json({
+        error: 'Unable to retrieve Meta creative performance data.',
+        code: 'META_CREATIVE_REPORTING_FAILED',
       });
     }
   });

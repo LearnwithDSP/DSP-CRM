@@ -4,7 +4,7 @@
 **DSP SMART** is a Multi-Tenant Hybrid AI Growth and Business Operating System built for DSP Academy (internal), Agency Clients (managed and hybrid), and Independent SaaS Businesses (self-service).
 
 ## Directory Layout
-- `server.ts`: Express backend server serving API routes (`/api/*`), AI Brain orchestration (`@google/genai` + optional OpenAI), server-side Supabase verification, and Data Import / Migration connector, plus Vite dev middleware or static production assets.
+- `server.ts`: Express backend server serving API routes (`/api/*`), OpenAI GPT orchestration (`server/aiOrchestrator.ts`, `server/paddyArchitect.ts`, `server/paddyCreativeStudio.ts`), server-side Supabase verification, and Data Import / Migration connector, plus Vite dev middleware or static production assets.
 - `src/types/dspSmart.ts`: Strict TypeScript domain models across multi-tenancy, RBAC permissions, CRM, AI Brain, Marketing, Content Studio, Advertising, Automation, Students, Finance (minor units), Imports, and Billing.
 - `src/contexts/AppContext.tsx`: Authenticated session, active organization workspace switcher, permission resolver, and backend API synchronization.
 - `src/services/apiClient.ts`: Typed frontend API client attaching Bearer session tokens and active `X-Organization-Id` headers (verified server-side).

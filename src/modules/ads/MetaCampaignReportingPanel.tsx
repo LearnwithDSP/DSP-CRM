@@ -11,12 +11,17 @@ import {
   AlertCircle,
   Plug,
   Search,
+  Sparkles,
+  Layers,
+  ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { StatCard, StatusLabel, EmptyState } from '../../components/ui/DataPrimitives';
 import type {
+  ContinuousLearningInsights,
   MetaCampaignReportItem,
+  MetaCreativePerformanceResponse,
   MetaDatePreset,
   MetaReportingResponse,
 } from '../../types/dspSmart';
@@ -121,7 +126,12 @@ export const MetaCampaignReportingPanel: React.FC = () => {
     initialDates
   );
 
+  const [reportTab, setReportTab] = useState<'campaigns' | 'creatives'>('campaigns');
   const [report, setReport] = useState<MetaReportingResponse | null>(null);
+  const [creativeReport, setCreativeReport] = useState<MetaCreativePerformanceResponse | null>(null);
+  const [loadingCreatives, setLoadingCreatives] = useState<boolean>(false);
+  const [learningInsights, setLearningInsights] = useState<ContinuousLearningInsights | null>(null);
+  const [analyzingLearnings, setAnalyzingLearnings] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorState, setErrorState] = useState<{ message: string; needsSetup?: boolean } | null>(
     null
@@ -177,13 +187,71 @@ export const MetaCampaignReportingPanel: React.FC = () => {
     [activeOrgId, canViewReporting, metaIntegration]
   );
 
+  const fetchCreativeReport = useCallback(
+    async (
+      targetPreset: MetaDatePreset,
+      customRange: { since: string; until: string }
+    ) => {
+      if (activeOrgId === 'all' || !canViewReporting) return;
+      if (!metaIntegration || ['disconnected', 'needs_setup'].includes(metaIntegration.status)) {
+        setCreativeReport(null);
+        return;
+      }
+      setLoadingCreatives(true);
+      try {
+        const params = new URLSearchParams();
+        params.set('organizationId', activeOrgId);
+        params.set('datePreset', targetPreset);
+        if (targetPreset === 'custom') {
+          params.set('since', customRange.since);
+          params.set('until', customRange.until);
+        }
+        const data = await apiRequest<MetaCreativePerformanceResponse>(
+          `/api/integrations/meta/creatives-performance?${params.toString()}`
+        );
+        setCreativeReport(data);
+      } catch (err: any) {
+        setErrorState({
+          message: err?.message || 'Unable to retrieve Meta creative-level performance.',
+          needsSetup: Number(err?.status || 0) === 409,
+        });
+      } finally {
+        setLoadingCreatives(false);
+      }
+    },
+    [activeOrgId, canViewReporting, metaIntegration]
+  );
+
   useEffect(() => {
-    if (preset === 'custom') {
-      void fetchCampaignReport('custom', appliedCustom);
-    } else {
-      void fetchCampaignReport(preset, appliedCustom);
+    const activeRange = preset === 'custom' ? appliedCustom : appliedCustom;
+    void fetchCampaignReport(preset, activeRange);
+    if (reportTab === 'creatives') {
+      void fetchCreativeReport(preset, activeRange);
     }
-  }, [preset, appliedCustom, fetchCampaignReport]);
+  }, [preset, appliedCustom, reportTab, fetchCampaignReport, fetchCreativeReport]);
+
+  const handleAnalyzeWithPaddy = async () => {
+    if (!creativeReport) return;
+    setAnalyzingLearnings(true);
+    try {
+      const insights = await apiRequest<ContinuousLearningInsights>('/api/paddy/intelligence/analyze', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({
+          creativePerformance: creativeReport.ads,
+          currency: creativeReport.currency || currency || 'NGN',
+          useAi: true,
+        }),
+      });
+      setLearningInsights(insights);
+    } catch (err: any) {
+      setErrorState({
+        message: err?.message || 'Unable to run Paddy continuous learning analysis.',
+      });
+    } finally {
+      setAnalyzingLearnings(false);
+    }
+  };
 
   const handleSelectPreset = (nextPreset: MetaDatePreset) => {
     setPreset(nextPreset);
@@ -210,6 +278,9 @@ export const MetaCampaignReportingPanel: React.FC = () => {
 
   const handleRefresh = () => {
     void fetchCampaignReport(preset, appliedCustom);
+    if (reportTab === 'creatives') {
+      void fetchCreativeReport(preset, appliedCustom);
+    }
   };
 
   const filteredCampaigns: MetaCampaignReportItem[] = useMemo(() => {
@@ -318,15 +389,42 @@ export const MetaCampaignReportingPanel: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={loading}
-            className="shrink-0 self-start lg:self-auto px-3.5 py-2 rounded-lg border border-[#dce5df] bg-white hover:bg-[#f5f8f6] text-[#304b39] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            {loading ? 'Refreshing…' : 'Refresh data'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-auto">
+            <div className="inline-flex rounded-lg border border-[#dce5df] bg-[#f7faf8] p-0.5">
+              <button
+                type="button"
+                onClick={() => setReportTab('campaigns')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                  reportTab === 'campaigns'
+                    ? 'bg-white text-[#15221b] shadow-xs'
+                    : 'text-[#647168] hover:text-[#15221b]'
+                }`}
+              >
+                Campaign summary
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportTab('creatives')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition-colors inline-flex items-center gap-1 ${
+                  reportTab === 'creatives'
+                    ? 'bg-white text-[#15221b] shadow-xs'
+                    : 'text-[#647168] hover:text-[#15221b]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Creative &amp; Ad performance
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={loading || loadingCreatives}
+              className="px-3.5 py-2 rounded-lg border border-[#dce5df] bg-white hover:bg-[#f5f8f6] text-[#304b39] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading || loadingCreatives ? 'animate-spin' : ''}`} />
+              {loading || loadingCreatives ? 'Refreshing…' : 'Refresh data'}
+            </button>
+          </div>
         </div>
 
         {/* Date Filter Bar */}
@@ -452,252 +550,494 @@ export const MetaCampaignReportingPanel: React.FC = () => {
       {/* Loaded Report Content */}
       {report && (
         <>
-          {report.isTruncated && (
-            <div
-              role="alert"
-              className="bg-[#fffbeb] border border-[#f5d08a] rounded-[13px] p-4 flex items-start gap-2.5"
-            >
-              <AlertCircle className="w-4 h-4 text-[#b45309] shrink-0 mt-0.5" />
-              <div>
-                <p className="text-xs font-bold text-[#92400e] m-0">
-                  Partial report: additional Meta pages were not loaded
-                </p>
-                <p className="text-xs text-[#78350f] mt-0.5 mb-0">
-                  Meta returned more than {report.pagination.maxPages} pages of{' '}
-                  {report.pagination.campaignsTruncated && report.pagination.insightsTruncated
-                    ? 'campaigns and insights'
-                    : report.pagination.campaignsTruncated
-                    ? 'campaigns'
-                    : 'campaign insights'}
-                  . Displayed campaign rows and summary totals reflect only the retrieved pages and are incomplete. Narrow your date range to reduce volume.
-                </p>
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0 max-w-full">
-            <StatCard
-              label="Total ad spend"
-              value={formatCurrencyValue(report.summary.totalSpend, currency)}
-              detail={
-                report.dateRange.preset === 'custom' &&
-                report.dateRange.since &&
-                report.dateRange.until
-                  ? `${report.dateRange.since} → ${report.dateRange.until}`
-                  : activePresetLabel
-              }
-              icon={<DollarSign className="w-4 h-4" />}
-            />
-            <StatCard
-              label="Total impressions"
-              value={formatInteger(report.summary.totalImpressions)}
-              detail={
-                report.summary.averageCpm !== null
-                  ? `Avg CPM ${formatCurrencyValue(report.summary.averageCpm, currency)}`
-                  : 'Delivered impressions'
-              }
-              icon={<Eye className="w-4 h-4" />}
-            />
-            <StatCard
-              label={report.summary.reachLabel || 'Aggregated campaign reach'}
-              value={formatInteger(report.summary.totalReach)}
-              detail="Sum across campaigns (may include overlap)"
-              icon={<Users className="w-4 h-4" />}
-            />
-            <StatCard
-              label="Total clicks"
-              value={formatInteger(report.summary.totalClicks)}
-              detail={
-                report.summary.totalLinkClicks !== null
-                  ? `${formatInteger(report.summary.totalLinkClicks)} link clicks`
-                  : 'All campaign clicks'
-              }
-              icon={<MousePointerClick className="w-4 h-4" />}
-            />
-            <StatCard
-              label="Average CTR"
-              value={formatPercent(report.summary.averageCtr)}
-              detail="Clicks / impressions"
-              icon={<Percent className="w-4 h-4" />}
-            />
-            <StatCard
-              label="Average CPC"
-              value={formatCurrencyValue(report.summary.averageCpc, currency)}
-              detail="Spend / total clicks"
-              icon={<TrendingUp className="w-4 h-4" />}
-            />
-          </div>
-
-          {report.summary.totalConversions !== null && (
-            <div className="bg-[#f5f9f6] border border-[#dce7df] rounded-[11px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <span className="text-[#52635a]">
-                Tracked Meta conversions ({activePresetLabel}):{' '}
-                <strong className="text-[#15221b] font-mono-num tabular-nums">
-                  {report.summary.totalConversions.toLocaleString('en-US', {
-                    maximumFractionDigits: 2,
-                  })}
-                </strong>
-              </span>
-              {report.summary.totalConversionValue !== null && (
-                <span className="text-[#52635a]">
-                  Attributed conversion value:{' '}
-                  <strong className="text-[#16834b] font-mono-num tabular-nums">
-                    {formatCurrencyValue(report.summary.totalConversionValue, currency)}
-                  </strong>
-                </span>
+          {reportTab === 'campaigns' && (
+            <>
+              {report.isTruncated && (
+                <div
+                  role="alert"
+                  className="bg-[#fffbeb] border border-[#f5d08a] rounded-[13px] p-4 flex items-start gap-2.5"
+                >
+                  <AlertCircle className="w-4 h-4 text-[#b45309] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-bold text-[#92400e] m-0">
+                      Partial report: additional Meta pages were not loaded
+                    </p>
+                    <p className="text-xs text-[#78350f] mt-0.5 mb-0">
+                      Meta returned more than {report.pagination.maxPages} pages of{' '}
+                      {report.pagination.campaignsTruncated && report.pagination.insightsTruncated
+                        ? 'campaigns and insights'
+                        : report.pagination.campaignsTruncated
+                        ? 'campaigns'
+                        : 'campaign insights'}
+                      . Displayed campaign rows and summary totals reflect only the retrieved pages and are incomplete. Narrow your date range to reduce volume.
+                    </p>
+                  </div>
+                </div>
               )}
-            </div>
-          )}
 
-          {report.campaigns.length === 0 ? (
-            <EmptyState
-              title="No Meta campaigns found for this ad account"
-              description="This ad account returned zero campaigns from Meta Marketing API. Once campaigns exist in Meta Ads Manager, they will appear here."
-            />
-          ) : (
-            <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-hidden shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
-              <div className="px-4 py-3 border-b border-[#eff3f0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                <div>
-                  <h4 className="text-xs font-bold text-[#15221b] m-0">
-                    Campaign performance ({filteredCampaigns.length}
-                    {filteredCampaigns.length !== report.campaigns.length
-                      ? ` of ${report.campaigns.length}`
-                      : ''}
-                    )
-                  </h4>
-                  <p className="text-[11px] text-[#718078] m-0">
-                    Live metrics retrieved directly from Meta Marketing API; unavailable metrics show as —.
-                  </p>
-                </div>
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-[#718078] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter campaigns or status…"
-                    className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#dce5df] text-xs text-[#15221b] outline-none focus:border-[#16834b]"
-                  />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0 max-w-full">
+                <StatCard
+                  label="Total ad spend"
+                  value={formatCurrencyValue(report.summary.totalSpend, currency)}
+                  detail={
+                    report.dateRange.preset === 'custom' &&
+                    report.dateRange.since &&
+                    report.dateRange.until
+                      ? `${report.dateRange.since} → ${report.dateRange.until}`
+                      : activePresetLabel
+                  }
+                  icon={<DollarSign className="w-4 h-4" />}
+                />
+                <StatCard
+                  label="Total impressions"
+                  value={formatInteger(report.summary.totalImpressions)}
+                  detail={
+                    report.summary.averageCpm !== null
+                      ? `Avg CPM ${formatCurrencyValue(report.summary.averageCpm, currency)}`
+                      : 'Delivered impressions'
+                  }
+                  icon={<Eye className="w-4 h-4" />}
+                />
+                <StatCard
+                  label={report.summary.reachLabel || 'Aggregated campaign reach'}
+                  value={formatInteger(report.summary.totalReach)}
+                  detail="Sum across campaigns (may include overlap)"
+                  icon={<Users className="w-4 h-4" />}
+                />
+                <StatCard
+                  label="Total clicks"
+                  value={formatInteger(report.summary.totalClicks)}
+                  detail={
+                    report.summary.totalLinkClicks !== null
+                      ? `${formatInteger(report.summary.totalLinkClicks)} link clicks`
+                      : 'All campaign clicks'
+                  }
+                  icon={<MousePointerClick className="w-4 h-4" />}
+                />
+                <StatCard
+                  label="Average CTR"
+                  value={formatPercent(report.summary.averageCtr)}
+                  detail="Clicks / impressions"
+                  icon={<Percent className="w-4 h-4" />}
+                />
+                <StatCard
+                  label="Average CPC"
+                  value={formatCurrencyValue(report.summary.averageCpc, currency)}
+                  detail="Spend / total clicks"
+                  icon={<TrendingUp className="w-4 h-4" />}
+                />
               </div>
 
-              {filteredCampaigns.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#718078]">
-                  No campaigns match &ldquo;{searchQuery.trim()}&rdquo;.
+              {report.summary.totalConversions !== null && (
+                <div className="bg-[#f5f9f6] border border-[#dce7df] rounded-[11px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span className="text-[#52635a]">
+                    Tracked Meta conversions ({activePresetLabel}):{' '}
+                    <strong className="text-[#15221b] font-mono-num tabular-nums">
+                      {report.summary.totalConversions.toLocaleString('en-US', {
+                        maximumFractionDigits: 2,
+                      })}
+                    </strong>
+                  </span>
+                  {report.summary.totalConversionValue !== null && (
+                    <span className="text-[#52635a]">
+                      Attributed conversion value:{' '}
+                      <strong className="text-[#16834b] font-mono-num tabular-nums">
+                        {formatCurrencyValue(report.summary.totalConversionValue, currency)}
+                      </strong>
+                    </span>
+                  )}
                 </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse min-w-[1040px]">
-                    <thead>
-                      <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
-                        <th className="text-left px-4 py-3 font-extrabold">Campaign</th>
-                        <th className="text-left px-3 py-3 font-extrabold">Status</th>
-                        <th className="text-left px-3 py-3 font-extrabold">Budget</th>
-                        <th className="text-left px-3 py-3 font-extrabold">Schedule</th>
-                        <th className="text-right px-3 py-3 font-extrabold">Spend</th>
-                        <th className="text-right px-3 py-3 font-extrabold">Impressions</th>
-                        <th className="text-right px-3 py-3 font-extrabold">Reach</th>
-                        <th className="text-right px-3 py-3 font-extrabold">Clicks / Link</th>
-                        <th className="text-right px-3 py-3 font-extrabold">CTR / CPC / CPM</th>
-                        <th className="text-right px-4 py-3 font-extrabold">Conversions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#edf1ee] text-xs">
-                      {filteredCampaigns.map((c) => {
-                        const scheduleLabel = c.startTime
-                          ? `${formatDateShort(c.startTime)}${
-                              c.stopTime ? ` → ${formatDateShort(c.stopTime)}` : ' → Ongoing'
-                            }`
-                          : c.stopTime
-                          ? `Ends ${formatDateShort(c.stopTime)}`
-                          : '—';
+              )}
 
-                        return (
-                          <tr key={c.id} className="hover:bg-[#fbfdfb]">
-                            <td className="px-4 py-3 max-w-[260px]">
-                              <strong className="text-[#15221b] block truncate" title={c.name}>
-                                {c.name}
-                              </strong>
-                              <span className="text-[11px] text-[#718078] block truncate">
-                                {formatObjective(c.objective)} · ID {c.id}
-                              </span>
-                            </td>
-                            <td className="px-3 py-3">
-                              <StatusLabel
-                                label={formatStatusLabel(c.effectiveStatus)}
-                                tone={statusTone(c.effectiveStatus)}
-                              />
-                            </td>
-                            <td className="px-3 py-3 font-mono-num tabular-nums text-[#33453a]">
-                              {c.budgetAmount !== null ? (
-                                <>
-                                  <span className="font-semibold block">
-                                    {formatCurrencyValue(c.budgetAmount, currency)}
+              {report.campaigns.length === 0 ? (
+                <EmptyState
+                  title="No Meta campaigns found for this ad account"
+                  description="This ad account returned zero campaigns from Meta Marketing API. Once campaigns exist in Meta Ads Manager, they will appear here."
+                />
+              ) : (
+                <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-hidden shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
+                  <div className="px-4 py-3 border-b border-[#eff3f0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                    <div>
+                      <h4 className="text-xs font-bold text-[#15221b] m-0">
+                        Campaign performance ({filteredCampaigns.length}
+                        {filteredCampaigns.length !== report.campaigns.length
+                          ? ` of ${report.campaigns.length}`
+                          : ''}
+                        )
+                      </h4>
+                      <p className="text-[11px] text-[#718078] m-0">
+                        Live metrics retrieved directly from Meta Marketing API; unavailable metrics show as —.
+                      </p>
+                    </div>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-3.5 h-3.5 text-[#718078] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Filter campaigns or status…"
+                        className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#dce5df] text-xs text-[#15221b] outline-none focus:border-[#16834b]"
+                      />
+                    </div>
+                  </div>
+
+                  {filteredCampaigns.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-[#718078]">
+                      No campaigns match &ldquo;{searchQuery.trim()}&rdquo;.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse min-w-[1040px]">
+                        <thead>
+                          <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
+                            <th className="text-left px-4 py-3 font-extrabold">Campaign</th>
+                            <th className="text-left px-3 py-3 font-extrabold">Status</th>
+                            <th className="text-left px-3 py-3 font-extrabold">Budget</th>
+                            <th className="text-left px-3 py-3 font-extrabold">Schedule</th>
+                            <th className="text-right px-3 py-3 font-extrabold">Spend</th>
+                            <th className="text-right px-3 py-3 font-extrabold">Impressions</th>
+                            <th className="text-right px-3 py-3 font-extrabold">Reach</th>
+                            <th className="text-right px-3 py-3 font-extrabold">Clicks / Link</th>
+                            <th className="text-right px-3 py-3 font-extrabold">CTR / CPC / CPM</th>
+                            <th className="text-right px-4 py-3 font-extrabold">Conversions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#edf1ee] text-xs">
+                          {filteredCampaigns.map((c) => {
+                            const scheduleLabel = c.startTime
+                              ? `${formatDateShort(c.startTime)}${
+                                  c.stopTime ? ` → ${formatDateShort(c.stopTime)}` : ' → Ongoing'
+                                }`
+                              : c.stopTime
+                              ? `Ends ${formatDateShort(c.stopTime)}`
+                              : '—';
+
+                            return (
+                              <tr key={c.id} className="hover:bg-[#fbfdfb]">
+                                <td className="px-4 py-3 max-w-[260px]">
+                                  <strong className="text-[#15221b] block truncate" title={c.name}>
+                                    {c.name}
+                                  </strong>
+                                  <span className="text-[11px] text-[#718078] block truncate">
+                                    {formatObjective(c.objective)} · ID {c.id}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-3">
+                                  <StatusLabel
+                                    label={formatStatusLabel(c.effectiveStatus)}
+                                    tone={statusTone(c.effectiveStatus)}
+                                  />
+                                </td>
+                                <td className="px-3 py-3 font-mono-num tabular-nums text-[#33453a]">
+                                  {c.budgetAmount !== null ? (
+                                    <>
+                                      <span className="font-semibold block">
+                                        {formatCurrencyValue(c.budgetAmount, currency)}
+                                      </span>
+                                      <span className="text-[10px] text-[#718078]">
+                                        {c.budgetType === 'daily' ? 'Daily' : 'Lifetime'}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </td>
+                                <td className="px-3 py-3 text-[11px] text-[#52635a] whitespace-nowrap">
+                                  {scheduleLabel}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums font-bold text-[#15221b]">
+                                  {formatCurrencyValue(c.spend, currency)}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums text-[#33453a]">
+                                  {formatInteger(c.impressions)}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums text-[#33453a]">
+                                  {formatInteger(c.reach)}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums">
+                                  <span className="font-semibold text-[#15221b] block">
+                                    {formatInteger(c.clicks)}
                                   </span>
                                   <span className="text-[10px] text-[#718078]">
-                                    {c.budgetType === 'daily' ? 'Daily' : 'Lifetime'}
+                                    {c.linkClicks !== null
+                                      ? `${formatInteger(c.linkClicks)} link`
+                                      : '— link'}
                                   </span>
-                                </>
-                              ) : (
-                                '—'
-                              )}
-                            </td>
-                            <td className="px-3 py-3 text-[11px] text-[#52635a] whitespace-nowrap">
-                              {scheduleLabel}
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono-num tabular-nums font-bold text-[#15221b]">
-                              {formatCurrencyValue(c.spend, currency)}
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono-num tabular-nums text-[#33453a]">
-                              {formatInteger(c.impressions)}
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono-num tabular-nums text-[#33453a]">
-                              {formatInteger(c.reach)}
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono-num tabular-nums">
-                              <span className="font-semibold text-[#15221b] block">
-                                {formatInteger(c.clicks)}
-                              </span>
-                              <span className="text-[10px] text-[#718078]">
-                                {c.linkClicks !== null
-                                  ? `${formatInteger(c.linkClicks)} link`
-                                  : '— link'}
-                              </span>
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono-num tabular-nums whitespace-nowrap">
-                              <span className="font-semibold text-[#15221b] block">
-                                {formatPercent(c.ctr)}
-                              </span>
-                              <span className="text-[10px] text-[#718078]">
-                                {formatCurrencyValue(c.cpc, currency)} ·{' '}
-                                {formatCurrencyValue(c.cpm, currency)}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-right font-mono-num tabular-nums">
-                              {c.conversions !== null ? (
-                                <>
-                                  <span className="font-semibold text-[#16834b] block">
-                                    {c.conversions.toLocaleString('en-US', {
-                                      maximumFractionDigits: 2,
-                                    })}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums whitespace-nowrap">
+                                  <span className="font-semibold text-[#15221b] block">
+                                    {formatPercent(c.ctr)}
                                   </span>
-                                  {c.conversionValue !== null && (
-                                    <span className="text-[10px] text-[#718078]">
-                                      {formatCurrencyValue(c.conversionValue, currency)}
-                                    </span>
+                                  <span className="text-[10px] text-[#718078]">
+                                    {formatCurrencyValue(c.cpc, currency)} ·{' '}
+                                    {formatCurrencyValue(c.cpm, currency)}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono-num tabular-nums">
+                                  {c.conversions !== null ? (
+                                    <>
+                                      <span className="font-semibold text-[#16834b] block">
+                                        {c.conversions.toLocaleString('en-US', {
+                                          maximumFractionDigits: 2,
+                                        })}
+                                      </span>
+                                      {c.conversionValue !== null && (
+                                        <span className="text-[10px] text-[#718078]">
+                                          {formatCurrencyValue(c.conversionValue, currency)}
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="text-[#718078]">—</span>
                                   )}
-                                </>
-                              ) : (
-                                <span className="text-[#718078]">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
+            </>
+          )}
+
+          {reportTab === 'creatives' && (
+            <div className="space-y-4">
+              {loadingCreatives && !creativeReport ? (
+                <div className="bg-white border border-[#e6ece8] rounded-[13px] p-8 text-center text-xs text-[#718078]">
+                  Retrieving Ad-level creative delivery, frequency, placement breakdown, and Paddy links…
+                </div>
+              ) : creativeReport ? (
+                <>
+                  {/* Creative Intelligence Summary & Fatigue Diagnostics */}
+                  <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#eff3f0]">
+                      <div>
+                        <h4 className="text-xs font-bold text-[#15221b] m-0">
+                          Creative Performance Intelligence &amp; Fatigue Detection
+                        </h4>
+                        <p className="text-[11px] text-[#718078] m-0 mt-0.5">
+                          Compares live Meta Ad delivery, frequency saturation, and placement CTR alongside linked Paddy creative concepts.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAnalyzeWithPaddy}
+                        disabled={analyzingLearnings}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        {analyzingLearnings ? 'Analyzing with Paddy…' : 'Analyze Learnings with Paddy'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="p-3 rounded-lg bg-[#f6faf7] border border-[#dceadf]">
+                        <div className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#16834b] mb-1">
+                          Outperforming Concepts
+                        </div>
+                        {creativeReport.paddyIntelligence.highPerformingConcepts.length > 0 ? (
+                          <ul className="m-0 pl-4 space-y-1 text-[11px] text-[#33453a]">
+                            {creativeReport.paddyIntelligence.highPerformingConcepts.map((item, i) => (
+                              <li key={i}>{item}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-[11px] text-[#718078] m-0">No clear standout ad yet in this date range.</p>
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-lg bg-[#fffaf0] border border-[#f2dca8]">
+                        <div className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#986019] mb-1">
+                          Fatigue &amp; Underperforming Signals
+                        </div>
+                        {creativeReport.paddyIntelligence.fatigueWarnings.length +
+                          creativeReport.paddyIntelligence.lowPerformingConcepts.length >
+                        0 ? (
+                          <ul className="m-0 pl-4 space-y-1 text-[11px] text-[#52635a]">
+                            {creativeReport.paddyIntelligence.fatigueWarnings.map((item, i) => (
+                              <li key={`f-${i}`}>{item}</li>
+                            ))}
+                            {creativeReport.paddyIntelligence.lowPerformingConcepts.map((item, i) => (
+                              <li key={`l-${i}`}>{item}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-[11px] text-[#718078] m-0">No creative fatigue or low-response alerts triggered.</p>
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-lg bg-[#f8faf8] border border-[#e6ece8]">
+                        <div className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#52635a] mb-1">
+                          Placement &amp; Data Notes
+                        </div>
+                        <ul className="m-0 pl-4 space-y-1 text-[11px] text-[#52635a]">
+                          {creativeReport.paddyIntelligence.placementInsights.map((item, i) => (
+                            <li key={`p-${i}`}>{item}</li>
+                          ))}
+                          {creativeReport.paddyIntelligence.dataLimitations.map((item, i) => (
+                            <li key={`d-${i}`} className="text-[#718078]">{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Continuous Learning Proposals (Human-Approved Only) */}
+                  {learningInsights && (
+                    <div className="bg-white border border-[#cfe5d6] rounded-[13px] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#eff3f0]">
+                        <div>
+                          <div className="text-xs font-bold text-[#15221b] flex items-center gap-1.5">
+                            <ShieldCheck className="w-4 h-4 text-[#16834b]" />
+                            Paddy Closed-Loop Learning Summary
+                          </div>
+                          <div className="text-[11px] text-[#718078]">
+                            Analyzed {learningInsights.campaignsAnalyzed} blueprint(s) · {learningInsights.adsAnalyzed} ad(s)
+                            {learningInsights.crmQualifiedRatePercent !== null
+                              ? ` · CRM Lead Qualification Rate: ${learningInsights.crmQualifiedRatePercent}%`
+                              : ''}
+                          </div>
+                        </div>
+                        <StatusLabel label="Proposals require human approval" tone="warning" />
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-bold text-[#15221b]">Audience, Placement &amp; CRM Findings</div>
+                          <ul className="m-0 pl-4 space-y-1 text-[11px] text-[#52635a]">
+                            {learningInsights.placementFindings.map((f, i) => (
+                              <li key={`pf-${i}`}>{f}</li>
+                            ))}
+                            {learningInsights.audienceAndBudgetFindings.map((f, i) => (
+                              <li key={`ab-${i}`}>{f}</li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-bold text-[#15221b]">Proposed Next Actions (Advisory Only)</div>
+                          <div className="space-y-1.5">
+                            {learningInsights.proposedNextCampaignActions.map((act, i) => (
+                              <div key={i} className="p-2.5 rounded-lg bg-[#f8faf8] border border-[#e6ece8]">
+                                <div className="text-[11px] font-bold text-[#15221b]">{act.title}</div>
+                                <div className="text-[11px] text-[#52635a] mt-0.5">{act.rationale}</div>
+                                <div className="text-[10px] text-[#986019] font-semibold mt-1">
+                                  Section: {act.targetSection.replace(/_/g, ' ')} · Human review required before any live edit
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Ad-Level Performance Table */}
+                  <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-hidden shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
+                    <div className="px-4 py-3 border-b border-[#eff3f0] flex items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-bold text-[#15221b] m-0">
+                          Ad &amp; Creative-Level Delivery ({creativeReport.ads.length})
+                        </h4>
+                        <p className="text-[11px] text-[#718078] m-0">
+                          ROAS appears only when real purchase value is returned by Meta; unavailable values display as —.
+                        </p>
+                      </div>
+                    </div>
+                    {creativeReport.ads.length === 0 ? (
+                      <div className="p-8 text-center text-xs text-[#718078]">
+                        No ads found for this ad account in the selected date range.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse min-w-[1060px]">
+                          <thead>
+                            <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
+                              <th className="text-left px-4 py-3 font-extrabold">Ad / Linked Concept</th>
+                              <th className="text-left px-3 py-3 font-extrabold">Fatigue State</th>
+                              <th className="text-right px-3 py-3 font-extrabold">Spend</th>
+                              <th className="text-right px-3 py-3 font-extrabold">Impr.</th>
+                              <th className="text-right px-3 py-3 font-extrabold">Frequency</th>
+                              <th className="text-right px-3 py-3 font-extrabold">CTR / CPC</th>
+                              <th className="text-right px-3 py-3 font-extrabold">CPM</th>
+                              <th className="text-right px-3 py-3 font-extrabold">Conv. / CPA</th>
+                              <th className="text-right px-4 py-3 font-extrabold">ROAS</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#edf1ee] text-xs">
+                            {creativeReport.ads.map((ad) => (
+                              <tr key={ad.adId} className="hover:bg-[#fbfdfb]">
+                                <td className="px-4 py-3 max-w-[270px]">
+                                  <strong className="text-[#15221b] block truncate" title={ad.adName}>
+                                    {ad.adName}
+                                  </strong>
+                                  <span className="text-[11px] text-[#718078] block truncate">
+                                    {ad.linkedConceptName
+                                      ? `${ad.linkedConceptName}${ad.linkedArchetype ? ` (${ad.linkedArchetype.replace(/_/g, ' ')})` : ''}`
+                                      : ad.campaignName || `Ad ID ${ad.adId}`}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-3">
+                                  <StatusLabel
+                                    label={ad.fatigueStatus.replace(/_/g, ' ')}
+                                    tone={
+                                      ad.fatigueStatus === 'healthy'
+                                        ? 'success'
+                                        : ad.fatigueStatus === 'fatigue_risk'
+                                        ? 'danger'
+                                        : ad.fatigueStatus === 'watch_frequency'
+                                        ? 'warning'
+                                        : 'neutral'
+                                    }
+                                  />
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums font-bold text-[#15221b]">
+                                  {formatCurrencyValue(ad.spend, currency)}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums text-[#33453a]">
+                                  {formatInteger(ad.impressions)}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums text-[#33453a]">
+                                  {ad.frequency !== null ? ad.frequency.toFixed(2) : '—'}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums">
+                                  <span className="font-semibold text-[#15221b] block">{formatPercent(ad.ctr)}</span>
+                                  <span className="text-[10px] text-[#718078]">{formatCurrencyValue(ad.cpc, currency)}</span>
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums text-[#33453a]">
+                                  {formatCurrencyValue(ad.cpm, currency)}
+                                </td>
+                                <td className="px-3 py-3 text-right font-mono-num tabular-nums">
+                                  {ad.conversions !== null ? (
+                                    <>
+                                      <span className="font-semibold text-[#16834b] block">
+                                        {ad.conversions.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                      </span>
+                                      <span className="text-[10px] text-[#718078]">
+                                        {ad.costPerConversion !== null
+                                          ? `${formatCurrencyValue(ad.costPerConversion, currency)} CPA`
+                                          : '—'}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="text-[#718078]">—</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono-num tabular-nums font-semibold text-[#15221b]">
+                                  {ad.roas !== null ? `${ad.roas.toFixed(2)}x` : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : null}
             </div>
           )}
         </>

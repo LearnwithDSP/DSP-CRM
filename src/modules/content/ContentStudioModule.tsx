@@ -222,7 +222,7 @@ export const ContentStudioModule: React.FC = () => {
             </div>
             <div className="py-2.5 flex justify-between">
               <span className="text-[#52635a]">Generate platform variants</span>
-              <strong className="text-[#16834b]">Gemini AI</strong>
+              <strong className="text-[#16834b]">OpenAI GPT</strong>
             </div>
             <div className="py-2.5 flex justify-between">
               <span className="text-[#52635a]">Human / client approval</span>

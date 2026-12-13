@@ -13,11 +13,11 @@ Every external provider connection (`integration_connections`) belongs to a sing
 3. **Human Approval Gates**: New ad launches, budget changes, and bulk campaign broadcasts create a pending record in `tasks_and_approvals` requiring authorized reviewer sign-off.
 
 ## 2. AI Orchestration Layer
-`server/aiOrchestrator.ts` routes requests through:
-1. `GEMINI_API_KEY` via `@google/genai` (`gemini-4-hydrogen`, `User-Agent: 'aistudio-build'`), or
-2. `OPENAI_API_KEY` if configured.
+`server/aiOrchestrator.ts` and Paddy (`server/paddyArchitect.ts`, `server/paddyCreativeStudio.ts`) route requests exclusively through OpenAI using `OPENAI_API_KEY`:
+1. Text orchestration & structured JSON planning via `https://api.openai.com/v1/chat/completions` (`OPENAI_PADDY_MODEL` → `OPENAI_MODEL` → `gpt-4o` for Paddy; `OPENAI_MODEL` / `gpt-4o-mini` for central orchestrator).
+2. Creative visual generation & reference-image editing via `https://api.openai.com/v1/images/generations` (`gpt-image-2.6-flare`) and `https://api.openai.com/v1/images/edits` (`gpt-image-2.6-sunburst`).
 
-Every prompt is enriched strictly with the **authorized active organization's** live metrics and constrained by `ai_autonomy_policies`. If no provider key is configured, the server returns an honest HTTP `503` instead of mocking AI outputs.
+Every prompt is enriched strictly with the **authorized active organization's** live metrics and constrained by `ai_autonomy_policies`. If `OPENAI_API_KEY` is not configured, the server returns an honest HTTP `503` instead of mocking AI outputs.
 
 ## 3. Data Import & Read-Only Supabase-to-Supabase Connector
 DSP SMART does **not** reuse or mutate the earlier DSP Academy CRM Supabase project.
