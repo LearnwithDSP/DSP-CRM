@@ -200,6 +200,7 @@ export interface ContentPost {
   caption: string;
   hashtags: string[];
   dayLabel: string;
+  scheduledFor?: string | null;
   status: 'draft' | 'awaiting_approval' | 'approved' | 'scheduled' | 'published' | 'manual_required';
 }
 
