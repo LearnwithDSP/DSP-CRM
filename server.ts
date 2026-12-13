@@ -18,6 +18,7 @@ import {
   CLIENT_MODULES,
 } from './server/dataStore.ts';
 import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
+import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
@@ -418,6 +419,7 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
 
 export interface CreateApiAppOptions {
   metaOAuth?: Partial<MetaOAuthOptions>;
+  whatsappWebhook?: { serviceDb?: SupabaseClient | null; verifyToken?: string; appSecret?: string };
   metaReporting?: Partial<MetaReportingOptions>;
   paddy?: Partial<PaddyRoutesOptions>;
 }
@@ -443,6 +445,15 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
     next();
   });
+  const whatsappWebhookDb = options.whatsappWebhook?.serviceDb !== undefined
+    ? options.whatsappWebhook.serviceDb
+    : createVaultServiceRoleClient();
+  registerWhatsAppWebhookRoutes(app, {
+    serviceDb: whatsappWebhookDb,
+    verifyToken: options.whatsappWebhook?.verifyToken,
+    appSecret: options.whatsappWebhook?.appSecret,
+  });
+
   app.use(express.json({ limit: '35mb' }));
 
   // ---------------------------------------------------------------------------
