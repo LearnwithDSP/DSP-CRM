@@ -1083,12 +1083,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
       }
 
-      const { platform, format, title, caption, dayLabel } = req.body || {};
+      const { platform, format, title, caption, scheduledFor: requestedSchedule } = req.body || {};
       if (!title || !platform) return res.status(400).json({ error: 'Title and platform are required.' });
-
-      const scheduledFor = dayLabel && !Number.isNaN(Date.parse(String(dayLabel)))
-        ? new Date(String(dayLabel)).toISOString()
-        : null;
+      const parsedSchedule = requestedSchedule ? new Date(String(requestedSchedule)) : null;
+      if (requestedSchedule && (!parsedSchedule || Number.isNaN(parsedSchedule.getTime()))) {
+        return res.status(400).json({ error: 'Choose a valid intended publishing date and time.' });
+      }
+      const scheduledFor = parsedSchedule ? parsedSchedule.toISOString() : null;
 
       const { data: post, error } = await db
         .from('content_posts')
