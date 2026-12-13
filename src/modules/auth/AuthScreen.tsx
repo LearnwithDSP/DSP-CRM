@@ -64,6 +64,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     isPlatformAdminPortal ? 'login' : initialMode
   );
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
+  const [verificationResent, setVerificationResent] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
 
@@ -220,6 +221,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setSubmitting(true);
     try {
       await resendVerificationEmail(verificationEmail);
+      setVerificationResent(true);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to resend verification email.');
     } finally {
@@ -415,40 +417,32 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="relative z-10 space-y-4">
                   <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0c2d19] border border-[#2e6c3d] text-[12px] font-semibold text-[#d2ff7a]">
                     <Mail className="w-3.5 h-3.5 text-[#a4f53b]" />
-                    <span>Verify Your Email</span>
+                    <span>One last step to get started</span>
                   </div>
-                  <h2 className="font-display text-2xl font-extrabold text-white m-0">
-                    Check your inbox
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[#a7c2b0] leading-relaxed">
-                    We sent a confirmation link to <strong className="text-white">{verificationEmail}</strong>. Confirm your email to activate your DSP SMART workspace.
-                  </p>
-                  {errorMsg && (
-                    <div className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">
-                      {errorMsg}
-                    </div>
-                  )}
-                  <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={handleResendVerification}
-                      className="flex-1 py-3 rounded-[10px] bg-[#a4f53b] hover:bg-[#b6ff54] text-[#06160a] text-xs font-bold cursor-pointer disabled:opacity-60"
-                    >
-                      {submitting ? 'Sending...' : 'Resend verification email'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVerificationEmail(null);
-                        setRegSuccess(false);
-                        setMode('login');
-                      }}
-                      className="flex-1 py-3 rounded-[10px] border border-[#245234] bg-[#0a2114] text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Go to Sign in
-                    </button>
+                  <h2 className="font-display text-2xl font-extrabold text-white m-0">Your workspace is almost ready.</h2>
+                  <p className="text-xs sm:text-sm text-[#c2d7c9] leading-relaxed">We’ve reserved your DSP SMART workspace. Verify your email address to secure your account and unlock your dashboard.</p>
+                  <div className="rounded-[12px] border border-[#245234] bg-[#071b10] px-4 py-3">
+                    <p className="text-[10px] uppercase tracking-[0.14em] text-[#83a891] font-bold mb-1">Verification email sent to</p>
+                    <p className="text-sm font-semibold text-white break-all">{verificationEmail}</p>
                   </div>
+                  <div className="rounded-[12px] border border-[#285a37] bg-[#0b2817] p-4 space-y-2">
+                    <p className="text-xs font-bold text-[#d9f8c8]">What happens next?</p>
+                    <ol className="list-decimal pl-4 space-y-1.5 text-xs text-[#a7c2b0] leading-relaxed">
+                      <li>Open the verification email from DSP SMART.</li>
+                      <li>Select <strong className="text-white">Verify my email</strong>.</li>
+                      <li>We’ll confirm your address and take you straight to your dashboard.</li>
+                    </ol>
+                  </div>
+                  <p className="text-[11px] text-[#91ad9b] leading-relaxed">Can’t find it? Check your Spam, Junk or Promotions folder. For security, the verification link is time-limited.</p>
+                  {verificationResent && <div className="px-3.5 py-2.5 rounded-[10px] bg-[#102d1a] border border-[#2e6c3d] text-xs text-[#d2ffb8]">A fresh verification email has been sent. Use the newest link in your inbox.</div>}
+                  {errorMsg && <div role="alert" className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">{errorMsg}</div>}
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                    <button type="button" disabled={submitting} onClick={handleResendVerification} className="flex-1 py-3 rounded-[10px] bg-[#a4f53b] hover:bg-[#b6ff54] text-[#06160a] text-xs font-bold cursor-pointer disabled:opacity-60">
+                      {submitting ? 'Sending...' : verificationResent ? 'Send another email' : 'Resend verification email'}
+                    </button>
+                    <button type="button" onClick={() => { setVerificationEmail(null); setRegSuccess(false); setMode('login'); }} className="flex-1 py-3 rounded-[10px] border border-[#245234] bg-[#0a2114] text-white text-xs font-semibold cursor-pointer">Continue to sign in</button>
+                  </div>
+                  <p className="text-[10px] text-[#789685] text-center leading-relaxed">Didn’t request a DSP SMART account? You can safely ignore this message.</p>
                 </div>
               ) : mode === 'register' ? (
                 <form onSubmit={handleRegister} noValidate className="relative z-10">

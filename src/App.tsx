@@ -83,7 +83,8 @@ const DspSmartShell: React.FC = () => {
       const path = window.location.pathname.toLowerCase();
       if (
         currentSection !== 'platform_admin' &&
-        (path.startsWith('/login') ||
+        (path.startsWith('/auth/callback') ||
+          path.startsWith('/login') ||
           path.startsWith('/signin') ||
           path.startsWith('/register') ||
           path.startsWith('/signup'))
