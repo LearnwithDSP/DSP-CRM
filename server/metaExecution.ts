@@ -818,10 +818,10 @@ export async function publishApprovedCampaignToMetaDb(params: {
           { method: 'POST', body: form }
         );
         const firstImg = imgRes.payload?.images ? Object.values(imgRes.payload.images)[0] : undefined;
-        hash = firstImg?.hash;
-        if (!imgRes.ok || !hash) {
+        if (!imgRes.ok || !firstImg?.hash) {
           throw new Error(imgRes.errorMessage || `Meta rejected image upload for "${cr.conceptName}".`);
         }
+        hash = firstImg.hash;
         metaIds.imageHashes[cr.id] = hash;
       } else {
         steps.push({ step: `reuse_image_${cr.conceptKey}`, status: 'ok', detail: 'Reusing previously uploaded Meta image hash.' });
