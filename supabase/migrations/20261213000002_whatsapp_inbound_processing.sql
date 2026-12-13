@@ -94,7 +94,8 @@ begin
 
       select * into v_mapping
       from public.whatsapp_phone_number_mappings
-      where phone_number_id = v_phone_id;
+      where phone_number_id = v_phone_id
+        and (waba_id is null or waba_id = v_waba_id);
 
       if not found then
         update public.whatsapp_webhook_events
@@ -188,6 +189,7 @@ begin
           v_timestamp
         )
         on conflict (organization_id, channel, external_thread_id)
+          where external_thread_id is not null
         do update set
           contact_id = coalesce(public.inbox_threads.contact_id, excluded.contact_id),
           last_message_at = greatest(public.inbox_threads.last_message_at, excluded.last_message_at)
