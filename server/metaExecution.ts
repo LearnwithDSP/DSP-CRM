@@ -742,15 +742,16 @@ export async function publishApprovedCampaignToMetaDb(params: {
     throw err;
   }
 
+  const isCboCampaign =
+    current.aiBlueprint.budget?.budgetLevel === 'CBO' &&
+    Number(current.aiBlueprint.budget?.dailyBudgetAmount || 0) > 0;
+
   try {
     // 1. Reuse an existing paused campaign from a previous partial attempt; otherwise create one PAUSED.
     if (!metaIds.campaignId) {
     const campaignUrl = new URL(
       `https://graph.facebook.com/${creds.graphVersion}/act_${creds.adAccountId}/campaigns`
     );
-    const isCboCampaign =
-      current.aiBlueprint.budget?.budgetLevel === 'CBO' &&
-      Number(current.aiBlueprint.budget?.dailyBudgetAmount || 0) > 0;
     const campBody = new URLSearchParams();
     campBody.set('access_token', creds.accessToken);
     campBody.set('appsecret_proof', creds.proof);
