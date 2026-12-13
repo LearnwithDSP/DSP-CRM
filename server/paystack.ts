@@ -103,7 +103,7 @@ export function verifyPaystackWebhookSignature(
       const key = field.slice(0, separator).trim();
       const value = field.slice(separator + 1).trim();
       if (key === 't') {
-        if (timestamp !== null || !/^\\d+$/.test(value)) return false;
+        if (timestamp !== null || !/^\d+$/.test(value)) return false;
         timestamp = Number(value);
       } else if (key === 'v1') {
         const colon = value.indexOf(':');
