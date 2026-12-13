@@ -18,6 +18,7 @@ import {
   CLIENT_MODULES,
 } from './server/dataStore.ts';
 import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
+import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
@@ -419,6 +420,7 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
 
 export interface CreateApiAppOptions {
   metaOAuth?: Partial<MetaOAuthOptions>;
+  whatsappWebhook?: { serviceDb?: SupabaseClient | null; verifyToken?: string; appSecret?: string };
   metaReporting?: Partial<MetaReportingOptions>;
   paddy?: Partial<PaddyRoutesOptions>;
 }
@@ -444,110 +446,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
     next();
   });
-  // Paystack webhook must receive the untouched body before express.json().
-  app.post('/api/webhooks/paystack', express.raw({ type: 'application/json', limit: '2mb' }), async (req, res) => {
-    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    const valid = verifyPaystackWebhookSignature(
-      rawBody,
-      typeof req.headers['paystack-signature'] === 'string' ? req.headers['paystack-signature'] : undefined,
-      process.env.PAYSTACK_WEBHOOK_SECRET,
-      Math.floor(Date.now() / 1000),
-      300,
-      typeof req.headers['x-paystack-signature'] === 'string' ? req.headers['x-paystack-signature'] : undefined,
-      process.env.PAYSTACK_SECRET_KEY
-    );
-    if (!valid) return res.status(401).send('Invalid Paystack signature.');
-    let event: any;
-    try { event = JSON.parse(rawBody.toString('utf8')); } catch { return res.status(400).send('Invalid JSON.'); }
-    // Acknowledge valid notifications quickly; transaction verification is performed server-to-server.
-    res.sendStatus(200);
-    if (event?.event !== 'charge.success' || !event?.data?.reference) return;
-    const db = createVaultServiceRoleClient();
-    if (!db) return console.error('Paystack webhook: service-role database client unavailable.');
-    try {
-      const reference = String(event.data.reference);
-      const { data: pending, error: pendingError } = await db.from('payment_transactions')
-        .select('*').eq('provider', 'paystack').eq('provider_reference', reference).maybeSingle();
-      if (pendingError || !pending || pending.status === 'succeeded') return;
-      const verified = await verifyPaystackTransaction({
-        secretKey: process.env.PAYSTACK_SECRET_KEY || '',
-        webhookSecret: process.env.PAYSTACK_WEBHOOK_SECRET,
-      }, reference);
-      const verifiedMeta = typeof verified.metadata === 'string'
-        ? (() => { try { return JSON.parse(verified.metadata) as Record<string, any>; } catch { return {}; } })()
-        : (verified.metadata && typeof verified.metadata === 'object' ? verified.metadata : {});
-      const meta = (pending.raw_metadata && typeof pending.raw_metadata === 'object' ? pending.raw_metadata : {}) as Record<string, any>;
-      if (verified.status !== 'success' || verified.currency !== pending.currency ||
-          Number(verified.amount) !== Number(pending.amount_minor) ||
-          String(verifiedMeta.organizationId || '') !== String(pending.organization_id) ||
-          String(verifiedMeta.planKey || '') !== String(meta.planKey || '')) {
-        await db.from('payment_transactions').update({ status: 'failed', failure_reason: 'Paystack verification details did not match checkout.' }).eq('id', pending.id);
-        return;
-      }
-      const planKey = String(meta.planKey || '');
-      const billingCycle = meta.billingCycle === 'annual' ? 'annual' : 'monthly';
-      const { data: plan } = await db.from('subscription_plans').select('*').eq('plan_key', planKey).eq('is_active', true).maybeSingle();
-      if (!plan) {
-        await db.from('payment_transactions').update({ status: 'failed', failure_reason: 'Subscription plan unavailable at payment verification.' }).eq('id', pending.id);
-        return;
-      }
-      const now = new Date();
-      const periodEnd = new Date(now.getTime() + (billingCycle === 'annual' ? 365 : 30) * 86400000);
-      const { data: currentSub } = await db.from('organization_subscriptions').select('*').eq('organization_id', pending.organization_id).maybeSingle();
-      let subscriptionId = currentSub?.id;
-      if (currentSub) {
-        const { data, error } = await db.from('organization_subscriptions').update({
-          plan_id: plan.id, status: 'active', billing_cycle: billingCycle, lifecycle_state: 'active',
-          current_period_start: now.toISOString(), current_period_end: periodEnd.toISOString(),
-          converted_at: currentSub.converted_at || now.toISOString(), read_only_locked_at: null,
-          seats_limit: Number(plan.max_seats || 5),
-        }).eq('id', currentSub.id).select('id').single();
-        if (error) throw error;
-        subscriptionId = data.id;
-      } else {
-        const { data, error } = await db.from('organization_subscriptions').insert({
-          organization_id: pending.organization_id, plan_id: plan.id, status: 'active',
-          billing_cycle: billingCycle, lifecycle_state: 'active', expiration_behavior: plan.expiration_behavior || 'read_only',
-          trial_eligibility_verified: true, converted_at: now.toISOString(),
-          current_period_start: now.toISOString(), current_period_end: periodEnd.toISOString(),
-          seats_limit: Number(plan.max_seats || 5),
-        }).select('id').single();
-        if (error) throw error;
-        subscriptionId = data.id;
-      }
-      const invoiceNumber = `INV-DSP-${reference.slice(-12)}`;
-      const { data: invoice, error: invoiceError } = await db.from('invoices').insert({
-        organization_id: pending.organization_id, subscription_id: subscriptionId, invoice_number: invoiceNumber,
-        billing_cycle: billingCycle, status: 'paid', currency: pending.currency,
-        subtotal_minor: pending.amount_minor, tax_minor: 0, discount_minor: 0,
-        total_minor: pending.amount_minor, amount_paid_minor: pending.amount_minor,
-        issued_at: now.toISOString(), due_at: now.toISOString(), paid_at: now.toISOString(),
-        description: `${plan.name} (${billingCycle}) subscription payment`,
-        metadata: { provider: 'paystack', reference },
-      }).select('id').single();
-      if (invoiceError) throw invoiceError;
-      const { error: paymentError } = await db.from('payment_transactions').update({
-        subscription_id: subscriptionId, invoice_id: invoice.id, status: 'succeeded',
-        paid_at: now.toISOString(), payment_method: 'Paystack',
-        raw_metadata: { ...meta, paystackVerified: true, verifiedAt: now.toISOString() },
-      }).eq('id', pending.id);
-      if (paymentError) throw paymentError;
-      const { data: org } = await db.from('organizations').select('settings').eq('id', pending.organization_id).maybeSingle();
-      const settings = org?.settings && typeof org.settings === 'object' ? org.settings : {};
-      await db.from('organizations').update({ status: 'active', settings: {
-        ...settings, monthlyValueMinor: billingCycle === 'annual' ? Math.round(Number(pending.amount_minor) / 12) : Number(pending.amount_minor),
-        healthState: 'Active', healthNote: `${plan.name} subscription active`, entitledModules: plan.entitled_modules || [],
-      }}).eq('id', pending.organization_id);
-      await db.from('subscription_events').insert({
-        organization_id: pending.organization_id, subscription_id: subscriptionId,
-        event_type: currentSub?.status === 'trial' ? 'trial_converted' : 'plan_upgraded',
-        previous_status: currentSub?.status || 'none', new_status: 'active', new_plan_id: plan.id,
-        idempotency_key: `paystack:${reference}`,
-        payload: { provider: 'paystack', reference, plan_key: planKey, billing_cycle: billingCycle },
-      });
-    } catch (error) {
-      console.error('Paystack webhook processing failed:', error);
-    }
+  const whatsappWebhookDb = options.whatsappWebhook?.serviceDb !== undefined
+    ? options.whatsappWebhook.serviceDb
+    : createVaultServiceRoleClient();
+  registerWhatsAppWebhookRoutes(app, {
+    serviceDb: whatsappWebhookDb,
+    verifyToken: options.whatsappWebhook?.verifyToken,
+    appSecret: options.whatsappWebhook?.appSecret,
   });
 
   app.use(express.json({ limit: '35mb' }));
