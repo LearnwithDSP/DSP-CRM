@@ -67,12 +67,35 @@ export function registerWhatsAppWebhookRoutes(app: Express, options: WhatsAppWeb
           payload,
         });
 
-      // A repeated delivery of the same signed payload is acknowledged but never stored twice.
-      if (error?.code === '23505') return res.sendStatus(200);
-      if (error) {
+      // A repeated delivery of the same signed payload is acknowledged but can still
+      // resume processing if the earlier attempt stored the event but failed downstream.
+      if (error && error.code !== '23505') {
         console.error('WhatsApp webhook persistence failed:', error.code || 'unknown');
         return res.status(503).json({ error: 'Unable to persist WhatsApp webhook event.' });
       }
+
+      const { data: processingResult, error: processingError } = await options.serviceDb.rpc(
+        'process_whatsapp_webhook_event',
+        { p_event_hash: eventHash }
+      );
+
+      if (processingError) {
+        console.error('WhatsApp webhook processing failed:', processingError.code || 'unknown');
+        await options.serviceDb
+          .from('whatsapp_webhook_events')
+          .update({ processing_error: 'Inbound message processing failed.' })
+          .eq('event_hash', eventHash);
+      } else if (
+        processingResult &&
+        typeof processingResult === 'object' &&
+        (processingResult as Record<string, unknown>).status === 'unmapped_phone_number'
+      ) {
+        // Keep the event unprocessed so it can be retried after an administrator maps the number.
+        console.warn('WhatsApp webhook received for an unmapped phone number.');
+      }
+
+      // The signed event is durable; acknowledge Meta even if tenant mapping or processing
+      // needs operator attention. Duplicate deliveries can safely retry the processor.
       return res.sendStatus(200);
     }
   );

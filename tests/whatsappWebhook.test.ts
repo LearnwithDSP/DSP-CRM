@@ -9,8 +9,9 @@ import { registerWhatsAppWebhookRoutes } from '../server/whatsappWebhook.ts';
 const VERIFY_TOKEN = 'test-whatsapp-verify-token';
 const APP_SECRET = 'test-meta-app-secret';
 
-async function withServer(run: (baseUrl: string, stored: any[]) => Promise<void>) {
+async function withServer(run: (baseUrl: string, stored: any[], processed: string[]) => Promise<void>) {
   const stored: any[] = [];
+  const processed: string[] = [];
   const serviceDb: any = {
     from(table: string) {
       assert.equal(table, 'whatsapp_webhook_events');
@@ -22,7 +23,15 @@ async function withServer(run: (baseUrl: string, stored: any[]) => Promise<void>
           stored.push(row);
           return { error: null };
         },
+        update: (_values: any) => ({
+          eq: async (_column: string, _value: string) => ({ error: null }),
+        }),
       };
+    },
+    rpc: async (name: string, args: any) => {
+      assert.equal(name, 'process_whatsapp_webhook_event');
+      processed.push(args.p_event_hash);
+      return { data: { status: 'processed' }, error: null };
     },
   };
   const app = express();
@@ -31,7 +40,7 @@ async function withServer(run: (baseUrl: string, stored: any[]) => Promise<void>
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address() as AddressInfo;
   try {
-    await run(`http://127.0.0.1:${address.port}`, stored);
+    await run(`http://127.0.0.1:${address.port}`, stored, processed);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
   }
@@ -53,7 +62,7 @@ test('WhatsApp webhook GET rejects an incorrect verify token', async () => {
 });
 
 test('WhatsApp webhook POST validates signature and persists the raw event once', async () => {
-  await withServer(async (baseUrl, stored) => {
+  await withServer(async (baseUrl, stored, processed) => {
     const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '123', changes: [] }] });
     const signature = `sha256=${crypto.createHmac('sha256', APP_SECRET).update(body).digest('hex')}`;
     const send = () => fetch(`${baseUrl}/api/webhooks/whatsapp`, {
@@ -65,6 +74,7 @@ test('WhatsApp webhook POST validates signature and persists the raw event once'
     assert.equal((await send()).status, 200);
     assert.equal(stored.length, 1);
     assert.equal(stored[0].payload.object, 'whatsapp_business_account');
+    assert.equal(processed.length, 2, 'both initial and duplicate deliveries may resume idempotent processing');
   });
 });
 
