@@ -942,6 +942,7 @@ export async function fetchWorkspaceDataDb(
     caption: p.caption || '',
     hashtags: Array.isArray(p.hashtags) ? p.hashtags : [],
     dayLabel: p.scheduled_for ? String(p.scheduled_for).slice(0, 10) : String(p.created_at || '').slice(0, 10),
+    scheduledFor: p.scheduled_for || null,
     status: p.status,
   }));
 
