@@ -444,7 +444,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
                   <p className="text-[10px] text-[#789685] text-center leading-relaxed">Didn’t request a DSP SMART account? You can safely ignore this message.</p>
                 </div>
-                </div>
               ) : mode === 'register' ? (
                 <form onSubmit={handleRegister} noValidate className="relative z-10">
                   {/* Top Badge */}
