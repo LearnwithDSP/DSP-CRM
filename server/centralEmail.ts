@@ -35,7 +35,7 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
   app.get('/api/platform-admin/email-provider',requireAuth,async(req:any,res:Response)=>{
     if(!serviceDb)return res.status(503).json({error:'Secure provider storage is unavailable.'});
     if(!(await isPlatformAdmin(serviceDb,req.user?.id)))return res.status(403).json({error:'Platform administrator access required.'});
-    const {data:settings}=await serviceDb.from('platform_email_settings').select('sending_domain,daily_limit,default_org_daily_limit,verified_at').eq('id',true).maybeSingle();
+    const {data:settings}=await serviceDb.from('platform_email_settings').select('sending_domain,daily_limit,default_org_daily_limit,monthly_limit,default_org_monthly_limit,verified_at').eq('id',true).maybeSingle();
     const {data:secret}=await serviceDb.from('platform_provider_secret_references').select('provider_key').eq('provider_key','resend').maybeSingle();
     return res.setHeader('Cache-Control','no-store').json({configured:Boolean(secret),settings:settings||null});
   });
@@ -45,6 +45,8 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     const apiKey=clean(req.body?.apiKey,300),domain=clean(req.body?.sendingDomain,253).toLowerCase().replace(/^@/,'');
     const dailyLimit=Math.max(1,Math.min(100000,Number(req.body?.dailyLimit)||100));
     const orgLimit=Math.max(1,Math.min(10000,Number(req.body?.defaultOrgDailyLimit)||20));
+    const monthlyLimit=Math.max(1,Math.min(1000000,Number(req.body?.monthlyLimit)||3000));
+    const orgMonthlyLimit=Math.max(1,Math.min(100000,Number(req.body?.defaultOrgMonthlyLimit)||500));
     if(!/^re_[A-Za-z0-9_]+$/.test(apiKey)||!/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(domain))return res.status(400).json({error:'A valid Resend API key and sending subdomain are required.'});
     try{
       const check=await fetch('https://api.resend.com/domains',{headers:{Authorization:`Bearer ${apiKey}`},signal:AbortSignal.timeout(12000)});
@@ -54,9 +56,9 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       if(!verified)return res.status(422).json({error:'That sending domain is not verified in this Resend account yet.'});
       const stored=await serviceDb.rpc('store_platform_provider_secret',{p_provider_key:'resend',p_secret:apiKey,p_name:'DSP CRM central Resend API key'});
       if(stored.error)throw new Error('Vault storage failed.');
-      const {error}=await serviceDb.from('platform_email_settings').upsert({id:true,sending_domain:domain,daily_limit:dailyLimit,default_org_daily_limit:orgLimit,verified_at:new Date().toISOString(),updated_at:new Date().toISOString()},{onConflict:'id'});
+      const {error}=await serviceDb.from('platform_email_settings').upsert({id:true,sending_domain:domain,daily_limit:dailyLimit,default_org_daily_limit:orgLimit,monthly_limit:monthlyLimit,default_org_monthly_limit:orgMonthlyLimit,verified_at:new Date().toISOString(),updated_at:new Date().toISOString()},{onConflict:'id'});
       if(error)throw error;
-      return res.json({configured:true,sendingDomain:domain,dailyLimit,defaultOrgDailyLimit:orgLimit});
+      return res.json({configured:true,sendingDomain:domain,dailyLimit,defaultOrgDailyLimit:orgLimit,monthlyLimit,defaultOrgMonthlyLimit:orgMonthlyLimit});
     }catch(error){console.error('[Central email configuration]',error instanceof Error?error.name:'unknown');return res.status(502).json({error:'Could not securely configure the central email provider.'});}
   });
   app.get('/api/email/sender-profile',requireAuth,async(req:any,res:Response)=>{
@@ -67,10 +69,10 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     const [{data:profile},{data:usage},{data:settings},{data:secret}]=await Promise.all([
       serviceDb.from('email_sender_profiles').select('*').eq('organization_id',orgId).maybeSingle(),
       serviceDb.from('email_usage_daily').select('sent,reserved,failed,usage_date').eq('organization_id',orgId).eq('usage_date',new Date().toISOString().slice(0,10)).maybeSingle(),
-      serviceDb.from('platform_email_settings').select('sending_domain,default_org_daily_limit,verified_at').eq('id',true).maybeSingle(),
+      serviceDb.from('platform_email_settings').select('sending_domain,default_org_daily_limit,default_org_monthly_limit,verified_at').eq('id',true).maybeSingle(),
       serviceDb.from('platform_provider_secret_references').select('provider_key').eq('provider_key','resend').maybeSingle()
     ]);
-    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},isPlatformAdmin:await isPlatformAdmin(serviceDb,req.user?.id),platform:{configured:Boolean(secret)&&Boolean(settings?.verified_at),sendingDomain:settings?.sending_domain||null,dailyLimit:settings?.default_org_daily_limit||0}});
+    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},isPlatformAdmin:await isPlatformAdmin(serviceDb,req.user?.id),platform:{configured:Boolean(secret)&&Boolean(settings?.verified_at),sendingDomain:settings?.sending_domain||null,dailyLimit:settings?.default_org_daily_limit||0,monthlyLimit:settings?.default_org_monthly_limit||0}});
   });
   app.put('/api/email/sender-profile',requireAuth,async(req:any,res:Response)=>{
     const orgId=clean(req.header('x-organization-id'),64);
@@ -120,7 +122,7 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     if(suppressed)return res.status(422).json({error:'This recipient is on the organisation suppression list.'});
     let reservation:string|undefined;
     try{
-      const {data:reserved,error:reserveError}=await serviceDb.rpc('reserve_email_quota',{p_organization_id:orgId,p_org_daily_limit:settings.default_org_daily_limit,p_platform_daily_limit:settings.daily_limit});
+      const {data:reserved,error:reserveError}=await serviceDb.rpc('reserve_email_quota',{p_organization_id:orgId,p_org_daily_limit:settings.default_org_daily_limit,p_platform_daily_limit:settings.daily_limit,p_org_monthly_limit:settings.default_org_monthly_limit,p_platform_monthly_limit:settings.monthly_limit});
       if(reserveError||typeof reserved!=='string')return res.status(429).json({error:reserveError?.message?.includes('platform')?'DSP CRM has reached its daily email capacity. Try again tomorrow.':'This organisation has reached its daily email allowance.'});
       reservation=reserved;
       const key=await centralKey(serviceDb);
