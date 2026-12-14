@@ -19,6 +19,7 @@ import {
 } from './server/dataStore.ts';
 import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
 import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
+import { registerProviderConnectionRoutes } from './server/providerConnections.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
@@ -3581,6 +3582,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: metaServiceDb,
     requireAuth: options.metaOAuth?.requireAuth ?? requireAuth,
     assertOrgAccess: options.metaOAuth?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  registerProviderConnectionRoutes(app, {
+    serviceDb: metaServiceDb,
+    requireAuth,
+    assertOrgAccess,
   });
 
   const metaReportingServiceDb =

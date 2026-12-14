@@ -25,3 +25,34 @@ Instead, `/api/imports/supabase/inspect` and `/api/imports/supabase/execute` imp
 - **SSRF Protection**: Rejects non-HTTPS URLs, private/loopback IPs (`localhost`, `127.0.0.1`, `10.*`, `192.168.*`, `172.16-31.*`, `169.254.169.254`), and requires `*.supabase.co` or `*.supabase.in`.
 - **Non-Destructive Reads**: Executes `SELECT` queries only (`limit(5)` for preview, `limit(250)` per batch) using the transient read-only credential supplied in-memory.
 - **Provenance & Deduplication**: Maps imported contacts with `source_system`, `source_table`, and `source_record_id` inside the target `organization_id` so re-runs skip duplicates cleanly.
+
+## 4. Workspace Social, WhatsApp & Email Connections
+
+The CRM uses separate provider identities and never reuses the Meta Ads connection for publishing or messaging:
+- `meta_social`: Facebook Pages and linked Instagram Professional accounts.
+- `whatsapp_business`: WhatsApp Cloud API business phone number.
+- `resend`: workspace email delivery.
+
+### Server environment
+Configure these server-only variables in Vercel:
+- `META_APP_ID`
+- `META_APP_SECRET`
+- `META_GRAPH_API_VERSION` (for example, the supported version currently used by the app)
+- `META_SOCIAL_LOGIN_CONFIG_ID` (DSP SMART Social & Messaging configuration)
+- `META_WHATSAPP_CONFIG_ID` (Tech Provider Meta-hosted Embedded Signup v4 configuration)
+
+The app's confirmed non-secret configuration IDs are currently used as defaults for the DSP SMART Meta app. Explicit environment values override them. Never add `META_APP_SECRET`, provider access tokens, or Resend API keys to any `VITE_*` variable.
+
+### Resend workspace setup
+A workspace integration administrator enters its Resend API key in CRM & Pipeline. The server verifies the key against Resend's Domains API, stores it in Supabase Vault, and returns only connection status and verified domain names. Sending requires a verified sender identity. Marketing sends are blocked when a linked CRM contact has not opted in.
+
+### WhatsApp onboarding
+The WhatsApp Embedded Signup v4 flow uses the Tech Provider Meta-hosted configuration and Session Info Version 3. The browser returns the authorization code and signup session details to the authenticated server endpoint. The server exchanges the code, verifies the returned phone number, stores the credential in Vault, records the organization-to-phone-number mapping, and subscribes the WABA to the app webhook. The existing signed webhook receiver remains responsible for inbound event persistence.
+
+Before external customer onboarding, Meta App Review / Advanced Access must be granted for the permissions required by the app. The Meta webhook must be configured to use `/api/webhooks/whatsapp` and the server's `WHATSAPP_WEBHOOK_VERIFY_TOKEN`.
+
+### Operational notes
+- The connection panel is tenant-scoped and requires `integrations.write`.
+- Outbound WhatsApp is blocked unless the contact's consent is recorded as opted in.
+- Free-form WhatsApp text messages are subject to Meta's customer-service window; approved templates are required outside that window. The current text-send endpoint must only be used within the permitted window.
+- Provider credentials are never returned to the browser.
