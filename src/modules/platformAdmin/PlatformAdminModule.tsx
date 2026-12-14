@@ -51,7 +51,6 @@ export const PlatformAdminModule: React.FC = () => {
     platformRole,
     isPlatformAdmin,
     setCurrentSection,
-    switchOrganization,
     showToast,
   } = useApp();
 
@@ -68,16 +67,7 @@ export const PlatformAdminModule: React.FC = () => {
   const [userSearch, setUserSearch] = useState('');
   const [campaignKindFilter, setCampaignKindFilter] = useState<'all' | 'paid_ad' | 'programmatic' | 'lifecycle'>('all');
 
-  // Audited Workspace Access Modal
-  const [accessModal, setAccessModal] = useState<{
-    orgId: string;
-    orgName: string;
-    projectId?: string;
-  } | null>(null);
-  const [accessMode, setAccessMode] = useState<'support_review' | 'project_delivery' | 'compliance_audit'>('support_review');
-  const [accessReason, setAccessReason] = useState('');
-  const [openingAccess, setOpeningAccess] = useState(false);
-
+  // Organisation status management (no tenant workspace switching)
   // Suspend / Reactivate Org Modal
   const [statusModal, setStatusModal] = useState<{
     orgId: string;
@@ -137,31 +127,6 @@ export const PlatformAdminModule: React.FC = () => {
       </div>
     );
   }
-
-  const handleOpenAuditedAccess = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!accessModal) return;
-    setOpeningAccess(true);
-    try {
-      await apiRequest(`/api/platform-admin/organizations/${accessModal.orgId}/workspace-access`, {
-        method: 'POST',
-        body: JSON.stringify({
-          reason: accessReason.trim(),
-          accessMode,
-          projectId: accessModal.projectId,
-        }),
-      });
-      await switchOrganization(accessModal.orgId);
-      setAccessModal(null);
-      setAccessReason('');
-      setCurrentSection('dashboard');
-      showToast(`Audited ${accessMode.replace(/_/g, ' ')} session started for ${accessModal.orgName}.`);
-    } catch (err: any) {
-      showToast(err?.message || 'Unable to start audited workspace session.');
-    } finally {
-      setOpeningAccess(false);
-    }
-  };
 
   const handleConfirmStatusChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -277,7 +242,7 @@ export const PlatformAdminModule: React.FC = () => {
       <PageHeader
         eyebrow={`DSP Academy Platform Governance · ${data.isPlatformAdmin ? 'Super Admin' : 'DSP Operations'}`}
         title="Platform Control Centre"
-        subtitle="Isolated administrative interface for tenant management, DSP Academy project delivery, configurable trials, revenue ledgers, AI quotas, and audited access."
+        subtitle="Platform governance for organisations, subscriptions, entitlements, usage, revenue and account security. Customer workspaces remain private."
         actions={
           <>
             <button
