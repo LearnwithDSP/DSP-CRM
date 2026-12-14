@@ -7,6 +7,7 @@ on:
       - 'src/modules/ads/PaddyCampaignWorkspace.tsx'
       - 'server/metaExecution.ts'
       - 'package.json'
+      - 'bun.lock'
       - 'tests/**'
       - '.github/workflows/paddy-meta-fix-checks.yml'
   push:
@@ -21,17 +22,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: 22
-          package-manager-cache: false
+          bun-version: latest
       - name: Install dependencies
-        run: npm install
+        run: bun install --frozen-lockfile
       - name: Run tests
-        run: npm test
+        run: bun run test
       - name: TypeScript check
-        run: npm run lint
+        run: bun run lint
       - name: Production build
-        run: npm run build
+        run: bun run build
