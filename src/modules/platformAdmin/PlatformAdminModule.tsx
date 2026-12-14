@@ -401,9 +401,6 @@ export const PlatformAdminModule: React.FC = () => {
         <PlatformAdminProjectsTab
           data={data}
           onRefresh={fetchBootstrap}
-          onOpenAuditedAccess={(orgId, orgName, projectId) =>
-            setAccessModal({ orgId, orgName, projectId })
-          }
           showToast={showToast}
         />
       )}
@@ -499,15 +496,7 @@ export const PlatformAdminModule: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            onClick={() =>
-                              setAccessModal({ orgId: org.id, orgName: org.name })
-                            }
-                            className="px-2.5 py-1.5 rounded-md bg-[#eaf5ee] hover:bg-[#d8eee0] text-[#17683c] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            Audited View
-                            <ArrowUpRight className="w-3 h-3" />
-                          </button>
+                          
                           {data.isPlatformAdmin && org.organizationType !== 'internal' && (
                             <button
                               onClick={() =>
@@ -1083,60 +1072,6 @@ export const PlatformAdminModule: React.FC = () => {
           showToast={showToast}
         />
       )}
-
-      {/* Audited Workspace Access Modal */}
-      <ModalShell
-        isOpen={Boolean(accessModal)}
-        title={`Open audited workspace: ${accessModal?.orgName || ''}`}
-        subtitle="Administrative workspace access requires a declared reason and is permanently recorded in security audit logs."
-        onClose={() => setAccessModal(null)}
-      >
-        <form onSubmit={handleOpenAuditedAccess} className="space-y-3">
-          <div>
-            <label className="block text-[11px] font-bold text-[#69776e] mb-1">Access mode</label>
-            <select
-              value={accessMode}
-              onChange={(e) => setAccessMode(e.target.value as any)}
-              className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs"
-            >
-              <option value="support_review">Support review</option>
-              <option value="project_delivery">DSP Project delivery</option>
-              <option value="compliance_audit">Compliance & security audit</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-[#69776e] mb-1">
-              Explicit audit reason (required)
-            </label>
-            <textarea
-              required
-              minLength={5}
-              rows={3}
-              value={accessReason}
-              onChange={(e) => setAccessReason(e.target.value)}
-              placeholder="e.g. Reviewing CRM conversion funnel and onboarding deliverables for Q1 retainer"
-              className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs outline-none focus:border-[#16834b]"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-[#e6ece8]">
-            <button
-              type="button"
-              onClick={() => setAccessModal(null)}
-              className="px-4 py-2 rounded-lg border border-[#e6ece8] text-xs font-semibold cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={openingAccess || accessReason.trim().length < 5}
-              className="px-4 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {openingAccess ? 'Logging & opening...' : 'Start audited session'}
-            </button>
-          </div>
-        </form>
-      </ModalShell>
 
       {/* Organization Suspend / Reactivate Modal */}
       <ModalShell
