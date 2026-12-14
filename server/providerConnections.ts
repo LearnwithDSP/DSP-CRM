@@ -210,4 +210,105 @@ export function registerProviderConnectionRoutes(
       return res.status(503).json({ error: 'WhatsApp messaging is not fully connected for this workspace.' });
     }
   });
+  app.get('/api/provider-connections/meta-config', requireAuth, async (req: any, res: Response) => {
+    const orgId = activeOrg(req);
+    if (!orgId) return res.status(400).json({ error: 'Select one active workspace.' });
+    if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+    const appId = process.env.META_APP_ID || '2113773429266153';
+    return res.json({
+      appId,
+      socialConfigId: process.env.META_SOCIAL_LOGIN_CONFIG_ID || '990792557158192',
+      whatsappConfigId: process.env.META_WHATSAPP_CONFIG_ID || '993793650480476',
+    });
+  });
+
+  app.post('/api/integrations/meta/:provider/complete', requireAuth, async (req: any, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const orgId = activeOrg(req);
+    const provider = req.params.provider === 'social' ? 'meta_social' : req.params.provider === 'whatsapp' ? 'whatsapp_business' : '';
+    if (!provider || !orgId) return res.status(400).json({ error: 'Invalid provider or workspace.' });
+    if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+    if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
+    const code = safeText(req.body?.code, 4096);
+    if (code.length < 10 || /[\s\r\n\0]/.test(code)) return res.status(400).json({ error: 'Meta authorization code is invalid.' });
+    const appId = process.env.META_APP_ID || '2113773429266153';
+    const appSecret = process.env.META_APP_SECRET || '';
+    const version = process.env.META_GRAPH_API_VERSION || 'v24.0';
+    if (!appSecret) return res.status(503).json({ error: 'META_APP_SECRET is not configured on the server.' });
+    try {
+      const tokenUrl = new URL(`https://graph.facebook.com/${version}/oauth/access_token`);
+      tokenUrl.searchParams.set('client_id', appId);
+      tokenUrl.searchParams.set('client_secret', appSecret);
+      tokenUrl.searchParams.set('code', code);
+      const tokenResponse = await fetch(tokenUrl, { signal: AbortSignal.timeout(15000) });
+      const tokenPayload = await tokenResponse.json() as { access_token?: string; expires_in?: number; error?: { message?: string } };
+      if (!tokenResponse.ok || !tokenPayload.access_token) return res.status(422).json({ error: tokenPayload.error?.message || 'Meta authorization-code exchange failed.' });
+      let accessToken = tokenPayload.access_token;
+      let expiresIn = Number(tokenPayload.expires_in || 0);
+      const proof = () => crypto.createHmac('sha256', appSecret).update(accessToken).digest('hex');
+
+      if (provider === 'meta_social') {
+        const longUrl = new URL(`https://graph.facebook.com/${version}/oauth/access_token`);
+        longUrl.searchParams.set('grant_type', 'fb_exchange_token');
+        longUrl.searchParams.set('client_id', appId);
+        longUrl.searchParams.set('client_secret', appSecret);
+        longUrl.searchParams.set('fb_exchange_token', accessToken);
+        const longResponse = await fetch(longUrl, { signal: AbortSignal.timeout(15000) });
+        const longPayload = await longResponse.json() as { access_token?: string; expires_in?: number };
+        if (longResponse.ok && longPayload.access_token) {
+          accessToken = longPayload.access_token;
+          expiresIn = Number(longPayload.expires_in || 0);
+        }
+        const pagesUrl = new URL(`https://graph.facebook.com/${version}/me/accounts`);
+        pagesUrl.searchParams.set('fields', 'id,name,instagram_business_account{id,username}');
+        pagesUrl.searchParams.set('limit', '100');
+        pagesUrl.searchParams.set('access_token', accessToken);
+        pagesUrl.searchParams.set('appsecret_proof', proof());
+        const pagesResponse = await fetch(pagesUrl, { signal: AbortSignal.timeout(15000) });
+        const pagesPayload = await pagesResponse.json() as { data?: Array<{ id?: string; name?: string; instagram_business_account?: { id?: string; username?: string } }> };
+        if (!pagesResponse.ok || !Array.isArray(pagesPayload.data)) return res.status(422).json({ error: 'Meta did not return accessible Facebook Pages. Confirm Page permissions and asset access.' });
+        const pageCount = pagesPayload.data.length;
+        const instagramCount = pagesPayload.data.filter((page) => page.instagram_business_account?.id).length;
+        await serviceDb.rpc('store_provider_secret', {
+          p_organization_id: orgId, p_provider_key: provider, p_secret: accessToken, p_name: `DSP CRM Meta Social ${orgId}`,
+        });
+        await saveConnection(serviceDb, orgId, provider, 'social', `${pageCount} Facebook Page(s) · ${instagramCount} Instagram account(s)`, ['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish']);
+        return res.json({ connected: true, pages: pageCount, instagramAccounts: instagramCount, expiresIn });
+      }
+
+      const sessionInfo = req.body?.sessionInfo && typeof req.body.sessionInfo === 'object' ? req.body.sessionInfo as Record<string, unknown> : {};
+      const wabaId = safeText(sessionInfo.waba_id || sessionInfo.wabaId || sessionInfo.whatsapp_business_account_id, 100);
+      const phoneNumberId = safeText(sessionInfo.phone_number_id || sessionInfo.phoneNumberId, 100);
+      if (!wabaId || !phoneNumberId) return res.status(422).json({ error: 'WhatsApp signup completed without the WABA and phone-number details. Retry onboarding and allow the Meta signup window to finish.' });
+      const proofValue = proof();
+      const phoneUrl = new URL(`https://graph.facebook.com/${version}/${phoneNumberId}`);
+      phoneUrl.searchParams.set('fields', 'id,display_phone_number,verified_name');
+      phoneUrl.searchParams.set('access_token', accessToken);
+      phoneUrl.searchParams.set('appsecret_proof', proofValue);
+      const phoneResponse = await fetch(phoneUrl, { signal: AbortSignal.timeout(15000) });
+      const phonePayload = await phoneResponse.json() as { id?: string; display_phone_number?: string; verified_name?: string };
+      if (!phoneResponse.ok || phonePayload.id !== phoneNumberId) return res.status(422).json({ error: 'Unable to verify the WhatsApp phone number returned by Meta.' });
+      await serviceDb.rpc('store_provider_secret', {
+        p_organization_id: orgId, p_provider_key: provider, p_secret: accessToken, p_name: `DSP CRM WhatsApp ${orgId}`,
+      });
+      const { error: mappingError } = await serviceDb.from('whatsapp_phone_number_mappings').upsert({
+        phone_number_id: phoneNumberId, waba_id: wabaId, organization_id: orgId,
+        display_phone_number: phonePayload.display_phone_number || null, updated_at: new Date().toISOString(),
+      }, { onConflict: 'phone_number_id' });
+      if (mappingError) throw new Error('Unable to save WhatsApp phone-number mapping.');
+      const subscribeUrl = `https://graph.facebook.com/${version}/${wabaId}/subscribed_apps`;
+      const subscribeResponse = await fetch(subscribeUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!subscribeResponse.ok) console.warn('[WhatsApp signup] App subscription request did not complete.');
+      await saveConnection(serviceDb, orgId, provider, 'messaging', phonePayload.display_phone_number || phonePayload.verified_name || 'WhatsApp Business connected', ['whatsapp_business_management','whatsapp_business_messaging']);
+      return res.json({ connected: true, phoneNumber: phonePayload.display_phone_number || null, webhookSubscribed: subscribeResponse.ok });
+    } catch (error) {
+      console.error('[Meta provider completion]', error instanceof Error ? error.name : 'unknown');
+      return res.status(502).json({ error: 'Meta authorization was received, but the provider connection could not be completed.' });
+    }
+  });
+
 }
