@@ -179,6 +179,21 @@ export const CrmPipelineModule: React.FC = () => {
 
       <InlineQuotaNotice metric="crm_contacts" featureName="CRM contacts" />
 
+      <section className="mb-5 rounded-[13px] border border-[#e6ece8] bg-white p-4">
+        <h3 className="m-0 text-sm font-bold text-[#15221b]">Communication &amp; email marketing</h3>
+        <p className="mb-3 mt-1 text-xs text-[#718078]">Manage customer conversations and campaign delivery from your sales workspace.</p>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-[#edf1ee] bg-[#fafcfb] p-3">
+            <div className="flex items-center justify-between gap-2"><strong className="text-xs text-[#24382c]">WhatsApp Business</strong><span className="rounded-full bg-[#fff7e8] px-2 py-1 text-[10px] font-bold text-[#94651d]">Setup required</span></div>
+            <p className="mb-0 mt-2 text-[11px] leading-5 text-[#718078]">Inbound webhook receiver is installed. Business account authorization, phone-number registration and outbound messaging setup remain to be completed.</p>
+          </div>
+          <div className="rounded-lg border border-[#edf1ee] bg-[#fafcfb] p-3">
+            <div className="flex items-center justify-between gap-2"><strong className="text-xs text-[#24382c]">Email marketing</strong><span className="rounded-full bg-[#fff7e8] px-2 py-1 text-[10px] font-bold text-[#94651d]">Setup required</span></div>
+            <p className="mb-0 mt-2 text-[11px] leading-5 text-[#718078]">Email delivery provider connection will be managed here, including campaign sending and delivery performance.</p>
+          </div>
+        </div>
+      </section>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
           label="Open opportunities"

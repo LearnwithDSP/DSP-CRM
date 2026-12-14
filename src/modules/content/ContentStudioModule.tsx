@@ -116,6 +116,25 @@ export const ContentStudioModule: React.FC = () => {
         }
       />
 
+      <section className="mb-5 rounded-[13px] border border-[#e6ece8] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="m-0 text-sm font-bold text-[#15221b]">Social media accounts</h3>
+            <p className="mb-0 mt-1 text-xs text-[#718078]">Connect and manage publishing destinations from Content Studio.</p>
+          </div>
+          <span className="rounded-full bg-[#fff7e8] px-2.5 py-1 text-[10px] font-bold text-[#94651d]">Connection setup required</span>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+          {["Instagram", "Facebook Pages", "LinkedIn", "TikTok & YouTube"].map((provider) => (
+            <div key={provider} className="rounded-lg border border-[#edf1ee] bg-[#fafcfb] px-3 py-3">
+              <p className="m-0 text-xs font-semibold text-[#24382c]">{provider}</p>
+              <p className="mb-0 mt-1 text-[10px] text-[#87948c]">Not connected</p>
+            </div>
+          ))}
+        </div>
+        <p className="mb-0 mt-3 text-[11px] leading-5 text-[#718078]">Social publishing needs provider-specific authorization. The existing Meta Ads authorization is not used here, so these controls will not redirect into Ads setup.</p>
+      </section>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
           label="Scheduled & approved"
