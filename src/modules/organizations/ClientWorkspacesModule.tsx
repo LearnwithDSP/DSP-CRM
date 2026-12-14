@@ -35,7 +35,7 @@ export const ClientWorkspacesModule: React.FC = () => {
   const hybridCount = organizations.filter((o) => o.commercialModel === 'hybrid').length;
   const selfCount = organizations.filter((o) => o.commercialModel === 'self_service').length;
 
-const handleCreate = async (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrMsg(null);
     setSaving(true);
