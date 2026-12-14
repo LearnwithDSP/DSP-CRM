@@ -48,20 +48,20 @@ export const BillingModule: React.FC = () => {
   const handleUpgrade = async (plan: SubscriptionPlan) => {
     setUpgradingKey(plan.planKey);
     try {
-      await apiRequest('/api/billing/upgrade', {
+      const checkout = await apiRequest<{ authorizationUrl: string; reference: string }>('/api/billing/paystack/initialize', {
         method: 'POST',
         headers: { 'X-Organization-Id': targetOrgId },
         body: JSON.stringify({
           organizationId: targetOrgId,
           planKey: plan.planKey,
           billingCycle,
-          paymentMethod,
         }),
       });
-      await refreshWorkspace();
-      showToast(
-        `Upgraded ${bs?.organizationName || 'workspace'} to ${plan.name}. Full write access is active.`
-      );
+      if (!checkout.authorizationUrl || !checkout.authorizationUrl.startsWith('https://')) {
+        throw new Error('Paystack did not return a valid checkout URL.');
+      }
+      showToast('Redirecting to secure Paystack checkout…');
+      window.location.assign(checkout.authorizationUrl);
     } catch (err: any) {
       showToast(err?.message || 'Unable to process plan upgrade.');
     } finally {

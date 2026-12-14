@@ -81,15 +81,24 @@ const DspSmartShell: React.FC = () => {
     }
     if (typeof window !== 'undefined') {
       const path = window.location.pathname.toLowerCase();
-      if (
-        currentSection !== 'platform_admin' &&
-        (path.startsWith('/auth/callback') ||
-          path.startsWith('/login') ||
-          path.startsWith('/signin') ||
-          path.startsWith('/register') ||
-          path.startsWith('/signup'))
-      ) {
-        window.history.replaceState({}, '', currentSection === 'upgrade' ? '/upgrade' : '/');
+      const loginOrCallbackPath =
+        path.startsWith('/auth/callback') ||
+        path.startsWith('/login') ||
+        path.startsWith('/signin') ||
+        path.startsWith('/register') ||
+        path.startsWith('/signup');
+      const dashboardSlug =
+        (user.email || '').split('@')[0] || user.fullName || 'workspace';
+      const dashboardPath = user.isPlatformSuperAdmin
+        ? '/admin-dashboard'
+        : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
+      if (loginOrCallbackPath || path === '/' || path === '/platform-admin') {
+        const targetPath = currentSection === 'upgrade'
+          ? '/upgrade'
+          : currentSection === 'platform_admin' || user.isPlatformSuperAdmin
+          ? '/admin-dashboard'
+          : dashboardPath;
+        if (path !== targetPath) window.history.replaceState({}, '', targetPath);
       }
     }
   }, [user, currentSection]);

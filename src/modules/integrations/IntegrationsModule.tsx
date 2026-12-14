@@ -111,6 +111,34 @@ export const IntegrationsModule: React.FC = () => {
         Active scope: <strong className="text-[#15221b]">{scopeName}</strong>. Provider OAuth tokens and secrets are stored encrypted server-side and are never transmitted to the browser.
       </div>
 
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mb-5">
+        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h3 className="text-sm font-bold text-[#15221b] m-0">WhatsApp Business</h3>
+            <StatusLabel label="Setup required" tone="warning" />
+          </div>
+          <p className="text-xs text-[#718078] leading-5 mb-3">
+            Inbound webhook receiver is installed. Business account authorization, phone-number registration and outbound messaging credentials still need to be connected.
+          </p>
+          <div className="text-[11px] text-[#52635a] rounded-lg bg-[#f7faf8] p-2.5">
+            Webhook endpoint: <strong>/api/webhooks/whatsapp</strong>
+          </div>
+        </div>
+        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h3 className="text-sm font-bold text-[#15221b] m-0">Instagram & Facebook</h3>
+            <StatusLabel label="Meta authorization" tone="warning" />
+          </div>
+          <p className="text-xs text-[#718078] leading-5 mb-3">
+            The current Meta connection authorizes advertising assets only. Social page publishing, inbox and Instagram business permissions require a separate approved scope and account-selection flow.
+          </p>
+          <button type="button" onClick={connectMeta} disabled={activeOrgId === 'all' || !canManageIntegrations || connectingMeta}
+            className="rounded-lg border border-[#dce5df] text-[#304b39] text-xs font-semibold px-3 py-2 disabled:opacity-50">
+            {connectingMeta ? 'Redirecting…' : 'Connect Meta Ads'}
+          </button>
+        </div>
+      </div>
+
       <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-sm font-bold text-[#15221b] m-0">Meta Ads account</h3>
