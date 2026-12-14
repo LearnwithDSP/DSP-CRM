@@ -57,7 +57,7 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       serviceDb.from('platform_email_settings').select('sending_domain,default_org_daily_limit,verified_at').eq('id',true).maybeSingle(),
       serviceDb.from('platform_provider_secret_references').select('provider_key').eq('provider_key','resend').maybeSingle()
     ]);
-    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},platform:{configured:Boolean(secret)&&Boolean(settings?.verified_at),sendingDomain:settings?.sending_domain||null,dailyLimit:settings?.default_org_daily_limit||0}});
+    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},isPlatformAdmin:await isPlatformAdmin(serviceDb,req.user?.id),platform:{configured:Boolean(secret)&&Boolean(settings?.verified_at),sendingDomain:settings?.sending_domain||null,dailyLimit:settings?.default_org_daily_limit||0}});
   });
   app.put('/api/email/sender-profile',requireAuth,async(req:any,res:Response)=>{
     const orgId=clean(req.header('x-organization-id'),64);
