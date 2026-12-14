@@ -138,9 +138,16 @@ const AppContext = createContext<AppContextValue | null>(null);
 function resolveInitialSectionFromPath(): NavSectionKey {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.toLowerCase();
-  if (path.startsWith('/platform-admin')) return 'platform_admin';
+  if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'platform_admin';
   if (path.startsWith('/upgrade')) return 'upgrade';
   return 'dashboard';
+}
+
+function dashboardPathForUser(profile: UserProfile | null, platformAdmin: boolean): string {
+  if (platformAdmin || profile?.isPlatformSuperAdmin) return '/admin-dashboard';
+  const localPart = (profile?.email || '').split('@')[0] || profile?.fullName || 'workspace';
+  const username = localPart.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace';
+  return `/${username}-dashboard`;
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -170,15 +177,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (typeof window !== 'undefined') {
       const targetPath =
         section === 'platform_admin'
-          ? '/platform-admin'
+          ? '/admin-dashboard'
           : section === 'upgrade'
           ? '/upgrade'
-          : '/';
+          : dashboardPathForUser(user, isPlatformAdmin);
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
     }
-  }, []);
+  }, [user, isPlatformAdmin]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
