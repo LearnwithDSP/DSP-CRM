@@ -115,21 +115,36 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId
         { headers: { 'X-Organization-Id': organizationId } }
       );
       window.FB?.init({ appId: cfg.appId, cookie: true, xfbml: false, version: 'v24.0' });
+      let signupSessionInfo: Record<string, unknown> | null = null;
+      const captureSignup = (event: MessageEvent) => {
+        if (event.origin !== 'https://www.facebook.com' || typeof event.data !== 'string') return;
+        try {
+          const message = JSON.parse(event.data);
+          if (message?.type === 'WA_EMBEDDED_SIGNUP' && message?.data && typeof message.data === 'object') {
+            signupSessionInfo = message.data as Record<string, unknown>;
+          }
+        } catch { /* Ignore unrelated Meta SDK messages. */ }
+      };
+      if (provider === 'whatsapp') window.addEventListener('message', captureSignup);
       window.FB?.login((response: any) => {
         setConnectingMeta(false);
         if (!response?.authResponse?.code) {
+          window.removeEventListener('message', captureSignup);
           showToast('Meta authorization was cancelled or did not return an authorization code.');
           return;
         }
         showToast('Meta authorization code received. Finalizing the secure connection…');
-        void apiRequest('/api/integrations/meta/' + provider + '/complete', {
-          method: 'POST',
-          headers: { 'X-Organization-Id': organizationId },
-          body: JSON.stringify({ code: response.authResponse.code }),
-        }).then(async () => {
-          showToast(provider === 'social' ? 'Meta social account connected.' : 'WhatsApp Business connected.');
-          await load();
-        }).catch((error: any) => showToast(error?.message || 'Meta connection could not be completed.'));
+        window.setTimeout(() => {
+          window.removeEventListener('message', captureSignup);
+          void apiRequest('/api/integrations/meta/' + provider + '/complete', {
+            method: 'POST',
+            headers: { 'X-Organization-Id': organizationId },
+            body: JSON.stringify({ code: response.authResponse.code, sessionInfo: signupSessionInfo }),
+          }).then(async () => {
+            showToast(provider === 'social' ? 'Meta social account connected.' : 'WhatsApp Business connected.');
+            await load();
+          }).catch((error: any) => showToast(error?.message || 'Meta connection could not be completed.'));
+        }, provider === 'whatsapp' ? 650 : 0);
       }, {
         config_id: provider === 'social' ? cfg.socialConfigId : cfg.whatsappConfigId,
         response_type: 'code',
