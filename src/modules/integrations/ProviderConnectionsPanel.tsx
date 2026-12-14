@@ -31,7 +31,7 @@ declare global {
 const providerMeta = {
   meta_social: { title: 'Meta social publishing', description: 'Facebook Pages and Instagram Professional accounts', icon: 'meta' },
   whatsapp_business: { title: 'WhatsApp Business', description: 'Business messaging, inbox sync and customer conversations', icon: 'whatsapp' },
-  resend: { title: 'Resend email', description: 'Campaign delivery, transactional email and delivery events', icon: 'email' },
+  resend: { title: 'Resend email', description: 'Shared platform email service and organisation sender identity', icon: 'email' },
 };
 
 export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId, canManage, showToast }) => {
@@ -47,6 +47,8 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId
   const [sendingDomain, setSendingDomain] = useState('');
   const [platformDailyLimit, setPlatformDailyLimit] = useState('100');
   const [orgDailyLimit, setOrgDailyLimit] = useState('20');
+  const [platformMonthlyLimit, setPlatformMonthlyLimit] = useState('3000');
+  const [orgMonthlyLimit, setOrgMonthlyLimit] = useState('500');
   const [savingPlatformEmail, setSavingPlatformEmail] = useState(false);
   const [connectingMeta, setConnectingMeta] = useState(false);
 
@@ -102,7 +104,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId
     try {
       const result = await apiRequest<any>('/api/platform-admin/email-provider', {
         method: 'PUT',
-        body: JSON.stringify({ apiKey: centralApiKey, sendingDomain, dailyLimit: Number(platformDailyLimit), defaultOrgDailyLimit: Number(orgDailyLimit) }),
+        body: JSON.stringify({ apiKey: centralApiKey, sendingDomain, dailyLimit: Number(platformDailyLimit), defaultOrgDailyLimit: Number(orgDailyLimit), monthlyLimit: Number(platformMonthlyLimit), defaultOrgMonthlyLimit: Number(orgMonthlyLimit) }),
       });
       setCentralApiKey('');
       showToast(`Central Resend service verified for ${result.sendingDomain}.`);
@@ -235,7 +237,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId
                 <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">Platform administrator · Central Resend setup</div>
                 <input type="password" autoComplete="new-password" value={centralApiKey} onChange={(e) => setCentralApiKey(e.target.value)} placeholder="Resend API key (re_…)" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs outline-none focus:border-[#16834b]" />
                 <input value={sendingDomain} onChange={(e) => setSendingDomain(e.target.value)} placeholder="Verified sending subdomain, e.g. send.example.com" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs outline-none focus:border-[#16834b]" />
-                <div className="grid grid-cols-2 gap-2"><input type="number" min="1" value={platformDailyLimit} onChange={(e) => setPlatformDailyLimit(e.target.value)} placeholder="Platform daily limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /><input type="number" min="1" value={orgDailyLimit} onChange={(e) => setOrgDailyLimit(e.target.value)} placeholder="Organisation daily limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /></div>
+                <div className="grid grid-cols-2 gap-2"><input type="number" min="1" value={platformDailyLimit} onChange={(e) => setPlatformDailyLimit(e.target.value)} placeholder="Platform daily limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /><input type="number" min="1" value={orgDailyLimit} onChange={(e) => setOrgDailyLimit(e.target.value)} placeholder="Organisation daily limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /><input type="number" min="1" value={platformMonthlyLimit} onChange={(e) => setPlatformMonthlyLimit(e.target.value)} placeholder="Platform monthly limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /><input type="number" min="1" value={orgMonthlyLimit} onChange={(e) => setOrgMonthlyLimit(e.target.value)} placeholder="Organisation monthly limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /></div>
                 <button type="submit" disabled={!centralApiKey || !sendingDomain || savingPlatformEmail} className="rounded-lg bg-[#14532d] px-3 py-2 text-[11px] font-bold text-white disabled:opacity-50">{savingPlatformEmail ? 'Verifying and saving…' : 'Verify and configure central email'}</button>
               </form>}
               {isResend && <form onSubmit={saveSenderProfile} className="mt-3 space-y-2">
