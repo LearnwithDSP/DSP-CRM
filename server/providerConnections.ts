@@ -279,9 +279,10 @@ export function registerProviderConnectionRoutes(
         if (!pagesResponse.ok || !Array.isArray(pagesPayload.data)) return res.status(422).json({ error: 'Meta did not return accessible Facebook Pages. Confirm Page permissions and asset access.' });
         const pageCount = pagesPayload.data.length;
         const instagramCount = pagesPayload.data.filter((page) => page.instagram_business_account?.id).length;
-        await serviceDb.rpc('store_provider_secret', {
+        const socialStored = await serviceDb.rpc('store_provider_secret', {
           p_organization_id: orgId, p_provider_key: provider, p_secret: accessToken, p_name: `DSP CRM Meta Social ${orgId}`,
         });
+        if (socialStored.error) throw new Error('Secure Meta Social credential storage failed.');
         await saveConnection(serviceDb, orgId, provider, 'social', `${pageCount} Facebook Page(s) · ${instagramCount} Instagram account(s)`, ['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish']);
         return res.json({ connected: true, pages: pageCount, instagramAccounts: instagramCount, expiresIn });
       }
@@ -298,9 +299,19 @@ export function registerProviderConnectionRoutes(
       const phoneResponse = await fetch(phoneUrl, { signal: AbortSignal.timeout(15000) });
       const phonePayload = await phoneResponse.json() as { id?: string; display_phone_number?: string; verified_name?: string };
       if (!phoneResponse.ok || phonePayload.id !== phoneNumberId) return res.status(422).json({ error: 'Unable to verify the WhatsApp phone number returned by Meta.' });
-      await serviceDb.rpc('store_provider_secret', {
+      const wabaUrl = new URL(`https://graph.facebook.com/${version}/${wabaId}/phone_numbers`);
+      wabaUrl.searchParams.set('fields', 'id');
+      wabaUrl.searchParams.set('access_token', accessToken);
+      wabaUrl.searchParams.set('appsecret_proof', proofValue);
+      const wabaResponse = await fetch(wabaUrl, { signal: AbortSignal.timeout(15000) });
+      const wabaPayload = await wabaResponse.json() as { data?: Array<{ id?: string }> };
+      if (!wabaResponse.ok || !wabaPayload.data?.some((phone) => phone.id === phoneNumberId)) {
+        return res.status(422).json({ error: 'The selected phone number does not belong to the WhatsApp Business Account returned by signup.' });
+      }
+      const whatsappStored = await serviceDb.rpc('store_provider_secret', {
         p_organization_id: orgId, p_provider_key: provider, p_secret: accessToken, p_name: `DSP CRM WhatsApp ${orgId}`,
       });
+      if (whatsappStored.error) throw new Error('Secure WhatsApp credential storage failed.');
       const { error: mappingError } = await serviceDb.from('whatsapp_phone_number_mappings').upsert({
         phone_number_id: phoneNumberId, waba_id: wabaId, organization_id: orgId,
         display_phone_number: phonePayload.display_phone_number || null, updated_at: new Date().toISOString(),
