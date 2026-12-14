@@ -88,6 +88,45 @@ const supabaseServer: SupabaseClient | null = isSupabaseServerConfigured
  * Dedicated Supabase service-role client strictly for server-only Vault & OAuth-state operations.
  * Requires SUPABASE_SERVICE_ROLE_KEY and intentionally has no anon-key fallback.
  */
+
+
+async function finalizeVerifiedPaystackTransaction(transaction: any): Promise<any> {
+  const adminDb = createVaultServiceRoleClient();
+  if (!adminDb) throw new Error('Supabase service-role access is required to finalize payments.');
+  const metadata = transaction?.metadata && typeof transaction.metadata === 'object'
+    ? transaction.metadata as Record<string, unknown>
+    : null;
+  const reference = String(transaction?.reference || '');
+  const paymentRecordId = String(metadata?.paymentRecordId || '');
+  if (!metadata || !reference || !isUuid(paymentRecordId)) {
+    throw new Error('Paystack verification response is missing trusted checkout metadata.');
+  }
+  if (transaction.status !== 'success') throw new Error('Paystack has not confirmed a successful payment.');
+  const { data: payment, error: paymentError } = await adminDb
+    .from('payment_transactions')
+    .select('id, provider_reference, organization_id, amount_minor, currency, status')
+    .eq('id', paymentRecordId)
+    .eq('provider', 'paystack')
+    .eq('provider_reference', reference)
+    .maybeSingle();
+  if (paymentError || !payment) throw new Error('Matching pending CRM payment record was not found.');
+  if (Number(transaction.amount) !== Number(payment.amount_minor) ||
+      String(transaction.currency || '').toUpperCase() !== String(payment.currency || '').toUpperCase()) {
+    throw new Error('Paystack amount or currency does not match the pending CRM payment.');
+  }
+  const result = await adminDb.rpc('finalize_paystack_subscription_payment', {
+    p_reference: reference,
+    p_payment_record_id: payment.id,
+    p_verified_amount: Number(transaction.amount),
+    p_verified_currency: String(transaction.currency),
+    p_provider_transaction_id: String(transaction.id || ''),
+    p_verified_metadata: metadata,
+    p_provider_payload: transaction,
+  });
+  if (result.error) throw new Error(result.error.message || 'Unable to finalize verified Paystack payment.');
+  return result.data;
+}
+
 export function createVaultServiceRoleClient(
   env: Record<string, string | undefined> = process.env
 ): SupabaseClient | null {
@@ -453,6 +492,39 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: whatsappWebhookDb,
     verifyToken: options.whatsappWebhook?.verifyToken,
     appSecret: options.whatsappWebhook?.appSecret,
+  });
+
+  // Paystack webhook must be registered before the global JSON parser so signatures
+  // are checked against the exact bytes Paystack sent.
+  app.post('/api/webhooks/paystack', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
+    try {
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const validSignature = verifyPaystackWebhookSignature(
+        rawBody,
+        typeof req.headers['paystack-signature'] === 'string' ? req.headers['paystack-signature'] : undefined,
+        process.env.PAYSTACK_WEBHOOK_SECRET,
+        Math.floor(Date.now() / 1000),
+        300,
+        typeof req.headers['x-paystack-signature'] === 'string' ? req.headers['x-paystack-signature'] : undefined,
+        process.env.PAYSTACK_SECRET_KEY
+      );
+      if (!validSignature) return res.status(401).json({ error: 'Invalid Paystack webhook signature.' });
+      const event = JSON.parse(rawBody.toString('utf8'));
+      if (event?.event !== 'charge.success') return res.status(200).json({ received: true, ignored: true });
+      const reference = String(event?.data?.reference || '');
+      if (!reference) return res.status(400).json({ error: 'Paystack event is missing a transaction reference.' });
+      if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack verification is not configured.' });
+      const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
+      if (verified.status !== 'success' || Number(verified.amount) !== Number(event.data.amount) ||
+          String(verified.currency || '').toUpperCase() !== String(event.data.currency || '').toUpperCase()) {
+        return res.status(409).json({ error: 'Webhook payload does not match Paystack transaction verification.' });
+      }
+      await finalizeVerifiedPaystackTransaction(verified);
+      return res.status(200).json({ received: true, finalized: true });
+    } catch (error: any) {
+      console.error('[Paystack webhook] Finalization failed:', error?.message || error);
+      return res.status(500).json({ error: 'Paystack payment finalization failed. Paystack may retry this event.' });
+    }
   });
 
   app.use(express.json({ limit: '35mb' }));
@@ -2502,44 +2574,36 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
-  app.post('/api/billing/upgrade', requireAuth, async (req: AuthedRequest, res, next) => {
+  app.post('/api/billing/paystack/verify', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
-      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-      if (!orgId || orgId === 'all' || !isUuid(orgId)) {
-        return res.status(400).json({ error: 'Select a specific workspace.' });
-      }
-      if (!(await assertOrgAccess(req, res, orgId))) return;
-
-      const perms = db
-        ? await getUserPermissionsForOrgDb(db, req.user!, orgId, Boolean(req.isPlatformAdmin))
-        : [];
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured on the server.' });
+      const reference = String(req.body?.reference || '').trim();
+      if (!reference) return res.status(400).json({ error: 'Paystack reference is required.' });
+      const { data: payment, error } = await db.from('payment_transactions')
+        .select('id, organization_id, provider_reference, status')
+        .eq('provider', 'paystack').eq('provider_reference', reference).maybeSingle();
+      if (error || !payment) return res.status(404).json({ error: 'Payment record not found.' });
+      if (!(await assertOrgAccess(req, res, payment.organization_id))) return;
+      const perms = await getUserPermissionsForOrgDb(db, req.user!, payment.organization_id, Boolean(req.isPlatformAdmin));
       if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
-        return res.status(403).json({ error: 'Organization owner or billing permissions required to upgrade.' });
+        return res.status(403).json({ error: 'Workspace billing permissions required.' });
       }
-
-      const { planKey, billingCycle, paymentMethod } = req.body || {};
-      if (!planKey) return res.status(400).json({ error: 'Target subscription plan is required.' });
-
-      const result = await upgradeSubscriptionLive(db || null, {
-        orgId,
-        planKey: String(planKey),
-        billingCycle: billingCycle === 'annual' ? 'annual' : 'monthly',
-        actorUserId: req.user!.id,
-        actorName: req.user!.fullName,
-        paymentMethod: typeof paymentMethod === 'string' ? paymentMethod : undefined,
-      });
-      if (!result.ok) return res.status(400).json({ error: result.error });
-
-      res.json({
-        subscription: result.subscription,
-        invoice: result.invoice,
-        payment: result.payment,
-        billingSummary: await buildOrgBillingSummaryLive(db || null, orgId),
-      });
-    } catch (err) {
-      next(err);
+      const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
+      if (verified.status !== 'success') return res.status(409).json({ error: 'Paystack has not confirmed this payment as successful.' });
+      const finalized = await finalizeVerifiedPaystackTransaction(verified);
+      return res.json({ ok: true, finalized, billingSummary: await buildOrgBillingSummaryLive(db, payment.organization_id) });
+    } catch (error) {
+      next(error);
     }
+  });
+
+  app.post('/api/billing/upgrade', requireAuth, (_req, res) => {
+    return res.status(410).json({
+      error: 'Direct subscription activation is disabled. Use the verified Paystack checkout flow.',
+      checkoutEndpoint: '/api/billing/paystack/initialize',
+    });
   });
 
   // ---------------------------------------------------------------------------
