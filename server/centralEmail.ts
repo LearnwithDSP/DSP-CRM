@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -17,6 +18,18 @@ async function centralKey(db:SupabaseClient):Promise<string>{
   const {data,error}=await db.rpc('get_platform_provider_secret',{p_provider_key:'resend'});
   if(error||typeof data!=='string'||!data)throw new Error('Central Resend provider is not configured.');
   return data;
+}
+function unsubscribeToken(orgId:string,email:string):string {
+  const secret=process.env.EMAIL_UNSUBSCRIBE_SECRET||'';
+  if(secret.length<32)throw new Error('EMAIL_UNSUBSCRIBE_SECRET is not configured.');
+  return crypto.createHmac('sha256',secret).update(`${orgId}:${email.toLowerCase()}`).digest('base64url');
+}
+function validUnsubscribeToken(orgId:string,email:string,token:string):boolean {
+  try{
+    const expected=Buffer.from(unsubscribeToken(orgId,email));
+    const supplied=Buffer.from(token);
+    return expected.length===supplied.length&&crypto.timingSafeEqual(expected,supplied);
+  }catch{return false;}
 }
 export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,assertOrgAccess}:Options):void{
   app.get('/api/platform-admin/email-provider',requireAuth,async(req:any,res:Response)=>{
@@ -74,6 +87,18 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     if(error)return res.status(400).json({error:'Unable to save sender identity.'});
     return res.json({profile:data});
   });
+  app.get('/api/email/unsubscribe',async(req:any,res:Response)=>{
+    const orgId=clean(req.query.organizationId,64),email=clean(req.query.email,254).toLowerCase(),token=clean(req.query.token,200);
+    if(!UUID.test(orgId)||!emailPattern.test(email)||!validUnsubscribeToken(orgId,email,token))return res.status(400).send('This unsubscribe link is invalid or expired.');
+    return res.type('html').send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Email preferences</title></head><body style="font-family:Arial,sans-serif;max-width:560px;margin:60px auto;padding:24px;color:#17271d"><h2>Unsubscribe from these emails?</h2><p>Confirm that you no longer want to receive marketing emails from this organisation.</p><form method="post" action="/api/email/unsubscribe?organizationId=${encodeURIComponent(orgId)}&email=${encodeURIComponent(email)}&token=${encodeURIComponent(token)}"><button style="background:#172d20;color:white;padding:12px 18px;border:0;border-radius:8px">Unsubscribe</button></form></body></html>`);
+  });
+  app.post('/api/email/unsubscribe',async(req:any,res:Response)=>{
+    const orgId=clean(req.query.organizationId,64),email=clean(req.query.email,254).toLowerCase(),token=clean(req.query.token,200);
+    if(!serviceDb||!UUID.test(orgId)||!emailPattern.test(email)||!validUnsubscribeToken(orgId,email,token))return res.status(400).send('Invalid unsubscribe request.');
+    const {error}=await serviceDb.from('email_suppressions').upsert({organization_id:orgId,email,reason:'unsubscribe',source:'one_click_unsubscribe'},{onConflict:'organization_id,email'});
+    if(error)return res.status(503).send('We could not process your request. Please try again.');
+    return res.status(200).send('You have been unsubscribed successfully.');
+  });
   app.post('/api/integrations/resend/send',requireAuth,async(req:any,res:Response)=>{
     res.setHeader('Cache-Control','no-store');
     const orgId=clean(req.header('x-organization-id'),64);
@@ -99,7 +124,10 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       if(reserveError||typeof reserved!=='string')return res.status(429).json({error:reserveError?.message?.includes('platform')?'DSP CRM has reached its daily email capacity. Try again tomorrow.':'This organisation has reached its daily email allowance.'});
       reservation=reserved;
       const key=await centralKey(serviceDb);
-      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({from:`${profile.sender_name} <${profile.sender_email}>`,to:[to],reply_to:profile.reply_to_email||undefined,subject,html,headers:contactId?{'List-Unsubscribe':`<${process.env.PUBLIC_APP_URL||''}/api/email/unsubscribe?organizationId=${orgId}&email=${encodeURIComponent(to)}>`}:undefined}),signal:AbortSignal.timeout(15000)});
+      const token=contactId?unsubscribeToken(orgId,to):'';
+      const unsubscribeUrl=contactId?`${process.env.PUBLIC_APP_URL||''}/api/email/unsubscribe?organizationId=${orgId}&email=${encodeURIComponent(to)}&token=${encodeURIComponent(token)}`:undefined;
+      const emailHtml=contactId?`${html}<p style="font-size:12px;color:#777;margin-top:24px"><a href="${unsubscribeUrl}">Unsubscribe</a></p>`:html;
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({from:`${profile.sender_name} <${profile.sender_email}>`,to:[to],reply_to:profile.reply_to_email||undefined,subject,html:emailHtml,headers:contactId?{'List-Unsubscribe':`<${unsubscribeUrl}>`,'List-Unsubscribe-Post':'List-Unsubscribe=One-Click'}:undefined}),signal:AbortSignal.timeout(15000)});
       const result=await response.json() as {id?:string;message?:string};
       if(!response.ok||!result.id){await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'failed'});return res.status(response.status===429?429:502).json({error:result.message||'Resend could not accept the email.'});}
       await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'sent'});
