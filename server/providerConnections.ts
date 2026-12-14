@@ -166,7 +166,7 @@ export function registerProviderConnectionRoutes(
     const body = safeText(req.body?.body, 4096);
     if (!UUID.test(threadId) || !body) return res.status(400).json({ error: 'A conversation and message are required.' });
     const { data: thread } = await serviceDb.from('inbox_threads')
-      .select('id,organization_id,channel,status,contact_id')
+      .select('id,organization_id,channel,status,contact_id,external_thread_id')
       .eq('id', threadId).eq('organization_id', orgId).maybeSingle();
     if (!thread || thread.channel !== 'whatsapp') return res.status(404).json({ error: 'WhatsApp conversation not found.' });
     if (thread.status === 'opted_out') return res.status(422).json({ error: 'Contact has opted out. Outbound messaging is blocked.' });
@@ -177,11 +177,20 @@ export function registerProviderConnectionRoutes(
     if (contact.consent !== true && contact.consent_status !== 'opted_in') {
       return res.status(422).json({ error: 'WhatsApp consent is not recorded. Outbound messaging is blocked.' });
     }
+    const { data: lastInbound } = await serviceDb.from('inbox_messages')
+      .select('created_at').eq('thread_id', thread.id).eq('direction', 'inbound')
+      .order('created_at', { ascending: false }).limit(1).maybeSingle();
+    const lastInboundAt = lastInbound?.created_at ? new Date(lastInbound.created_at).getTime() : 0;
+    if (!lastInboundAt || Date.now() - lastInboundAt > 24 * 60 * 60 * 1000) {
+      return res.status(422).json({ error: 'The 24-hour WhatsApp customer-service window is closed. Use an approved WhatsApp template to re-open the conversation.' });
+    }
     try {
       const token = await providerSecret(serviceDb, orgId, 'whatsapp_business');
+      const phoneNumberIdFromThread = safeText(thread.external_thread_id, 300).split(':')[1] || '';
       const { data: mapping } = await serviceDb.from('whatsapp_phone_number_mappings')
-        .select('phone_number_id').eq('organization_id', orgId).maybeSingle();
-      if (!mapping?.phone_number_id) return res.status(409).json({ error: 'WhatsApp phone number onboarding is incomplete.' });
+        .select('phone_number_id').eq('organization_id', orgId)
+        .eq('phone_number_id', phoneNumberIdFromThread).maybeSingle();
+      if (!mapping?.phone_number_id) return res.status(409).json({ error: 'WhatsApp phone number mapping for this conversation is unavailable.' });
       const version = process.env.META_GRAPH_API_VERSION || 'v24.0';
       const response = await fetch(`https://graph.facebook.com/${version}/${mapping.phone_number_id}/messages`, {
         method: 'POST',
