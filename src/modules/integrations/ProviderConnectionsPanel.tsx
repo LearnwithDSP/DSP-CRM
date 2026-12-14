@@ -43,6 +43,11 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId
   const [senderLocalPart, setSenderLocalPart] = useState('');
   const [replyToEmail, setReplyToEmail] = useState('');
   const [savingSender, setSavingSender] = useState(false);
+  const [centralApiKey, setCentralApiKey] = useState('');
+  const [sendingDomain, setSendingDomain] = useState('');
+  const [platformDailyLimit, setPlatformDailyLimit] = useState('100');
+  const [orgDailyLimit, setOrgDailyLimit] = useState('20');
+  const [savingPlatformEmail, setSavingPlatformEmail] = useState(false);
   const [connectingMeta, setConnectingMeta] = useState(false);
 
   const load = async () => {
@@ -88,6 +93,24 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId
       showToast(error?.message || 'Unable to save sender identity.');
     } finally {
       setSavingSender(false);
+    }
+  };
+
+  const savePlatformEmail = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSavingPlatformEmail(true);
+    try {
+      const result = await apiRequest<any>('/api/platform-admin/email-provider', {
+        method: 'PUT',
+        body: JSON.stringify({ apiKey: centralApiKey, sendingDomain, dailyLimit: Number(platformDailyLimit), defaultOrgDailyLimit: Number(orgDailyLimit) }),
+      });
+      setCentralApiKey('');
+      showToast(`Central Resend service verified for ${result.sendingDomain}.`);
+      await load();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to configure central email service.');
+    } finally {
+      setSavingPlatformEmail(false);
     }
   };
 
@@ -208,6 +231,13 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({ area, organizationId
               <p className="mt-1 min-h-8 text-xs leading-5 text-[#78867d]">{item.description}</p>
               {connection && <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-800"><CheckCircle2 className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{connection.account_label || 'Provider connected'}</span></div>}
               {!connection && <div className="mt-3 flex items-center gap-2 rounded-lg border border-[#e9efeb] bg-white px-3 py-2 text-[11px] text-[#77857b]"><ShieldCheck className="h-3.5 w-3.5 shrink-0" /> Credentials are stored server-side</div>}
+              {isResend && emailConfig.isPlatformAdmin && <form onSubmit={savePlatformEmail} className="mb-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">Platform administrator · Central Resend setup</div>
+                <input type="password" autoComplete="new-password" value={centralApiKey} onChange={(e) => setCentralApiKey(e.target.value)} placeholder="Resend API key (re_…)" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs outline-none focus:border-[#16834b]" />
+                <input value={sendingDomain} onChange={(e) => setSendingDomain(e.target.value)} placeholder="Verified sending subdomain, e.g. send.example.com" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs outline-none focus:border-[#16834b]" />
+                <div className="grid grid-cols-2 gap-2"><input type="number" min="1" value={platformDailyLimit} onChange={(e) => setPlatformDailyLimit(e.target.value)} placeholder="Platform daily limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /><input type="number" min="1" value={orgDailyLimit} onChange={(e) => setOrgDailyLimit(e.target.value)} placeholder="Organisation daily limit" className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs" /></div>
+                <button type="submit" disabled={!centralApiKey || !sendingDomain || savingPlatformEmail} className="rounded-lg bg-[#14532d] px-3 py-2 text-[11px] font-bold text-white disabled:opacity-50">{savingPlatformEmail ? 'Verifying and saving…' : 'Verify and configure central email'}</button>
+              </form>}
               {isResend && <form onSubmit={saveSenderProfile} className="mt-3 space-y-2">
                 {!emailConfig.platform?.configured && <p className="rounded-lg bg-amber-50 p-3 text-[11px] text-amber-800">The DSP CRM central email service has not been configured by a platform administrator yet.</p>}
                 <label className="block text-[10px] font-bold uppercase tracking-wide text-[#65746a]">Sender / business name</label>
