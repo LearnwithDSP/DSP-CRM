@@ -1,0 +1,9 @@
+revoke all on public.email_sender_profiles from anon,authenticated;
+revoke all on public.email_usage_daily from anon,authenticated;
+revoke all on public.email_campaigns from anon,authenticated;
+revoke all on public.email_campaign_recipients from anon,authenticated;
+revoke all on public.email_suppressions from anon,authenticated;
+revoke all on public.email_events from anon,authenticated;
+revoke all on public.email_quota_reservations from anon,authenticated;
+revoke all on public.email_platform_usage_daily from anon,authenticated;
+grant all on public.email_sender_profiles,public.email_usage_daily,public.email_campaigns,public.email_campaign_recipients,public.email_suppressions,public.email_events,public.email_quota_reservations,public.email_platform_usage_daily to service_role;
