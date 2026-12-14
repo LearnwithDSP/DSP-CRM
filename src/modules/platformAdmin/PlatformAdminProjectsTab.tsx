@@ -8,14 +8,12 @@ import type { PlatformAdminBootstrap } from './platformAdminTypes';
 interface ProjectsTabProps {
   data: PlatformAdminBootstrap;
   onRefresh: () => Promise<void>;
-  onOpenAuditedAccess: (orgId: string, orgName: string, projectId?: string) => void;
   showToast: (msg: string) => void;
 }
 
 export const PlatformAdminProjectsTab: React.FC<ProjectsTabProps> = ({
   data,
   onRefresh,
-  onOpenAuditedAccess,
   showToast,
 }) => {
   const [filterType, setFilterType] = useState<string>('all');
