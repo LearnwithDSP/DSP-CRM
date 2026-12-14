@@ -114,6 +114,7 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       serviceDb.from('platform_email_settings').select('sending_domain,daily_limit,default_org_daily_limit,verified_at').eq('id',true).maybeSingle()
     ]);
     if(!profile||!settings?.verified_at)return res.status(409).json({error:'Configure the organisation sender profile before sending.'});
+    if(contactId&&(!process.env.PUBLIC_APP_URL||String(process.env.EMAIL_UNSUBSCRIBE_SECRET||'').length<32))return res.status(503).json({error:'Marketing email unsubscribe configuration is incomplete. Contact the platform administrator.'});
     if(contactId){
       const {data:contact}=await serviceDb.from('contacts').select('id,email,consent_status,consent').eq('id',contactId).eq('organization_id',orgId).maybeSingle();
       if(!contact||String(contact.email||'').toLowerCase()!==to||(contact.consent!==true&&contact.consent_status!=='opted_in'))return res.status(422).json({error:'Marketing consent is not recorded for this contact.'});
