@@ -30,6 +30,7 @@ import {
   checkMutationAllowedAndQuotaLive,
   incrementUsageCounterLive,
   activateTrialLive,
+  upgradeSubscriptionLive,
   computeUsageMetersFromValues,
   evaluateLifecyclePure,
 } from './server/trialEngine.ts';
