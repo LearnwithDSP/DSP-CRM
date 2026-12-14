@@ -36,17 +36,31 @@ export const UnifiedInboxModule: React.FC = () => {
     setSending(true);
     setProviderNotice(null);
     try {
-      const res = await apiRequest<{ message: InboxMessage; providerNotice: string }>(
-        `/api/inbox/threads/${activeThread.id}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ body: replyText.trim() }),
-        }
-      );
-      setReplyText('');
-      setProviderNotice(res.providerNotice);
+      if (activeThread.channel === 'whatsapp') {
+        const result = await apiRequest<{ accepted: boolean; message: InboxMessage }>(
+          '/api/integrations/whatsapp/send',
+          {
+            method: 'POST',
+            headers: { 'X-Organization-Id': activeThread.organizationId },
+            body: JSON.stringify({ threadId: activeThread.id, body: replyText.trim() }),
+          }
+        );
+        setReplyText('');
+        setProviderNotice(result.accepted ? 'Accepted by WhatsApp Cloud API. Delivery status will update through provider webhooks.' : 'WhatsApp did not accept this message.');
+        showToast('WhatsApp message submitted to the provider.');
+      } else {
+        const res = await apiRequest<{ message: InboxMessage; providerNotice: string }>(
+          `/api/inbox/threads/${activeThread.id}/messages`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ body: replyText.trim() }),
+          }
+        );
+        setReplyText('');
+        setProviderNotice(res.providerNotice);
+        showToast('Reply saved to conversation thread.');
+      }
       await refreshWorkspace();
-      showToast('Reply saved to conversation thread.');
     } catch (err: any) {
       showToast(err?.message || 'Unable to send reply.');
     } finally {
@@ -239,7 +253,7 @@ export const UnifiedInboxModule: React.FC = () => {
                     </button>
                   </div>
                   <p className="text-[10px] text-[#718078] m-0">
-                    Outbound replies are recorded with honest provider status (`pending_provider`) until live WhatsApp/SMTP credentials are linked in Integrations.
+                    WhatsApp replies are sent through the connected Cloud API when the 24-hour service window is open. Other channels remain queued until their provider is connected.
                   </p>
                 </form>
               )}
