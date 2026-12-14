@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CreditCard,
   Layers,
@@ -32,6 +32,39 @@ export const BillingModule: React.FC = () => {
   const [upgradingKey, setUpgradingKey] = useState<string | null>(null);
   const [activatingTrial, setActivatingTrial] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('Corporate Card / Paystack Checkout');
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('payment') !== 'paystack') return;
+    const reference = params.get('reference') || params.get('trxref');
+    if (!reference) {
+      showToast('Paystack returned without a payment reference. Contact support before retrying payment.');
+      return;
+    }
+    let active = true;
+    (async () => {
+      try {
+        await apiRequest('/api/billing/paystack/verify', {
+          method: 'POST',
+          body: JSON.stringify({ reference }),
+        });
+        if (!active) return;
+        await refreshWorkspace();
+        showToast('Payment verified. Your workspace subscription is now active.');
+      } catch (err: any) {
+        if (active) showToast(err?.message || 'We could not verify the Paystack payment yet. Your payment will be checked again by the secure webhook.');
+      } finally {
+        if (active) {
+          params.delete('payment');
+          params.delete('reference');
+          params.delete('trxref');
+          const query = params.toString();
+          window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [refreshWorkspace, showToast]);
+
 
   const bs = workspace?.billingSummary;
   const targetOrgId =
