@@ -85,7 +85,7 @@ begin
   delete from public.provider_secret_references
    where organization_id = p_organization_id and provider_key = p_provider_key
    returning vault_secret_id into v_secret_id;
-  if v_secret_id is not null then perform vault.delete_secret(v_secret_id); end if;
+  if v_secret_id is not null then perform vault.update_secret(v_secret_id, 'REVOKED', 'revoked provider credential', 'Revoked by DSP CRM'); end if;
 end;
 $$;
 
