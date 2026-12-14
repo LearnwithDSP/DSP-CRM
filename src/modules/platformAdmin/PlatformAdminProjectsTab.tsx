@@ -240,9 +240,7 @@ export const PlatformAdminProjectsTab: React.FC<ProjectsTabProps> = ({
                     >
                       Tasks ({p.tasks.length})
                     </button>
-                    {p.organizationId && (
-                      
-                    )}
+
                   </div>
                 </td>
               </tr>
