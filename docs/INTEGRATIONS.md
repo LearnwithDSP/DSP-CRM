@@ -43,8 +43,14 @@ Configure these server-only variables in Vercel:
 
 The app's confirmed non-secret configuration IDs are currently used as defaults for the DSP SMART Meta app. Explicit environment values override them. Never add `META_APP_SECRET`, provider access tokens, or Resend API keys to any `VITE_*` variable.
 
-### Resend workspace setup
-A workspace integration administrator enters its Resend API key in CRM & Pipeline. The server verifies the key against Resend's Domains API, stores it in Supabase Vault, and returns only connection status and verified domain names. Sending requires a verified sender identity. Marketing sends are blocked when a linked CRM contact has not opted in.
+### Central Resend email service
+DSP CRM owns one central Resend account and one verified sending subdomain. A platform administrator configures the API key and verified sending domain from the CRM email settings; the server validates the key against Resend's Domains API and the exact domain's verified status, then stores the key in Supabase Vault using the platform-level secret reference. The key is never returned to the browser and is not configured per organisation.
+
+Each organisation configures its sender display name, local sender address and Reply-To address. The From address is generated server-side using the centrally verified sending domain; clients cannot supply an arbitrary From address. Organisations without their own domain can therefore send using the managed DSP CRM subdomain, while recipients see the organisation's sender name. The shared sending domain remains visible in the address and technical headers.
+
+Daily quota is enforced twice: one platform-wide allowance and one organisation allowance, using atomic quota reservations. The initial defaults are 100 platform sends/day and 20 sends/organisation/day and are configurable by a platform administrator. Email sender profiles, campaigns, recipients, suppression records and events are tenant-scoped. The central email service must be upgraded before broad production use if the Resend plan's limits change.
+
+Marketing sends require recorded opt-in when a CRM contact is supplied and are blocked for addresses in the organisation suppression list. Transactional and marketing workflows must remain separately permissioned as campaign functionality expands. Resend webhook signature verification and event ingestion are required before delivery/bounce/complaint reporting is represented as live.
 
 ### WhatsApp onboarding
 The WhatsApp Embedded Signup v4 flow uses the Tech Provider Meta-hosted configuration and Session Info Version 3. The browser returns the authorization code and signup session details to the authenticated server endpoint. The server exchanges the code, verifies the returned phone number, stores the credential in Vault, records the organization-to-phone-number mapping, and subscribes the WABA to the app webhook. The existing signed webhook receiver remains responsible for inbound event persistence.
