@@ -77,8 +77,8 @@ export function registerProviderConnectionRoutes(
     return res.json({
       connections: rows.filter(Boolean),
       configuration: {
-        metaSocial: Boolean(process.env.META_APP_ID && process.env.META_SOCIAL_LOGIN_CONFIG_ID),
-        whatsapp: Boolean(process.env.META_APP_ID && process.env.META_WHATSAPP_CONFIG_ID),
+        metaSocial: Boolean(process.env.META_APP_ID || '2113773429266153') && Boolean(process.env.META_SOCIAL_LOGIN_CONFIG_ID || '990792557158192'),
+        whatsapp: Boolean(process.env.META_APP_ID || '2113773429266153') && Boolean(process.env.META_WHATSAPP_CONFIG_ID || '993793650480476'),
         resend: true,
       },
     });
@@ -101,12 +101,13 @@ export function registerProviderConnectionRoutes(
       const payload = await check.json() as { data?: Array<{ name?: string; status?: string }> };
       const domains = Array.isArray(payload.data) ? payload.data : [];
       const verified = domains.filter((d) => d.status === 'verified');
-      await serviceDb.rpc('store_provider_secret', {
+      const stored = await serviceDb.rpc('store_provider_secret', {
         p_organization_id: orgId,
         p_provider_key: 'resend',
         p_secret: apiKey,
         p_name: `DSP CRM Resend ${orgId}`,
       });
+      if (stored.error) throw new Error('Secure Resend credential storage failed.');
       await saveConnection(serviceDb, orgId, 'resend', 'messaging', verified[0]?.name || 'Resend connected', []);
       return res.json({ connected: true, verifiedDomains: verified.map((d) => d.name).filter(Boolean) });
     } catch (error) {
