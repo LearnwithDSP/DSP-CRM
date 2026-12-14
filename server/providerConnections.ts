@@ -258,6 +258,16 @@ export function registerProviderConnectionRoutes(
       const proof = () => crypto.createHmac('sha256', appSecret).update(accessToken).digest('hex');
 
       if (provider === 'meta_social') {
+        const permissionsUrl = new URL(`https://graph.facebook.com/${version}/me/permissions`);
+        permissionsUrl.searchParams.set('access_token', accessToken);
+        permissionsUrl.searchParams.set('appsecret_proof', proof());
+        const permissionsResponse = await fetch(permissionsUrl, { signal: AbortSignal.timeout(15000) });
+        const permissionsPayload = await permissionsResponse.json() as { data?: Array<{ permission?: string; status?: string }> };
+        const required = ['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish'];
+        const granted = (permissionsPayload.data || []).filter((item) => item.status === 'granted').map((item) => item.permission);
+        if (!permissionsResponse.ok || required.some((scope) => !granted.includes(scope))) {
+          return res.status(422).json({ error: 'Meta did not grant every required Facebook Page and Instagram publishing permission. Review the app permissions and try again.' });
+        }
         const longUrl = new URL(`https://graph.facebook.com/${version}/oauth/access_token`);
         longUrl.searchParams.set('grant_type', 'fb_exchange_token');
         longUrl.searchParams.set('client_id', appId);
