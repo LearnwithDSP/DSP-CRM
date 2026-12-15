@@ -24,6 +24,7 @@ export type AdminTabKey =
   | 'clients_users'
   | 'subscriptions'
   | 'billing_revenue'
+  | 'workspace_pricing'
   | 'campaigns'
   | 'ai_usage'
   | 'integrations'
