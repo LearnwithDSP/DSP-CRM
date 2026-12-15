@@ -262,7 +262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPlans(me.plans);
 
         const canBootstrapWorkspace =
-          me.organizations.length > 0;
+          me.organizations.length > 0 || me.isPlatformAdmin || me.user.isPlatformSuperAdmin;
 
         if (canBootstrapWorkspace) {
           const initialOrg =

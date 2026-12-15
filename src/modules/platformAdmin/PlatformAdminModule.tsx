@@ -3,14 +3,9 @@ import {
   ShieldCheck,
   ShieldAlert,
   LayoutDashboard,
-  Briefcase,
   Building2,
-  Users,
   CreditCard,
   Receipt,
-  Megaphone,
-  Sparkles,
-  Plug,
   UserCog,
   BarChart3,
   FileSearch,
@@ -33,15 +28,10 @@ import type { PlatformTeamRole } from '../../types/dspSmart';
 
 const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: 'Platform Overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
-  { key: 'projects', label: 'DSP Projects', icon: <Briefcase className="w-3.5 h-3.5" /> },
   { key: 'organizations', label: 'Organisations', icon: <Building2 className="w-3.5 h-3.5" /> },
-  { key: 'clients_users', label: 'Clients & Users', icon: <Users className="w-3.5 h-3.5" /> },
   { key: 'subscriptions', label: 'Subscriptions', icon: <CreditCard className="w-3.5 h-3.5" /> },
   { key: 'billing_revenue', label: 'Billing & Revenue', icon: <Receipt className="w-3.5 h-3.5" /> },
   { key: 'workspace_pricing', label: 'Workspace Pricing', icon: <Layers3 className="w-3.5 h-3.5" /> },
-  { key: 'campaigns', label: 'Campaign Management', icon: <Megaphone className="w-3.5 h-3.5" /> },
-  { key: 'ai_usage', label: 'AI Usage & Management', icon: <Sparkles className="w-3.5 h-3.5" /> },
-  { key: 'integrations', label: 'Integrations', icon: <Plug className="w-3.5 h-3.5" /> },
   { key: 'team_permissions', label: 'Team & Permissions', icon: <UserCog className="w-3.5 h-3.5" /> },
   { key: 'analytics', label: 'Platform Analytics', icon: <BarChart3 className="w-3.5 h-3.5" /> },
   { key: 'security_audit', label: 'Security & Audit Logs', icon: <FileSearch className="w-3.5 h-3.5" /> },
@@ -57,7 +47,7 @@ export const PlatformAdminModule: React.FC = () => {
     showToast,
   } = useApp();
 
-  const hasInternalAccess = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+  const hasInternalAccess = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin);
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>('overview');
   const [data, setData] = useState<PlatformAdminBootstrap | null>(null);

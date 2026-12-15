@@ -340,6 +340,9 @@ export function logAudit(
 }
 
 export function getAccessibleOrganizationsForUser(user: UserProfile): Organization[] {
+  if (user.isPlatformSuperAdmin) {
+    return dbStore.organizations;
+  }
   const memberOrgIds = new Set(
     dbStore.memberships
       .filter((m) => m.userId === user.id && m.status === 'active')
@@ -367,6 +370,8 @@ export function hasActiveAuditedWorkspaceAccess(userId: string, orgId: string): 
 }
 
 export function canUserAccessOrganization(user: UserProfile, orgId: string): boolean {
+  if (user.isPlatformSuperAdmin) return true;
+  if (hasActiveAuditedWorkspaceAccess(user.id, orgId)) return true;
   const isMember = dbStore.memberships.some(
     (m) => m.userId === user.id && m.organizationId === orgId && m.status === 'active'
   );
@@ -377,6 +382,10 @@ export function canUserAccessOrganization(user: UserProfile, orgId: string): boo
 }
 
 export function getUserPermissionsForOrganization(user: UserProfile, orgId: string): string[] {
+  if (user.isPlatformSuperAdmin) return ['*'];
+  if (hasActiveAuditedWorkspaceAccess(user.id, orgId)) {
+    return ROLE_PERMISSIONS.agency_account_manager;
+  }
   const membership = dbStore.memberships.find(
     (m) => m.userId === user.id && m.organizationId === orgId && m.status === 'active'
   );

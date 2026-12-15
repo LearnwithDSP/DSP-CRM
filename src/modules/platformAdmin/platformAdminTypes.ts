@@ -19,16 +19,11 @@ import type {
 
 export type AdminTabKey =
   | 'overview'
-  | 'projects'
   | 'organizations'
-  | 'clients_users'
   | 'subscriptions'
   | 'billing_revenue'
   | 'workspace_pricing'
-  | 'campaigns'
-  | 'ai_usage'
-  | 'integrations'
-  | 'team_permissions'
+undefinedundefined  | 'team_permissions'
   | 'analytics'
   | 'security_audit'
   | 'settings';

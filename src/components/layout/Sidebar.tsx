@@ -270,6 +270,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                 {org.name} · {org.organizationType === 'internal' ? 'Internal' : org.commercialModel.replace('_', ' ')}
               </option>
             ))}
+            {user?.isPlatformSuperAdmin && (
+              <option value="all">Agency overview · All clients</option>
+            )}
           </select>
         </div>
 
