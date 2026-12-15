@@ -23,7 +23,7 @@ export type AdminTabKey =
   | 'subscriptions'
   | 'billing_revenue'
   | 'workspace_pricing'
-undefinedundefined  | 'team_permissions'
+  | 'team_permissions'
   | 'analytics'
   | 'security_audit'
   | 'settings';
