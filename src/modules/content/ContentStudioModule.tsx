@@ -6,7 +6,16 @@ import { PageHeader, StatCard, StatusLabel, ModalShell } from '../../components/
 import type { AiExecutionLog, ContentPost } from '../../types/dspSmart';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
 
-const CALENDAR_DAYS = ['Mon 7', 'Tue 8', 'Wed 9', 'Thu 10', 'Fri 11', 'Sat 12', 'Sun 13'];
+const toLocalDateTimeInput = (date: Date) => {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+};
+
+const toDateKey = (value?: string | null) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-CA');
+};
 
 export const ContentStudioModule: React.FC = () => {
   const { activeOrgId, organizations, workspace, hasPermission, refreshWorkspace, showToast } =
@@ -20,7 +29,7 @@ export const ContentStudioModule: React.FC = () => {
   const [format, setFormat] = useState<ContentPost['format']>('carousel');
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
-  const [dayLabel, setDayLabel] = useState('Fri 11');
+  const [scheduledFor, setScheduledFor] = useState(() => toLocalDateTimeInput(new Date(Date.now() + 86400000)));
   const [saving, setSaving] = useState(false);
   const [draftingAi, setDraftingAi] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -31,6 +40,11 @@ export const ContentStudioModule: React.FC = () => {
   const awaitingPosts = posts.filter((p) => p.status === 'awaiting_approval');
   const scheduledPosts = posts.filter((p) => p.status === 'scheduled' || p.status === 'approved');
   const publishedPosts = posts.filter((p) => p.status === 'published');
+  const calendarDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date();
+    date.setDate(date.getDate() + index);
+    return { key: date.toLocaleDateString('en-CA'), label: date.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) };
+  });
 
   const handleAiCaptionDraft = async () => {
     setDraftingAi(true);
@@ -72,7 +86,7 @@ export const ContentStudioModule: React.FC = () => {
           format,
           title,
           caption,
-          dayLabel,
+          scheduledFor: new Date(scheduledFor).toISOString(),
         }),
       });
       await refreshWorkspace();
@@ -162,7 +176,7 @@ export const ContentStudioModule: React.FC = () => {
                   key={day}
                   className="bg-[#f7faf8] border border-[#e6ece8] rounded-lg min-h-[120px] p-2"
                 >
-                  <strong className="text-[11px] text-[#738078] block mb-1.5">{day}</strong>
+                  <strong className="text-[11px] text-[#738078] block mb-1.5">{day.label}</strong>
                   <div className="space-y-1.5">
                     {dayPosts.map((p) => (
                       <div
@@ -203,7 +217,7 @@ export const ContentStudioModule: React.FC = () => {
                   <div className="min-w-0">
                     <strong className="text-xs text-[#15221b] block truncate">{p.title}</strong>
                     <span className="text-[11px] text-[#718078] capitalize">
-                      {p.organizationName} · {p.platform} {p.format} ({p.dayLabel})
+                      {p.organizationName} · {p.platform} {p.format}
                     </span>
                   </div>
                   <StatusLabel label="Awaiting approval" tone="warning" />
@@ -242,7 +256,7 @@ export const ContentStudioModule: React.FC = () => {
       <ModalShell
         isOpen={showCreate}
         title="Create content post"
-        subtitle="Draft a social post and queue it for workspace review."
+        subtitle="Create a post, choose its intended publishing time, and send it for approval."
         onClose={() => setShowCreate(false)}
       >
         <form onSubmit={handleCreatePost} className="space-y-3">
@@ -298,18 +312,14 @@ export const ContentStudioModule: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Target day</label>
-              <select
-                value={dayLabel}
-                onChange={(e) => setDayLabel(e.target.value)}
+              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Intended date & time</label>
+              <input
+                type="datetime-local"
+                required
+                value={scheduledFor}
+                onChange={(e) => setScheduledFor(e.target.value)}
                 className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs outline-none"
-              >
-                {CALENDAR_DAYS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
           <div>
