@@ -1,4 +1,9 @@
--- Explicit channel-level consent and immutable campaign audience snapshots.
+-- Explicit channel-level consent and auditable campaign audience snapshots.
+-- Composite tenant keys prevent cross-organization references even if an API check regresses.
+create unique index if not exists contacts_id_organization_id_uidx
+  on public.contacts (id, organization_id);
+create unique index if not exists marketing_campaigns_id_organization_id_uidx
+  on public.marketing_campaigns (id, organization_id);
 create table if not exists public.contact_channel_consents (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
@@ -11,7 +16,10 @@ create table if not exists public.contact_channel_consents (
   revoked_at timestamptz,
   created_by uuid,
   updated_at timestamptz not null default now(),
-  constraint contact_channel_consents_unique unique (organization_id, contact_id, channel)
+  constraint contact_channel_consents_unique unique (organization_id, contact_id, channel),
+  constraint contact_channel_consents_id_org_unique unique (id, organization_id),
+  constraint contact_channel_consents_contact_org_fk foreign key (contact_id, organization_id)
+    references public.contacts(id, organization_id) on delete cascade
 );
 create index if not exists contact_channel_consents_lookup_idx
   on public.contact_channel_consents (organization_id, channel, consent_status);
@@ -20,14 +28,23 @@ create table if not exists public.marketing_campaign_recipient_snapshots (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
   campaign_id uuid not null references public.marketing_campaigns(id) on delete cascade,
-  contact_id uuid,
+  contact_id uuid not null,
   channel text not null check (channel in ('email','whatsapp')),
   recipient_value text,
   eligibility_status text not null check (eligibility_status in ('eligible','missing_detail','no_channel_consent','suppressed','invalid_detail')),
   exclusion_reason text,
-  consent_record_id uuid references public.contact_channel_consents(id) on delete set null,
+  consent_record_id uuid,
   created_at timestamptz not null default now(),
-  constraint marketing_campaign_recipient_snapshots_unique unique (campaign_id, contact_id)
+  constraint marketing_campaign_recipient_snapshots_unique unique (campaign_id, contact_id),
+  constraint marketing_campaign_recipient_snapshots_campaign_org_fk
+    foreign key (campaign_id, organization_id)
+    references public.marketing_campaigns(id, organization_id) on delete cascade,
+  constraint marketing_campaign_recipient_snapshots_contact_org_fk
+    foreign key (contact_id, organization_id)
+    references public.contacts(id, organization_id) on delete cascade,
+  constraint marketing_campaign_recipient_snapshots_consent_org_fk
+    foreign key (consent_record_id, organization_id)
+    references public.contact_channel_consents(id, organization_id)
 );
 create index if not exists marketing_campaign_recipient_snapshots_campaign_idx
   on public.marketing_campaign_recipient_snapshots (organization_id, campaign_id, eligibility_status);
