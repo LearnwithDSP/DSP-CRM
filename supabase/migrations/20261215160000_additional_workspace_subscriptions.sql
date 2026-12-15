@@ -87,6 +87,7 @@ begin
     set status = 'active',
         current_period_start = v_now,
         current_period_end = v_now + interval '1 month',
+        next_billing_at = v_now + interval '1 month',
         updated_at = v_now
     where id = v_addon.id;
   if (v_metadata->>'workspaceOrganizationId')::uuid <> v_addon.workspace_organization_id then
