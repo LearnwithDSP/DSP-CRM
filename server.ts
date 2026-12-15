@@ -3367,6 +3367,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       let pending = 0;
       const outcomes: Array<{ subscriptionId: string; status: string }> = [];
       for (const addon of dueRows || []) {
+        let renewalAttemptId: string | null = null;
         try {
           const periodStart = String(addon.current_period_end || '');
           if (!periodStart) throw new Error('Subscription has no current period end.');
@@ -3377,6 +3378,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           const { data: existing } = await adminDb.from('additional_workspace_renewal_attempts')
             .select('*').eq('additional_workspace_subscription_id', addon.id).eq('period_start', periodStart).maybeSingle();
           let attempt = existing;
+          if (attempt?.id) renewalAttemptId = String(attempt.id);
           if (!attempt) {
             const periodEnd = addOneCalendarMonth(new Date(periodStart));
             const reference = makeWorkspaceRenewalReference(addon.id);
@@ -3392,6 +3394,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             }).select('*').single();
             if (createError || !created) throw createError || new Error('Could not create renewal attempt.');
             attempt = created;
+            renewalAttemptId = String(created.id);
             const authorizationCode = decryptPaystackAuthorization({
               ciphertext: method.authorization_ciphertext,
               iv: method.authorization_iv,
@@ -3435,13 +3438,19 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             outcomes.push({ subscriptionId: addon.id, status: 'pending_verification' });
           }
         } catch (error) {
-          await adminDb.from('additional_workspace_subscriptions').update({
-            status: 'past_due', auto_renew: false, last_payment_failed_at: new Date().toISOString(),
-          }).eq('id', addon.id);
-          await adminDb.from('organizations').update({ status: 'archived' }).eq('id', addon.workspace_organization_id);
-          failed += 1;
-          outcomes.push({ subscriptionId: addon.id, status: 'error_access_suspended' });
-          // The paid period has expired; worker errors never extend access.
+          if (renewalAttemptId) {
+            // A charge may have reached Paystack even if the network response was lost.
+            // Keep the attempt pending so the next scheduled run verifies its reference before any retry.
+            pending += 1;
+            outcomes.push({ subscriptionId: addon.id, status: 'pending_reconciliation' });
+          } else {
+            await adminDb.from('additional_workspace_subscriptions').update({
+              status: 'past_due', auto_renew: false, last_payment_failed_at: new Date().toISOString(),
+            }).eq('id', addon.id);
+            await adminDb.from('organizations').update({ status: 'archived' }).eq('id', addon.workspace_organization_id);
+            failed += 1;
+            outcomes.push({ subscriptionId: addon.id, status: 'error_access_suspended' });
+          }
         }
       }
       return res.json({ ok: true, processed: (dueRows || []).length, succeeded, failed, pending, outcomes });
