@@ -4,6 +4,14 @@ create unique index if not exists contacts_id_organization_id_uidx
   on public.contacts (id, organization_id);
 create unique index if not exists marketing_campaigns_id_organization_id_uidx
   on public.marketing_campaigns (id, organization_id);
+
+-- The approval workflow needs a durable approved-but-not-yet-scheduled state.
+alter table public.marketing_campaigns
+  drop constraint if exists marketing_campaigns_status_check;
+alter table public.marketing_campaigns
+  add constraint marketing_campaigns_status_check
+  check (status in ('draft','pending_approval','approved','scheduled','active','paused','completed'));
+
 create table if not exists public.contact_channel_consents (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
