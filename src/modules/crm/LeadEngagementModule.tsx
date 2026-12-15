@@ -18,11 +18,48 @@ export const LeadEngagementModule: React.FC = () => {
   const [draftingAi, setDraftingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tone, setTone] = useState('Helpful and professional');
+  const [channelConsents, setChannelConsents] = useState<Record<string, 'opted_in' | 'opted_out' | 'pending'>>({});
+  const [consentLoading, setConsentLoading] = useState(false);
+  const [savingConsent, setSavingConsent] = useState<string | null>(null);
 
   const segments = useMemo(() => Array.from(new Set(contacts.flatMap((contact) => contact.tags || []))).sort(), [contacts]);
   const audience = contacts.filter((contact) => segment === 'all' || (contact.tags || []).includes(segment));
   const eligible = audience.filter((contact) => contact.consentStatus === 'opted_in' && channel === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email?.trim() || ''));
   const missing = audience.length - eligible.length;
+
+  useEffect(() => {
+    if (!activeOrgId || activeOrgId === 'all' || !hasPermission('marketing.write')) { setChannelConsents({}); return; }
+    let cancelled = false;
+    setConsentLoading(true);
+    apiRequest<Array<{contact_id:string;channel:string;consent_status:'opted_in'|'opted_out'|'pending'}>>('/api/engagement/channel-consent', {
+      headers: { 'X-Organization-Id': activeOrgId },
+    }).then((records) => {
+      if (cancelled) return;
+      const next: Record<string, 'opted_in' | 'opted_out' | 'pending'> = {};
+      (records || []).filter((item) => item.channel === channel).forEach((item) => { next[item.contact_id] = item.consent_status; });
+      setChannelConsents(next);
+    }).catch((err:any) => { if (!cancelled) setError(err?.message || 'Could not load channel consent records.'); })
+      .finally(() => { if (!cancelled) setConsentLoading(false); });
+    return () => { cancelled = true; };
+  }, [activeOrgId, channel, hasPermission]);
+
+  const saveConsent = async (contactId: string, consentStatus: 'opted_in' | 'opted_out' | 'pending') => {
+    if (!activeOrgId || activeOrgId === 'all') return;
+    setSavingConsent(contactId); setError(null);
+    try {
+      await apiRequest('/api/engagement/channel-consent', {
+        method: 'POST', headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({
+          organizationId: activeOrgId, contactId, channel, consentStatus,
+          consentSource: 'manual_crm_record',
+        }),
+      });
+      setChannelConsents((current) => ({ ...current, [contactId]: consentStatus }));
+      showToast('Channel consent record updated.');
+    } catch (err:any) { setError(err?.message || 'Could not update consent.'); }
+    finally { setSavingConsent(null); }
+  };
+
 
   const prepareDraft = async () => {
     if (!activeOrgId || activeOrgId === 'all') { setError('Select one project before asking Paddy AI to draft a message.'); return; }
@@ -81,6 +118,7 @@ export const LeadEngagementModule: React.FC = () => {
           audienceSegment: `${segment === 'all' ? 'All contacts' : segment} · ${eligible.length} currently eligible`,
           subjectOrTemplate: channel === 'email' ? (draft.split('\n')[0] || 'Email follow-up') : 'WhatsApp follow-up',
           bodyContent: draft,
+          contactIds: audience.map((contact) => contact.id),
         }),
       });
       await refreshWorkspace();
@@ -102,6 +140,20 @@ export const LeadEngagementModule: React.FC = () => {
       <StatCard label="Preliminary matches" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with a valid email' : 'WhatsApp-specific opt-in is not yet recorded'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4"/>}/>
       <StatCard label="Excluded" value={missing} detail={channel === 'whatsapp' ? 'Excluded until explicit WhatsApp opt-in is recorded' : 'Missing email or no recorded opt-in'} icon={<ShieldCheck className="w-4 h-4"/>}/>
     </div>
+
+    <section className="bg-white border border-[#e6ece8] rounded-xl p-5 mb-4">
+      <div className="flex items-center gap-2 mb-2"><h2 className="font-bold text-sm text-[#15221b]">Channel consent register</h2><HelpTip title="Channel consent">Record explicit permission separately for email and WhatsApp. A general CRM opt-in is not enough to qualify someone for a channel campaign. Keep evidence in your source records; this register stores the source and optional evidence reference.</HelpTip></div>
+      <p className="text-[11px] text-[#718078] mb-3">Showing contacts in the selected segment. Consent is tracked independently for {channel === 'email' ? 'email' : 'WhatsApp'}.</p>
+      {consentLoading ? <p className="text-xs text-[#718078] py-3">Loading consent records…</p> : audience.length === 0 ? <p className="text-xs text-[#718078] py-3">No contacts in this segment.</p> :
+        <div className="max-h-72 overflow-y-auto divide-y divide-[#eef2ef]">{audience.map((contact) => {
+          const status = channelConsents[contact.id] || 'pending';
+          const detail = channel === 'email' ? contact.email : (contact.phone || contact.email);
+          return <div key={contact.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+            <div className="min-w-0"><div className="text-xs font-semibold text-[#33453a] truncate">{contact.firstName} {contact.lastName}</div><div className="text-[10px] text-[#829087] truncate">{detail || 'No contact detail'}</div></div>
+            <div className="flex items-center gap-2"><select aria-label={'Consent for '+contact.firstName} value={status} onChange={e=>setChannelConsents(current=>({...current,[contact.id]:e.target.value as 'opted_in'|'opted_out'|'pending'}))} className="border border-[#dfe7e1] rounded-md p-1.5 text-[10px] bg-white"><option value="pending">Not recorded</option><option value="opted_in">Opted in</option><option value="opted_out">Opted out</option></select><button disabled={savingConsent===contact.id} onClick={()=>saveConsent(contact.id,status)} className="rounded-md border border-[#dfe7e1] px-2.5 py-1.5 text-[10px] font-semibold disabled:opacity-50">{savingConsent===contact.id?'Saving…':'Save'}</button></div>
+          </div>;
+        })}</div>}
+    </section>
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,.9fr)] gap-4">
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
         <div className="flex items-center gap-2 mb-4"><h2 className="font-bold text-sm text-[#15221b]">Build a message</h2><HelpTip title="Message brief">Choose who you want to reach, select a channel and tell Paddy AI what the communication should achieve.</HelpTip></div>
