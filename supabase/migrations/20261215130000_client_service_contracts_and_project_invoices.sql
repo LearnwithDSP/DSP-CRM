@@ -74,6 +74,8 @@ create policy "Tenant read client service contracts"
     is_dsp_internal_team()
     or has_org_permission(organization_id, 'billing.read')
     or has_org_permission(organization_id, 'finance.read')
+    or has_org_permission(organization_id, 'billing.write')
+    or has_org_permission(organization_id, 'finance.write')
     or is_org_owner_or_admin(organization_id)
   );
 
@@ -138,6 +140,8 @@ create policy "Tenant update contract invoices"
     )
   );
 
+revoke all on public.client_service_contracts from public, anon;
+revoke all on public.invoices from public, anon;
 grant select, insert, update on public.client_service_contracts to authenticated;
 grant select, insert, update on public.invoices to authenticated;
 
@@ -224,7 +228,7 @@ begin
     v_invoice_number, v_billing_cycle, 'open', v_contract.currency,
     v_contract.subtotal_minor, v_contract.tax_minor, v_contract.discount_minor,
     v_contract.total_minor, 0, v_period_start::timestamptz,
-    v_period_end::timestamptz, v_period_start, v_period_end,
+    ((v_period_end + 1)::timestamptz - interval '1 millisecond'), v_period_start, v_period_end,
     v_due_date::timestamptz, v_line_items,
     jsonb_build_object('source', 'client_service_contract', 'contractNumber', v_contract.contract_number,
       'issuedBy', p_actor_id)
