@@ -42,3 +42,9 @@ test('campaign scheduling is approval-gated and explicitly does not dispatch mes
   assert.match(route, /dispatchEnabled: false/);
   assert.match(route, /Provider dispatch is not enabled yet/);
 });
+
+test('schedule-time snapshot revalidation has narrowly scoped update privileges', async () => {
+  const migration = await readFile(new URL('../supabase/migrations/20261215000004_campaign_snapshot_revalidation_rls.sql', import.meta.url), 'utf8');
+  assert.match(migration, /for update[\s\S]*?has_org_permission\(organization_id, 'marketing\.write'\)/);
+  assert.match(migration, /grant update \(eligibility_status, exclusion_reason\)/);
+});
