@@ -25,7 +25,7 @@ import { registerMetaReportingRoutes, type MetaReportingOptions } from './server
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature } from './server/paystack.ts';
-import { calculateProjectBillingQuote } from './server/projectBilling.ts';
+import { calculateProjectBillingQuote, isValidDateOnly } from './server/projectBilling.ts';
 import {
   isPlatformAdminUser,
   isDspInternalTeamMember,
@@ -2894,7 +2894,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const title = String(body.title || '').trim();
       const startsOn = String(body.startsOn || '');
       const endsOn = body.endsOn ? String(body.endsOn) : null;
-      const dateOnly = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value + 'T00:00:00Z'));
+      const dateOnly = isValidDateOnly;
       if (title.length < 2 || title.length > 180) return res.status(400).json({ error: 'Contract title must be between 2 and 180 characters.' });
       if (!dateOnly(startsOn) || (endsOn && !dateOnly(endsOn)) || (endsOn && endsOn < startsOn)) {
         return res.status(400).json({ error: 'Provide valid contract start and end dates.' });
