@@ -140,3 +140,106 @@ create policy "Tenant update contract invoices"
 
 grant select, insert, update on public.client_service_contracts to authenticated;
 grant select, insert, update on public.invoices to authenticated;
+
+
+-- Atomically issue one invoice for the next contract period and advance the
+-- billing cursor. The unique contract-period index is a second idempotency guard.
+create or replace function public.issue_client_contract_invoice(
+  p_contract_id uuid,
+  p_organization_id uuid,
+  p_actor_id uuid
+) returns uuid
+language plpgsql
+set search_path = public, extensions
+as $$
+declare
+  v_contract public.client_service_contracts%rowtype;
+  v_period_start date;
+  v_next_period date;
+  v_period_end date;
+  v_due_date date;
+  v_invoice_id uuid;
+  v_invoice_number text;
+  v_billing_cycle text;
+  v_line_items jsonb;
+begin
+  select * into v_contract
+  from public.client_service_contracts
+  where id = p_contract_id and organization_id = p_organization_id
+  for update;
+
+  if not found then
+    raise exception 'Contract not found for this organization.';
+  end if;
+  if v_contract.status <> 'active' then
+    raise exception 'Only active contracts can generate invoices.';
+  end if;
+
+  v_period_start := coalesce(v_contract.next_invoice_on, v_contract.starts_on);
+  if v_period_start > current_date then
+    raise exception 'The next billing period has not started yet.';
+  end if;
+
+  v_billing_cycle := v_contract.billing_interval;
+  if v_billing_cycle = 'one_time' then
+    v_period_end := coalesce(v_contract.ends_on, v_period_start);
+    v_next_period := null;
+  else
+    v_next_period := case v_billing_cycle
+      when 'monthly' then (v_period_start + interval '1 month')::date
+      when 'quarterly' then (v_period_start + interval '3 months')::date
+      when 'annual' then (v_period_start + interval '1 year')::date
+    end;
+    v_period_end := v_next_period - 1;
+    if v_contract.ends_on is not null and v_period_end > v_contract.ends_on then
+      v_period_end := v_contract.ends_on;
+      v_next_period := null;
+    end if;
+  end if;
+
+  v_due_date := v_period_start + v_contract.payment_terms_days;
+  v_invoice_number := 'DSP-INV-' || to_char(current_date, 'YYYYMMDD') || '-' ||
+    upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
+
+  v_line_items := v_contract.line_items || jsonb_build_array(
+    jsonb_build_object(
+      'type', 'totals',
+      'subtotalMinor', v_contract.subtotal_minor,
+      'bulkDiscountMinor', v_contract.bulk_discount_minor,
+      'manualDiscountMinor', v_contract.manual_discount_minor,
+      'discountMinor', v_contract.discount_minor,
+      'taxPercent', v_contract.tax_percent,
+      'taxMinor', v_contract.tax_minor,
+      'totalMinor', v_contract.total_minor
+    )
+  );
+
+  insert into public.invoices (
+    organization_id, contract_id, project_id, invoice_number, billing_cycle,
+    status, currency, subtotal_minor, tax_minor, discount_minor, total_minor,
+    amount_paid_minor, period_start, period_end, contract_period_start,
+    contract_period_end, due_at, line_items, metadata
+  ) values (
+    v_contract.organization_id, v_contract.id, v_contract.project_id,
+    v_invoice_number, v_billing_cycle, 'open', v_contract.currency,
+    v_contract.subtotal_minor, v_contract.tax_minor, v_contract.discount_minor,
+    v_contract.total_minor, 0, v_period_start::timestamptz,
+    v_period_end::timestamptz, v_period_start, v_period_end,
+    v_due_date::timestamptz, v_line_items,
+    jsonb_build_object('source', 'client_service_contract', 'contractNumber', v_contract.contract_number,
+      'issuedBy', p_actor_id)
+  ) returning id into v_invoice_id;
+
+  update public.client_service_contracts
+  set next_invoice_on = v_next_period,
+      status = case when v_billing_cycle = 'one_time' or v_next_period is null then 'completed' else status end,
+      updated_by = p_actor_id,
+      updated_at = now()
+  where id = v_contract.id;
+
+  return v_invoice_id;
+end;
+$$;
+
+revoke all on function public.issue_client_contract_invoice(uuid, uuid, uuid) from public, anon;
+grant execute on function public.issue_client_contract_invoice(uuid, uuid, uuid) to authenticated, service_role;
