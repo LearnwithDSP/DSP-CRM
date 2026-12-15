@@ -35,6 +35,9 @@ export const BillingModule: React.FC = () => {
   const [additionalWorkspaceName, setAdditionalWorkspaceName] = useState('');
   const [creatingAdditionalWorkspace, setCreatingAdditionalWorkspace] = useState(false);
   const [automaticRenewalConsent, setAutomaticRenewalConsent] = useState(false);
+  const [additionalSubscriptions, setAdditionalSubscriptions] = useState<Array<any>>([]);
+  const [loadingAdditionalSubscriptions, setLoadingAdditionalSubscriptions] = useState(false);
+  const [cancellingSubscriptionId, setCancellingSubscriptionId] = useState<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('workspace_payment') !== 'paystack') return;
@@ -100,6 +103,31 @@ export const BillingModule: React.FC = () => {
     activeOrgId === 'all'
       ? organizations.find((o) => o.organizationType === 'client')?.id || organizations[0]?.id || 'org-dsp'
       : activeOrgId;
+
+  useEffect(() => {
+    if (!targetOrgId || targetOrgId === 'all') { setAdditionalSubscriptions([]); return; }
+    let live = true;
+    setLoadingAdditionalSubscriptions(true);
+    apiRequest<{ subscriptions: any[] }>('/api/billing/additional-workspaces', { headers: { 'X-Organization-Id': targetOrgId } })
+      .then((result) => { if (live) setAdditionalSubscriptions(result.subscriptions || []); })
+      .catch((err: any) => { if (live) showToast(err?.message || 'Unable to load additional workspace subscriptions.'); })
+      .finally(() => { if (live) setLoadingAdditionalSubscriptions(false); });
+    return () => { live = false; };
+  }, [targetOrgId, currentSection]);
+
+  const handleCancelWorkspaceRenewal = async (subscriptionId: string) => {
+    if (!window.confirm('Cancel automatic renewal for this workspace? It will remain accessible until the current paid period ends.')) return;
+    setCancellingSubscriptionId(subscriptionId);
+    try {
+      const result = await apiRequest<{ message: string }>('/api/billing/additional-workspaces/' + subscriptionId + '/cancel-renewal', {
+        method: 'POST', headers: { 'X-Organization-Id': targetOrgId }, body: JSON.stringify({ organizationId: targetOrgId }),
+      });
+      const refreshed = await apiRequest<{ subscriptions: any[] }>('/api/billing/additional-workspaces', { headers: { 'X-Organization-Id': targetOrgId } });
+      setAdditionalSubscriptions(refreshed.subscriptions || []);
+      showToast(result.message || 'Automatic renewal cancelled.');
+    } catch (err: any) { showToast(err?.message || 'Unable to cancel automatic renewal.'); }
+    finally { setCancellingSubscriptionId(null); }
+  };
 
   const clientOrgs = organizations.filter((o) => o.organizationType === 'client');
   const saasOrgs = clientOrgs.filter((o) => o.commercialModel === 'self_service');
@@ -319,7 +347,7 @@ export const BillingModule: React.FC = () => {
             <h3 className="mt-1 mb-1 text-[16px] font-bold text-[#15221b]">Add another business workspace</h3>
             <p className="m-0 max-w-2xl text-xs leading-5 text-[#718078]">Each additional workspace is managed independently and billed separately from your main DSP CRM subscription. Volume discounts, when configured, apply only to additional workspaces.</p>
           </div>
-          <span className="rounded-full bg-[#fff5df] px-3 py-1.5 text-[11px] font-bold text-[#8a5a10]">Monthly add-on · renewal automation pending</span>
+          <span className="rounded-full bg-[#fff5df] px-3 py-1.5 text-[11px] font-bold text-[#8a5a10]">Monthly add-on · automatic renewal available</span>
         </div>
         <form onSubmit={handleAddWorkspace} className="mt-4 flex flex-col gap-3">
           <label className="block flex-1 text-xs font-semibold text-[#52635a]">
@@ -339,7 +367,41 @@ export const BillingModule: React.FC = () => {
           </button>
           </div>
         </form>
-        <p className="mt-3 mb-0 text-[11px] leading-5 text-[#7b8980]">Payment is processed by DSP Academy through Paystack. The workspace remains unavailable until payment is independently verified. Automatic recurring renewals are not yet enabled; platform administrators must keep workspace pricing disabled until renewal automation is ready. Client payments and client invoices are not collected through this feature.</p>
+        <p className="mt-3 mb-0 text-[11px] leading-5 text-[#7b8980]">Payment is processed by DSP Academy through Paystack. The workspace remains unavailable until payment is independently verified. Automatic renewal is enabled only when Paystack confirms a reusable card authorization. Client payments and client invoices are not collected through this feature.</p>
+      </section>
+
+      <section className="rounded-[13px] border border-[#e6ece8] bg-white p-5 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.08em] text-[#16834b]"><CreditCard className="h-4 w-4"/> Subscription management</div>
+            <h3 className="mt-1 mb-1 text-[16px] font-bold text-[#15221b]">Your additional workspaces</h3>
+            <p className="m-0 max-w-2xl text-xs leading-5 text-[#718078]">Review renewal dates, billing status and saved card details. Cancelling renewal does not remove access before the paid period ends.</p>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] text-[#718078]" title="Only the primary account owner can manage workspace subscriptions."><ShieldCheck className="h-3.5 w-3.5"/> Owner-managed</span>
+        </div>
+        {loadingAdditionalSubscriptions ? <p className="mt-4 text-sm text-[#718078]">Loading subscriptions…</p> : additionalSubscriptions.length === 0 ? <div className="mt-4 rounded-lg border border-dashed border-[#dfe7e1] p-5 text-center text-xs text-[#718078]">No additional workspace subscriptions yet.</div> : <div className="mt-4 space-y-3">
+          {additionalSubscriptions.map((item) => {
+            const active = item.status === 'active' && item.auto_renew;
+            const cancelled = item.status === 'cancel_at_period_end' || item.status === 'cancelled';
+            const statusTone = active ? 'bg-[#eaf5ee] text-[#176b3e]' : cancelled ? 'bg-[#f1f3f2] text-[#65736a]' : 'bg-[#fff5df] text-[#8a5a10]';
+            return <div key={item.id} className="rounded-xl border border-[#e6ece8] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><div className="font-bold text-sm text-[#15221b]">{item.workspaceName}</div><div className="mt-1 text-[11px] text-[#718078]">Monthly workspace add-on · {item.currency} {(Number(item.net_unit_price_minor || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div></div>
+                <span className={'rounded-full px-2.5 py-1 text-[10px] font-bold ' + statusTone}>{String(item.status || 'unknown').replace(/_/g, ' ')}</span>
+              </div>
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-lg bg-[#f8faf8] p-3"><div className="text-[10px] uppercase tracking-wide text-[#87948c]">Paid through</div><div className="mt-1 text-xs font-semibold text-[#25382c]">{item.current_period_end ? new Date(item.current_period_end).toLocaleDateString() : 'Not active'}</div></div>
+                <div className="rounded-lg bg-[#f8faf8] p-3"><div className="text-[10px] uppercase tracking-wide text-[#87948c]">Next renewal</div><div className="mt-1 text-xs font-semibold text-[#25382c]">{item.auto_renew && item.next_billing_at ? new Date(item.next_billing_at).toLocaleDateString() : 'No automatic renewal'}</div></div>
+                <div className="rounded-lg bg-[#f8faf8] p-3"><div className="text-[10px] uppercase tracking-wide text-[#87948c]">Saved card</div><div className="mt-1 text-xs font-semibold text-[#25382c]">{item.paymentMethod?.status === 'active' && item.paymentMethod?.card_last4 ? (item.paymentMethod.card_brand || 'Card') + ' •••• ' + item.paymentMethod.card_last4 : 'No active reusable card'}</div></div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="m-0 text-[11px] text-[#718078]">{cancelled ? 'Automatic renewal is cancelled. Access remains until the paid-through date.' : item.auto_renew ? 'Automatic monthly renewal is enabled.' : 'Automatic renewal is not enabled for this workspace.'}</p>
+                {active && <button type="button" disabled={cancellingSubscriptionId === item.id} onClick={() => handleCancelWorkspaceRenewal(item.id)} className="rounded-lg border border-[#e8caca] px-3 py-2 text-xs font-bold text-[#a43d3d] hover:bg-[#fff7f7] disabled:opacity-60">{cancellingSubscriptionId === item.id ? 'Cancelling…' : 'Cancel renewal'}</button>}
+              </div>
+            </div>;
+          })}
+        </div>}
+        <p className="mt-3 mb-0 text-[11px] leading-5 text-[#7b8980]">Card replacement is not offered in this screen yet. A replacement flow must securely collect and verify a new reusable Paystack authorization without charging you twice. Contact support if your saved card needs to be replaced.</p>
       </section>
 
       {/* Configurable Plan Comparison & Upgrade Cards */}
