@@ -1440,11 +1440,10 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     return {
       id: a.id,
       organizationId: a.organization_id || null,
-      actorName: det.actorName || usersMap.get(a.actor_user_id)?.fullName || 'System',
+      actorName: usersMap.get(a.actor_user_id)?.fullName || 'System',
       action: a.action,
       entityType: a.entity_type,
-      entityId: a.entity_id || undefined,
-      details: det.message || JSON.stringify(det),
+      details: a.action,
       createdAt: a.created_at,
     };
   });

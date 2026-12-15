@@ -83,7 +83,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const openInboxCount = workspace?.inboxThreads.filter((t) => t.status === 'open').length || 0;
   const pendingApprovals = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
   const billingSummary = workspace?.billingSummary;
-  const showPlatformAdminLink = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+  const showPlatformAdminLink = Boolean(
+    (user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole) &&
+    activeOrganization?.organizationType === 'internal'
+  );
 
   const isEntitled = (moduleKey: string) => {
     if (activeOrgId === 'all') return true;

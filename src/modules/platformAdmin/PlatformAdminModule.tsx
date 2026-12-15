@@ -297,9 +297,9 @@ export const PlatformAdminModule: React.FC = () => {
               icon={<CreditCard className="w-4 h-4" />}
             />
             <StatCard
-              label="Active DSP projects"
+              label="Active customer workspaces"
               value={data.overview.activeProjects}
-              detail={`${data.overview.totalProjects} total projects tracked`}
+              detail={`${data.overview.totalProjects} paid and trial workspaces`}
               icon={<Briefcase className="w-4 h-4" />}
             />
             <StatCard
@@ -342,10 +342,10 @@ export const PlatformAdminModule: React.FC = () => {
               </div>
               <div className="mt-4 pt-3 border-t border-[#edf1ee] flex flex-wrap gap-2">
                 <button
-                  onClick={() => setActiveTab('projects')}
+                  onClick={() => setActiveTab('organizations')}
                   className="px-3 py-1.5 rounded-lg border border-[#e6ece8] bg-[#fafcfb] hover:bg-[#eaf5ee] text-xs font-semibold cursor-pointer"
                 >
-                  Manage DSP projects →
+                  View customer organisations →
                 </button>
                 {data.isPlatformAdmin && (
                   <button
@@ -752,7 +752,7 @@ export const PlatformAdminModule: React.FC = () => {
           <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-x-auto">
             <div className="px-4 py-3 border-b border-[#edf1ee] flex items-center justify-between">
               <h3 className="text-[14px] font-bold text-[#15221b] m-0">
-                Immutable platform & tenant audit log
+                Platform governance audit log
               </h3>
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16834b]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
