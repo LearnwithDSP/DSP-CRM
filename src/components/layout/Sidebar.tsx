@@ -301,7 +301,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                         <span className="w-[17px] flex items-center justify-center opacity-95 shrink-0">
                           {item.icon}
                         </span>
-                        <span className="truncate">{item.label}</span>\n                        {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
+                        <span className="truncate">{item.label}</span>
+                        {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
                         {item.badge !== undefined && (
                           <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[10px] font-extrabold tabular-nums">
                             {item.badge}
