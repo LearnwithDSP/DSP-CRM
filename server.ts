@@ -1025,6 +1025,109 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   // ---------------------------------------------------------------------------
+  // BUSINESS INTELLIGENCE: GOALS AND EXECUTION
+  // ---------------------------------------------------------------------------
+  app.get('/api/business-intelligence/goals', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'reports.read'))) return;
+      const { data, error } = await db
+        .from('business_goals')
+        .select('*, business_goal_actions(*)')
+        .eq('organization_id', orgId)
+        .order('due_on', { ascending: true, nullsFirst: false });
+      if (error) return res.status(400).json({ error: error.message });
+      res.json(data || []);
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/business-intelligence/goals', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const body = req.body || {};
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const target = Number(body.targetValue);
+      if (title.length < 2 || title.length > 180 || !Number.isFinite(target) || target === 0) {
+        return res.status(400).json({ error: 'Provide a goal title and a non-zero numeric target.' });
+      }
+      const { data, error } = await db.from('business_goals').insert({
+        organization_id: orgId,
+        title,
+        description: String(body.description || '').trim(),
+        metric_key: String(body.metricKey || 'custom'),
+        baseline_value: Number.isFinite(Number(body.baselineValue)) ? Number(body.baselineValue) : 0,
+        target_value: target,
+        current_value: Number.isFinite(Number(body.currentValue)) ? Number(body.currentValue) : 0,
+        unit: String(body.unit || 'count'),
+        starts_on: body.startsOn || null,
+        due_on: body.dueOn || null,
+        owner_id: isUuid(body.ownerId) ? body.ownerId : null,
+        created_by: req.user!.id,
+        status: 'active',
+      }).select('*, business_goal_actions(*)').single();
+      if (error || !data) return res.status(400).json({ error: error?.message || 'Could not create the goal.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_CREATED', entityType: 'business_goals', entityId: data.id, details: title,
+      });
+      res.status(201).json(data);
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/business-intelligence/goals/:goalId/actions', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.goalId)) return res.status(400).json({ error: 'Select a valid workspace and goal.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      if (title.length < 2 || title.length > 180) return res.status(400).json({ error: 'Action title must be between 2 and 180 characters.' });
+      const { data: goal } = await db.from('business_goals').select('id').eq('id', req.params.goalId).eq('organization_id', orgId).maybeSingle();
+      if (!goal) return res.status(404).json({ error: 'Business goal not found in this workspace.' });
+      const { data, error } = await db.from('business_goal_actions').insert({
+        organization_id: orgId, goal_id: goal.id, title,
+        description: String(req.body.description || '').trim(),
+        expected_outcome: String(req.body.expectedOutcome || '').trim(),
+        due_on: req.body.dueOn || null,
+        owner_id: isUuid(req.body.ownerId) ? req.body.ownerId : null,
+        created_by: req.user!.id,
+      }).select('*').single();
+      if (error || !data) return res.status(400).json({ error: error?.message || 'Could not create the action.' });
+      res.status(201).json(data);
+    } catch (err) { next(err); }
+  });
+
+  app.patch('/api/business-intelligence/goals/:goalId/actions/:actionId', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.goalId) || !isUuid(req.params.actionId)) return res.status(400).json({ error: 'Select a valid workspace and action.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (typeof req.body?.status === 'string' && ['planned','in_progress','blocked','completed','cancelled'].includes(req.body.status)) {
+        patch.status = req.body.status;
+        patch.completed_at = req.body.status === 'completed' ? new Date().toISOString() : null;
+      }
+      if (typeof req.body?.actualResult === 'string') patch.actual_result = req.body.actualResult.trim();
+      const { data, error } = await db.from('business_goal_actions').update(patch)
+        .eq('id', req.params.actionId).eq('goal_id', req.params.goalId).eq('organization_id', orgId)
+        .select('*').maybeSingle();
+      if (error) return res.status(400).json({ error: error.message });
+      if (!data) return res.status(404).json({ error: 'Goal action not found.' });
+      res.json(data);
+    } catch (err) { next(err); }
+  });
+
+  // ---------------------------------------------------------------------------
   // MARKETING, INBOX, CONTENT STUDIO, PAID ADS
   // ---------------------------------------------------------------------------
   app.post('/api/marketing/campaigns', requireAuth, async (req: AuthedRequest, res, next) => {
