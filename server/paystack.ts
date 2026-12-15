@@ -12,8 +12,17 @@ export interface PaystackTransaction {
   currency: string;
   status: string;
   gateway_response?: string;
-  customer?: { email?: string };
   metadata?: Record<string, unknown> | string | null;
+  id?: number | string;
+  authorization?: {
+    authorization_code?: string;
+    reusable?: boolean;
+    last4?: string;
+    card_type?: string;
+    bank?: string;
+    channel?: string;
+  };
+  customer?: { email?: string; customer_code?: string };
 }
 
 export interface InitializePaystackInput {
@@ -23,6 +32,7 @@ export interface InitializePaystackInput {
   reference: string;
   callback_url: string;
   metadata: Record<string, unknown>;
+  channels?: string[];
 }
 
 function requiredSecret(config: PaystackConfig): string {
@@ -65,6 +75,32 @@ export async function initializePaystackTransaction(
     throw new Error('Email, reference and callback URL are required.');
   }
   return paystackRequest(config, '/transaction/initialize', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export interface ChargePaystackAuthorizationInput {
+  email: string;
+  amount: number;
+  currency: string;
+  authorization_code: string;
+  reference: string;
+  metadata: Record<string, unknown>;
+  queue?: boolean;
+}
+
+export async function chargePaystackAuthorization(
+  config: PaystackConfig,
+  input: ChargePaystackAuthorizationInput
+): Promise<PaystackTransaction> {
+  if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
+    throw new Error('Recurring payment amount must be a positive integer in the currency subunit.');
+  }
+  if (!input.email || !input.authorization_code || !input.reference) {
+    throw new Error('Email, reusable authorization and reference are required.');
+  }
+  return paystackRequest(config, '/transaction/charge_authorization', {
     method: 'POST',
     body: JSON.stringify(input),
   });
