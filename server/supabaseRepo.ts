@@ -361,7 +361,6 @@ export async function canUserAccessOrganizationDb(
   orgId: string,
   isPlatformAdmin: boolean
 ): Promise<boolean> {
-  void isPlatformAdmin;
   if (!isUuid(orgId)) return false;
   const { data: targetOrg } = await supabase
     .from('organizations')
@@ -385,7 +384,7 @@ export async function canUserAccessOrganizationDb(
       .eq('client_organization_id', orgId).eq('staff_user_id', user.id)
       .eq('status', 'active').maybeSingle(),
   ]);
-  return Boolean(memRes.data || staffRes.data);
+  return isPlatformAdmin ? Boolean(memRes.data) : Boolean(memRes.data || staffRes.data);
 }
 
 export async function getUserPermissionsForOrgDb(
@@ -420,7 +419,7 @@ export async function getUserPermissionsForOrgDb(
   if (isPlatformAdmin) return [];
 
   const { data: staff } = await supabase
-    .from('agency_staff_assignments'
+    .from('agency_staff_assignments')
     .select('id')
     .eq('client_organization_id', orgId)
     .eq('staff_user_id', user.id)
