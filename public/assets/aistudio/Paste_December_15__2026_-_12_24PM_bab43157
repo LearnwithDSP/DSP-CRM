@@ -1,0 +1,840 @@
+# DSP SMART — TARGETED IMPLEMENTATION: CONTENT STUDIO WORKFLOW & BUSINESS INTELLIGENCE AI ERROR
+
+## CRITICAL INSTRUCTION
+
+You are continuing development of the existing DSP SMART — Growth Operating System application.
+
+This is an existing application, not a new project.
+
+Before making any changes, inspect the current codebase, understand the existing architecture, database schema, authentication, permissions, API integrations and existing implementations.
+
+You have exactly TWO assignments:
+
+1. Complete and improve the Content Studio planning, creative upload, approval, content calendar and scheduling workflow.
+2. Fix the Paddy AI analysis failure in Business Intelligence caused by the invalid OpenAI model configuration.
+
+Do not work on any other module or introduce unrelated features.
+
+---
+
+# PART 1 — PROJECT CONTEXT
+
+## 1. Application identity
+
+Application: DSP SMART — Growth Operating System.
+
+Repository: `https://github.com/LearnwithDSP/DSP-CRM`
+
+The application is a multi-organization business operating system designed to help businesses manage their growth, marketing, customers, operations and performance.
+
+The application already includes:
+
+- CRM and sales pipeline.
+- Lead engagement.
+- Marketing campaigns.
+- Content Studio.
+- Advertising.
+- Unified inbox.
+- Integrations.
+- DSP AI Brain.
+- Business Intelligence.
+- Finance and business management.
+- Organization/workspace management.
+- Platform administration.
+
+These modules already exist.
+
+Do not rebuild the application or replace its architecture.
+
+## 2. Existing technology stack
+
+The project uses:
+
+- React.
+- Vite.
+- TypeScript.
+- Tailwind CSS.
+- Node.js and Express.
+- Vercel serverless backend integration.
+- Supabase PostgreSQL.
+- Supabase authentication.
+- Supabase Row Level Security.
+- OpenAI API for AI functionality.
+- GitHub for version control.
+- Vercel for hosting.
+
+Use the existing architecture, libraries, conventions and database patterns.
+
+Do not introduce a separate backend or database.
+
+## 3. Important existing project requirements
+
+DSP SMART is a multi-tenant application.
+
+All new or modified data must respect the existing organization/workspace isolation architecture.
+
+Every relevant database operation must use the authenticated user's authorized organization context.
+
+Preserve existing authentication, permissions and RLS policies.
+
+Do not hardcode user IDs, organization IDs, API keys or other secrets.
+
+Do not expose OpenAI API keys in frontend code.
+
+Use the existing server-side API architecture for AI requests.
+
+## 4. Deployment restriction
+
+Do not deploy to Vercel automatically.
+
+Previous deployment activity encountered a Vercel deployment quota restriction.
+
+Make and verify the code changes locally or through the existing development workflow.
+
+Do not change production aliases, deployment settings or billing plans.
+
+---
+
+# PART 2 — ASSIGNMENT ONE: COMPLETE THE CONTENT STUDIO WORKFLOW
+
+## 1. Understand the intended Content Studio experience
+
+The Content Studio must function as a proper social media content planning and scheduling workspace, with capabilities comparable in workflow and usability to Buffer and Meta Business Suite Planner.
+
+However, DSP SMART has an additional intelligence layer:
+
+**Paddy AI should act as the user's content strategist, brainstorming partner and content planner.**
+
+Paddy AI should understand the business and help the user plan relevant content for different days, formats, platforms, tones and objectives.
+
+The user must retain control over the content and must not be forced to use AI-generated images or videos.
+
+The experience must be intuitive, clean, professional and easy to understand.
+
+## 2. Content planning with Paddy AI
+
+Implement or complete an AI-assisted content planning workflow.
+
+Paddy AI should be able to use available and authorized information about the business, including:
+
+- Business or brand name.
+- Business description.
+- Products and services.
+- Target audience.
+- Brand positioning.
+- Brand voice.
+- Brand tone.
+- Brand guidelines.
+- Existing brand information stored in the application.
+- Relevant information previously supplied by the user.
+- Campaign objectives.
+- Marketing goals.
+- Selected social media platforms.
+- User-provided instructions for the current content plan.
+
+First inspect the existing brand profile and business context architecture.
+
+Use existing information wherever available. Do not create duplicate brand profiles or unnecessary data structures.
+
+### Manual information input
+
+Allow users to provide additional instructions when creating a content plan.
+
+Examples:
+
+- Campaign theme.
+- Content objective.
+- Target audience.
+- Preferred tone.
+- Preferred writing style.
+- Products or services to promote.
+- Special offers.
+- Topics to avoid.
+- Important dates.
+- Preferred content formats.
+- Social media platforms.
+- Number of publishing days.
+- Specific instructions for Paddy AI.
+
+Paddy AI should combine existing business information with the instructions supplied for the current plan.
+
+### Brainstorming experience
+
+The user should be able to interact with Paddy AI before generating the final content plan.
+
+Paddy AI should be able to:
+
+1. Understand the campaign or content objective.
+2. Ask relevant clarifying questions when necessary.
+3. Suggest content themes.
+4. Suggest different content angles.
+5. Recommend suitable content formats.
+6. Suggest topics for selected publishing days.
+7. Generate a structured content plan.
+8. Allow the user to refine the plan before approval.
+
+Do not make brainstorming unnecessarily complicated.
+
+The interface should feel like working with a knowledgeable content strategist.
+
+## 3. Multi-day content calendar generation
+
+Allow the user to select the days or date range for which content should be planned.
+
+For example:
+
+- Monday.
+- Tuesday.
+- Wednesday.
+- Thursday.
+- Friday.
+- Saturday.
+- Sunday.
+
+The user should also be able to select specific dates or a date range where appropriate.
+
+Paddy AI should generate a structured content plan for the selected days.
+
+Each planned content item should contain:
+
+- Proposed publishing date.
+- Content topic.
+- Content objective.
+- Suggested content format.
+- Selected platform or platforms.
+- Suggested caption.
+- Relevant hashtags.
+- Suggested creative direction.
+- Optional call to action.
+- Suggested posting time, if appropriate.
+
+The generated content must reflect the selected brand voice, tone, campaign objective and user instructions.
+
+Avoid generating repetitive or generic posts.
+
+Each day should have a meaningful content purpose.
+
+For example, a weekly plan might contain:
+
+- Monday: Educational content.
+- Tuesday: Product or service spotlight.
+- Wednesday: Audience engagement.
+- Thursday: Authority-building content.
+- Friday: Promotional content.
+- Saturday: Community or storytelling content.
+- Sunday: Reflection or inspirational content.
+
+These are examples, not mandatory fixed categories. Paddy AI should determine the best content mix based on the brand and objective.
+
+## 4. Creative generation must be optional
+
+This requirement is extremely important.
+
+Paddy AI may generate creative images when the user requests AI-generated creatives.
+
+However, the user MUST be able to bypass AI image generation completely.
+
+A user must be able to upload their own creative assets and continue with content creation and scheduling.
+
+Support:
+
+- Image uploads.
+- Video uploads.
+- Existing media assets from the application's media library, if available.
+
+The workflow must not require an AI-generated image or video before a content item can be saved.
+
+### Required creative selection experience
+
+For every content item, provide a simple way to choose between:
+
+**Option A — Upload my own creative**
+
+The user can upload an image or video from their device.
+
+**Option B — Use an existing creative**
+
+If the application already has a media library, allow the user to select an existing asset.
+
+**Option C — Generate with Paddy AI**
+
+Allow the user to request an AI-generated image where the existing image-generation infrastructure supports it.
+
+The user must be able to continue without selecting Option C.
+
+### Important upload requirements
+
+- Support the existing application's Supabase Storage architecture.
+- Validate supported file types.
+- Validate file sizes.
+- Handle upload errors properly.
+- Store the asset securely.
+- Associate the uploaded asset with the correct organization and content item.
+- Preserve the uploaded media when the user saves a draft.
+- Allow users to preview their uploaded image or video.
+- Allow users to replace an uploaded asset.
+- Avoid orphaned storage files where possible.
+
+Do not require a public video URL when a user uploads a video file.
+
+Do not assume every social platform supports the same file types, dimensions or publishing methods. Apply appropriate platform-specific validation where necessary.
+
+## 5. Content approval workflow
+
+Generated content must not automatically become scheduled content.
+
+Implement the following workflow:
+
+**Step 1: Generate**
+
+Paddy AI generates content suggestions for the selected days.
+
+**Step 2: Review**
+
+The user reviews each proposed content item.
+
+**Step 3: Edit**
+
+The user can edit:
+
+- Topic.
+- Caption.
+- Hashtags.
+- Content format.
+- Platform selection.
+- Creative direction.
+- Uploaded media.
+- Publishing date.
+
+**Step 4: Approve**
+
+The user approves individual content items or approves the entire plan where appropriate.
+
+**Step 5: Add to Content Calendar**
+
+Approved items are saved into the content calendar.
+
+Unapproved items must not be treated as approved or scheduled.
+
+The user should be able to save a plan as a draft without approving it.
+
+## 6. Content calendar
+
+Create or complete a proper content calendar using the existing Content Studio architecture.
+
+The calendar should make it easy to understand what content is planned and when it will be published.
+
+Provide practical calendar views:
+
+- Monthly view.
+- Weekly view.
+- List view.
+
+Each calendar entry should display useful information:
+
+- Content title or topic.
+- Platform.
+- Creative thumbnail or video indicator.
+- Publishing date.
+- Scheduled time, where available.
+- Current status.
+
+Use clear status labels such as:
+
+- Draft.
+- Pending approval.
+- Approved.
+- Scheduled.
+- Publishing.
+- Published.
+- Failed.
+- Cancelled.
+
+Only use statuses that are supported by the actual workflow.
+
+Allow the user to open a calendar item and edit its details.
+
+Allow users to move content to another date where appropriate.
+
+Do not duplicate content when a calendar item is edited or moved.
+
+## 7. Scheduling workflow
+
+This is a core requirement.
+
+Once content has been approved and added to the calendar, the user must be able to schedule each content item individually.
+
+For every saved content item, allow the user to select:
+
+- Publishing date.
+- Publishing time.
+- Relevant social media platform or platforms.
+- Appropriate account, where connected accounts exist.
+
+The user must be able to change the date and time for every content item independently.
+
+A content plan for seven days must not force all seven posts to share one publishing time.
+
+Use the correct organization or user timezone.
+
+Do not silently interpret local publishing times as UTC.
+
+Store timestamps consistently and display them in the selected or configured timezone.
+
+### Scheduling controls
+
+Provide:
+
+- Schedule button.
+- Date selector.
+- Time selector.
+- Save schedule action.
+- Reschedule action.
+- Cancel schedule action.
+- Clear scheduled status when appropriate.
+
+Scheduling should be easy to understand without technical knowledge.
+
+### Scheduling engine
+
+Inspect the existing backend and database to determine whether a scheduling engine, queue, cron job or publishing worker already exists.
+
+Reuse the existing infrastructure.
+
+If the scheduling engine is incomplete, implement the minimum reliable scheduling mechanism necessary for this workflow.
+
+The system should:
+
+- Persist scheduled content.
+- Track the scheduled date and time.
+- Process due content through the existing server-side infrastructure.
+- Avoid duplicate publishing attempts.
+- Record publishing results.
+- Handle retries safely.
+- Record failures clearly.
+- Respect organization boundaries.
+- Maintain an audit trail where supported by the existing architecture.
+
+Use idempotency protections so that repeated queue processing does not accidentally publish the same content multiple times.
+
+### Important distinction: scheduling versus actual publishing
+
+Do not claim that a post has been published merely because it has been scheduled.
+
+Actual automatic publishing depends on connected and authorized social media accounts and their respective APIs.
+
+Inspect the existing Meta and other platform integrations.
+
+Where a platform's publishing API is already connected and supported, use the existing integration.
+
+Where an account is not connected or the platform does not support the required publishing operation, preserve the scheduled content and clearly indicate that publishing requires account connection or manual action.
+
+Do not fabricate successful publishing responses.
+
+Do not build fake publishing functionality.
+
+The calendar and scheduling workflow must still work for users who only want to prepare and organize their content.
+
+## 8. User experience requirements
+
+The Content Studio must feel like a professional content management product.
+
+The user should be able to understand the workflow immediately.
+
+Use a clear sequence:
+
+**Plan → Brainstorm → Generate → Review → Upload or Generate Creative → Approve → Calendar → Schedule**
+
+Avoid unnecessary screens and complicated navigation.
+
+Keep the interface consistent with the existing DSP SMART design system.
+
+Use clear labels, useful empty states, loading indicators, success messages and actionable error messages.
+
+Do not redesign the rest of DSP SMART.
+
+---
+
+# PART 3 — ASSIGNMENT TWO: FIX BUSINESS INTELLIGENCE PADDY AI
+
+## 1. Current problem
+
+The Business Intelligence section allows users to create goals.
+
+Goal creation and persistence are already working.
+
+This has been confirmed by the user.
+
+However, when the user attempts to run Paddy AI analysis, the system returns the following error:
+
+`Paddy AI · Decision support`
+
+`OpenAI API error (404): { "error": { "message": "The model 'gpt-6' does not exist or you do not have access to it.", "type": "invalid_request_error", "param": null, "code": "model_not_found" } }`
+
+The current description on the page is:
+
+"Run Paddy AI to interpret the selected project's CRM, finance, advertising, campaign and delivery evidence. Recommendations are generated on request, not assumed from empty metrics."
+
+The intended functionality is correct, but the AI analysis request fails.
+
+## 2. Investigate the actual OpenAI configuration
+
+Search the entire project for:
+
+- `gpt-6`
+- OpenAI model configuration.
+- Business Intelligence AI service.
+- Paddy AI decision-support service.
+- OpenAI API request handlers.
+- Environment variables controlling AI model selection.
+- Model fallback logic.
+- Any hardcoded model names.
+
+Determine exactly where `gpt-6` is being selected.
+
+Do not simply change text displayed on the frontend.
+
+The problem is an actual API model configuration error.
+
+## 3. Correct the invalid model selection
+
+The configured model `gpt-6` is not available to the API account being used, according to the returned error.
+
+Inspect the existing OpenAI integration and determine a valid model identifier that is supported by the application's API access.
+
+Use the existing OpenAI API key and server-side configuration.
+
+Do not invent a model name.
+
+Do not assume that the ChatGPT consumer model name is automatically a valid OpenAI API model identifier.
+
+If necessary, inspect the current official OpenAI API documentation and the available model configuration or model-listing mechanisms.
+
+The selected model must support the API operations and response format required by the existing Business Intelligence service.
+
+Implement a clean, centralized model configuration so that invalid model identifiers are not duplicated across different files.
+
+Where appropriate, make the model configurable through a server-side environment variable.
+
+Do not expose API credentials or private configuration to the frontend.
+
+## 4. Preserve the intended Business Intelligence functionality
+
+Do not remove or simplify the existing decision-support functionality.
+
+Paddy AI is expected to interpret the selected project's available evidence across:
+
+- CRM.
+- Finance.
+- Advertising.
+- Marketing campaigns.
+- Delivery and operational performance.
+- Business goals.
+
+Inspect the existing implementation and preserve its intended data retrieval and analysis logic.
+
+Paddy AI should:
+
+1. Receive the selected project or organization context.
+2. Retrieve the relevant authorized evidence.
+3. Understand the goals already created by the user.
+4. Analyze actual available metrics.
+5. Identify trends and performance gaps.
+6. Interpret progress against the selected goals.
+7. Identify risks and opportunities.
+8. Produce practical recommendations.
+9. Explain the reasoning behind its recommendations.
+10. Clearly identify missing data or insufficient evidence.
+
+Do not invent performance figures.
+
+Do not fabricate CRM, finance, advertising or campaign data.
+
+If metrics are empty, Paddy AI should explain that there is insufficient evidence rather than inventing recommendations based on nonexistent figures.
+
+If only some data sources are available, it should analyze those sources and clearly disclose the limitations.
+
+## 5. Error handling
+
+Improve the existing AI request handling only where necessary.
+
+Handle:
+
+- Invalid model identifiers.
+- OpenAI authentication failures.
+- Rate limits.
+- API timeouts.
+- Network errors.
+- Malformed responses.
+- Insufficient input data.
+
+The user should receive a useful error message.
+
+Do not expose raw API keys, sensitive request headers or internal secrets.
+
+For model-not-found errors, log useful server-side diagnostic information without leaking sensitive details.
+
+---
+
+# PART 4 — DATABASE AND SECURITY REQUIREMENTS
+
+Before making database changes, inspect the existing Supabase schema.
+
+Reuse existing tables and relationships wherever possible.
+
+For Content Studio, verify whether the current database already supports:
+
+- Content plans.
+- Individual content items.
+- Captions and hashtags.
+- Creative asset references.
+- Approval states.
+- Calendar dates.
+- Scheduled timestamps.
+- Publishing status.
+- Platform associations.
+- Organization ownership.
+
+Only add or alter tables and columns when the existing schema cannot support the required workflow.
+
+If migrations are necessary:
+
+1. Create versioned SQL migrations.
+2. Preserve existing records.
+3. Avoid destructive changes.
+4. Preserve existing RLS policies.
+5. Ensure organization isolation.
+6. Ensure users can only access authorized content and media.
+7. Ensure uploaded files are associated with the correct organization.
+
+Do not make unnecessary database changes for the Business Intelligence model error.
+
+A model configuration error should normally be corrected in the application configuration or backend service, not by restructuring the database.
+
+---
+
+# PART 5 — REQUIRED TESTING
+
+Do not stop after editing the interface.
+
+Test the actual workflows.
+
+## Content Studio tests
+
+### Test 1: AI content planning
+
+- Open Content Studio.
+- Select a brand or business.
+- Provide content planning instructions.
+- Select multiple publishing days.
+- Generate a content plan.
+- Confirm that Paddy AI uses available brand information.
+- Confirm that captions and hashtags are generated.
+- Confirm that the content items are relevant and not simply repetitive.
+
+### Test 2: User-uploaded image
+
+- Create a content item.
+- Upload an image from the device.
+- Do not generate an AI image.
+- Save the content.
+- Confirm that the image persists.
+- Confirm that the content can be edited.
+
+### Test 3: User-uploaded video
+
+- Create a content item.
+- Upload a supported video file.
+- Do not generate an AI video.
+- Save the content.
+- Confirm that the video persists.
+- Confirm that the content can be reopened.
+
+### Test 4: Approval workflow
+
+- Generate a content plan.
+- Edit a proposed caption.
+- Approve one content item.
+- Leave another item unapproved.
+- Confirm that approved and unapproved items retain their correct states.
+
+### Test 5: Calendar workflow
+
+- Move an approved content item into the calendar.
+- Confirm that it appears on the correct date.
+- Open the item.
+- Edit its content.
+- Confirm that changes persist.
+
+### Test 6: Individual scheduling
+
+- Schedule two separate content items.
+- Give them different dates and times.
+- Save both schedules.
+- Refresh the page.
+- Confirm that both schedules persist independently.
+
+### Test 7: Scheduling security
+
+- Confirm that a user cannot modify another organization's content.
+- Confirm that scheduled items are not duplicated by repeated processing.
+
+### Test 8: Publishing state
+
+- Confirm that scheduling does not falsely mark content as published.
+- Confirm that disconnected social accounts do not produce fabricated publishing success.
+
+## Business Intelligence tests
+
+### Test 9: Paddy AI model configuration
+
+- Run Business Intelligence analysis.
+- Confirm that the request no longer uses the invalid `gpt-6` identifier.
+- Confirm that the configured model is accepted by the API.
+- Confirm that Paddy AI returns a valid response.
+
+### Test 10: Goal analysis
+
+- Select an existing persisted business goal.
+- Run Paddy AI.
+- Confirm that the analysis references the selected goal.
+- Confirm that the output is based on actual available project evidence.
+
+### Test 11: Empty or incomplete data
+
+- Run analysis where some evidence sources are empty.
+- Confirm that Paddy AI identifies the missing evidence.
+- Confirm that it does not invent figures or results.
+
+### Test 12: Error handling
+
+- Verify that API failures produce understandable messages.
+- Confirm that sensitive information is not exposed.
+
+## General technical checks
+
+Run:
+
+- TypeScript checks.
+- Production build.
+- Relevant automated tests.
+- Database migration validation, if migrations were added.
+- Relevant API tests.
+
+Review the final code diff and remove any unrelated modifications.
+
+---
+
+# PART 6 — STRICT SCOPE RESTRICTIONS
+
+You are only authorized to work on:
+
+**A. Content Studio**
+- AI-assisted brainstorming.
+- Multi-day content planning.
+- Brand-aware content generation.
+- Caption and hashtag generation.
+- Optional AI creative generation.
+- User-uploaded image and video support.
+- Content review and approval.
+- Content calendar.
+- Individual content scheduling.
+- Existing publishing integration compatibility.
+
+**B. Business Intelligence**
+- Paddy AI model configuration.
+- OpenAI API model-not-found error.
+- Restoration of the existing AI decision-support analysis.
+
+Do not:
+
+- Redesign the entire application.
+- Modify the CRM.
+- Modify the sales pipeline.
+- Modify unrelated marketing modules.
+- Change authentication.
+- Change user roles or permissions.
+- Rebuild the AI Brain.
+- Introduce unrelated AI agents.
+- Change subscription or billing functionality.
+- Modify unrelated database tables.
+- Replace the existing OpenAI integration.
+- Add unnecessary third-party services.
+- Change the branding or overall application layout.
+- Deploy to Vercel automatically.
+- Make unrelated improvements.
+
+Do not use this task as an opportunity to expand the project beyond the two assigned problems.
+
+---
+
+# PART 7 — IMPLEMENTATION ORDER
+
+Follow this exact order:
+
+1. Inspect the current repository and understand the existing Content Studio.
+2. Inspect the existing Supabase schema and storage architecture.
+3. Identify which Content Studio capabilities already exist and which are incomplete.
+4. Implement the missing content planning, upload, approval, calendar and scheduling workflow.
+5. Inspect the Business Intelligence AI service and identify where `gpt-6` is configured.
+6. Correct the model configuration using a model identifier supported by the existing API account.
+7. Verify the Business Intelligence analysis request.
+8. Run the required tests.
+9. Review the final code changes for scope compliance.
+10. Produce the implementation report.
+
+Do not skip investigation and jump directly into coding.
+
+---
+
+# PART 8 — FINAL DELIVERY REPORT
+
+At completion, provide two separate reports.
+
+## A. Content Studio
+
+Report:
+
+- Existing capabilities discovered.
+- Missing capabilities implemented.
+- Files modified.
+- Database changes made, if any.
+- Whether image uploads work.
+- Whether video uploads work.
+- Whether AI content planning works.
+- Whether approvals work.
+- Whether calendar persistence works.
+- Whether individual scheduling works.
+- Whether automatic publishing is supported by the existing connected integrations.
+- Any remaining limitations.
+
+## B. Business Intelligence
+
+Report:
+
+- Exact source of the `gpt-6` error.
+- Correct model identifier selected.
+- How the model configuration is maintained.
+- Files modified.
+- Whether Paddy AI successfully completed an analysis request.
+- Whether existing business goals were included in the analysis.
+- Any remaining limitations.
+
+Distinguish clearly between tests actually executed and functionality that remains unverified.
+
+Do not claim successful publishing or production functionality without testing it.
+
+---
+
+# FINAL COMMAND
+
+Implement ONLY these two assignments:
+
+1. Make Content Studio a complete, intuitive AI-assisted content planning and scheduling workspace that supports both AI-generated creatives and user-uploaded images/videos, with review, approval, calendar and individual scheduling.
+2. Fix the Business Intelligence Paddy AI `gpt-6` model-not-found error and restore the existing AI decision-support functionality.
+
+Inspect the actual project before modifying anything.
+
+Preserve the existing architecture, data, security and working functionality.
+
+Do not undertake any other task.

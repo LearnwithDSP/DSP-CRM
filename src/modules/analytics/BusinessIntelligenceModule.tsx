@@ -33,9 +33,16 @@ export const BusinessIntelligenceModule: React.FC = () => {
   const [actionDrafts, setActionDrafts] = useState<Record<string, string>>({});
   const [progressDrafts, setProgressDrafts] = useState<Record<string, string>>({});
   const [aiAnalysis, setAiAnalysis] = useState('');
+  const [aiModelUsed, setAiModelUsed] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const canManageGoals = hasPermission('org.manage');
+
+  useEffect(() => {
+    setAiAnalysis('');
+    setAiModelUsed(null);
+    setAiError(null);
+  }, [activeOrgId]);
 
   useEffect(() => {
     if (!activeOrgId || activeOrgId === 'all' || !hasPermission('reports.read')) { setGoals([]); return; }
@@ -150,6 +157,7 @@ export const BusinessIntelligenceModule: React.FC = () => {
       });
       if (!result.responseText?.trim()) throw new Error('Paddy AI returned no analysis.');
       setAiAnalysis(result.responseText.trim());
+      setAiModelUsed(result.modelUsed || null);
       showToast('Paddy AI completed the project analysis.');
     } catch (error: any) { setAiError(error?.message || 'Paddy AI could not analyze this project.'); }
     finally { setAiLoading(false); }
@@ -209,8 +217,19 @@ export const BusinessIntelligenceModule: React.FC = () => {
         {bestSource ? <div className="flex gap-3 items-start py-2"><TrendingUp className="w-4 h-4 text-[#16834b] mt-0.5"/><div><strong className="text-xs text-[#15221b]">{bestSource[0]} is the largest recorded lead source</strong><p className="text-[11px] text-[#718078] mt-0.5">{bestSource[1]} opportunities are attributed to this source. Volume alone does not establish lead quality.</p></div></div> : <div className="flex gap-3 items-start py-2"><CircleAlert className="w-4 h-4 text-[#718078] mt-0.5"/><p className="text-[11px] text-[#718078]">No lead-source data is available yet for this workspace.</p></div>}
       </section>
       <section className="xl:col-span-2 rounded-xl border border-[#dcebe1] bg-[#f5faf6] p-5">
-        <div className="flex items-center gap-2 mb-2"><Sparkles className="w-4 h-4 text-[#16834b]"/><h2 className="text-sm font-bold text-[#15221b]">Paddy AI · Decision support</h2><HelpTip title="AI decision support">Recommendations should be generated from project data, cite the metrics behind each observation and clearly separate measured facts from hypotheses.</HelpTip></div>
-        {aiError && <p role="alert" className="text-xs text-[#b34848] mb-2">{aiError}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#16834b]"/><h2 className="text-sm font-bold text-[#15221b]">Paddy AI · Decision support</h2><HelpTip title="AI decision support">Recommendations should be generated from project data, cite the metrics behind each observation and clearly separate measured facts from hypotheses.</HelpTip></div>
+          {aiModelUsed && <span className="text-[11px] font-medium text-[#52635a]">Model: {aiModelUsed}</span>}
+        </div>
+        {aiError && (
+          <div role="alert" className="mb-3 rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[#a13636]">{aiError}</p>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={runPaddyAnalysis} disabled={aiLoading} className="text-[11px] font-semibold text-[#16834b] hover:underline">Retry</button>
+              <button type="button" onClick={() => setAiError(null)} className="text-[11px] text-[#718078] hover:underline">Dismiss</button>
+            </div>
+          </div>
+        )}
         {aiAnalysis ? <div className="prose prose-sm max-w-none text-xs leading-relaxed text-[#52635a] whitespace-pre-wrap">{aiAnalysis}</div> : <p className="text-xs leading-relaxed text-[#52635a]">Run Paddy AI to interpret the selected project's CRM, finance, advertising, campaign and delivery evidence. Recommendations are generated on request, not assumed from empty metrics.</p>}
         <div className="mt-3 flex flex-wrap gap-2"><StatusLabel label="CRM snapshot" tone="success"/><StatusLabel label="Finance snapshot" tone="success"/><StatusLabel label={aiAnalysis ? "AI analysis generated" : "AI analysis not yet run"} tone={aiAnalysis ? "success" : "neutral"}/></div>
       </section>

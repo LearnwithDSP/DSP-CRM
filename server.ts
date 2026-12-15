@@ -24,6 +24,12 @@ import { registerProviderConnectionRoutes } from './server/providerConnections.t
 import { registerCentralEmailRoutes } from './server/centralEmail.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
+import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
+import {
+  resolveOpenAiImageModelsConfig,
+  resolveOrchestratorTextModelConfig,
+  resolvePaddyTextModelConfig,
+} from './server/openaiConfig.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature, chargePaystackAuthorization } from './server/paystack.ts';
 import { encryptPaystackAuthorization, decryptPaystackAuthorization } from './server/paystackAuthorizationVault.ts';
@@ -485,6 +491,7 @@ export interface CreateApiAppOptions {
   whatsappWebhook?: { serviceDb?: SupabaseClient | null; verifyToken?: string; appSecret?: string };
   metaReporting?: Partial<MetaReportingOptions>;
   paddy?: Partial<PaddyRoutesOptions>;
+  contentStudio?: Partial<ContentStudioRoutesOptions>;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
@@ -556,20 +563,20 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // PUBLIC HEALTH & AUTH STATUS
   // ---------------------------------------------------------------------------
   app.get('/api/health', (_req, res) => {
+    const orchestratorCfg = resolveOrchestratorTextModelConfig();
+    const paddyCfg = resolvePaddyTextModelConfig();
+    const imageCfg = resolveOpenAiImageModelsConfig();
     res.json({
       status: 'ok',
       product: 'DSP SMART',
       supabaseConfigured: isSupabaseServerConfigured,
       aiProviders: {
         openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
-        openaiModel: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
-        openaiPaddyModel:
-          process.env.OPENAI_PADDY_MODEL?.trim() ||
-          process.env.OPENAI_MODEL?.trim() ||
-          'gpt-4o',
-        openaiImageModel: process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2.6-flare',
-        openaiImageProModel:
-          process.env.OPENAI_IMAGE_PRO_MODEL?.trim() || 'gpt-image-2.6-sunburst',
+        openaiModel: orchestratorCfg.model,
+        openaiPaddyModel: paddyCfg.model,
+        openaiImageModel: imageCfg.standardModel,
+        openaiImageProModel: imageCfg.proModel,
+        configuredModelWarning: Boolean(orchestratorCfg.warning || paddyCfg.warning),
       },
     });
   });
@@ -1552,59 +1559,6 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         message: msg,
         providerNotice: 'Saved to thread as pending_provider. Live external dispatch activates once provider webhook/token credentials are configured in Integrations.',
       });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.post('/api/content/posts', requireAuth, async (req: AuthedRequest, res, next) => {
-    try {
-      const db = req.dbClient;
-      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
-
-      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
-      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'content.write'))) return;
-
-      const gate = await checkMutationAllowedAndQuotaLive(db, orgId);
-      if (!gate.allowed) {
-        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
-      }
-
-      const { platform, format, title, caption, dayLabel } = req.body || {};
-      if (!title || !platform) return res.status(400).json({ error: 'Title and platform are required.' });
-
-      const scheduledFor = dayLabel && !Number.isNaN(Date.parse(String(dayLabel)))
-        ? new Date(String(dayLabel)).toISOString()
-        : null;
-
-      const { data: post, error } = await db
-        .from('content_posts')
-        .insert({
-          organization_id: orgId,
-          platform,
-          format: format || 'static',
-          title: String(title).trim(),
-          caption: String(caption || ''),
-          hashtags: [],
-          scheduled_for: scheduledFor,
-          status: 'awaiting_approval',
-          created_by: req.user!.id,
-        })
-        .select('*')
-        .single();
-      if (error || !post) return res.status(400).json({ error: error?.message || 'Failed to save content post.' });
-
-      await recordAuditLogDb(db, {
-        organizationId: orgId,
-        actorUserId: req.user!.id,
-        actorName: req.user!.fullName,
-        action: 'CONTENT_CREATED',
-        entityType: 'content_posts',
-        entityId: post.id,
-        details: `${post.platform} ${post.format}: ${post.title}`,
-      });
-      res.status(201).json(post);
     } catch (err) {
       next(err);
     }
@@ -4557,6 +4511,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: paddyServiceDb,
     requireAuth: options.paddy?.requireAuth ?? requireAuth,
     assertOrgAccess: options.paddy?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  const contentStudioDb =
+    options.contentStudio?.serviceDb !== undefined ? options.contentStudio.serviceDb : metaServiceDb;
+
+  registerContentStudioRoutes(app, {
+    ...options.contentStudio,
+    serviceDb: contentStudioDb,
+    requireAuth: options.contentStudio?.requireAuth ?? requireAuth,
+    assertOrgAccess: options.contentStudio?.assertOrgAccess ?? assertOrgAccess,
   });
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

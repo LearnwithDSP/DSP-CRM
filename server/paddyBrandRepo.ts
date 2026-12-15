@@ -44,6 +44,7 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
 export const ALLOWED_VIDEO_MIME_TYPES = new Set([
   'video/mp4',
   'video/quicktime',
+  'video/webm',
 ]);
 
 export function resolveTrustedActiveWorkspaceOrgId(
@@ -145,6 +146,16 @@ export function detectMagicMimeType(buffer: Buffer): string | null {
     const brand = buffer.subarray(8, 12).toString('ascii');
     if (brand === 'qt  ') return 'video/quicktime';
     return 'video/mp4';
+  }
+
+  // WebM / Matroska EBML header: 1A 45 DF A3
+  if (
+    buffer[0] === 0x1a &&
+    buffer[1] === 0x45 &&
+    buffer[2] === 0xdf &&
+    buffer[3] === 0xa3
+  ) {
+    return 'video/webm';
   }
 
   return null;
@@ -253,7 +264,7 @@ export function validateUploadedAssetBuffer(
   const magicMime = detectMagicMimeType(buffer);
   if (!magicMime) {
     throw new Error(
-      'Unsupported or unsafe file format. Allowed formats: PNG, JPEG, WebP images (up to 10MB) or MP4/MOV videos (up to 25MB).'
+      'Unsupported or unsafe file format. Allowed formats: PNG, JPEG, WebP images (up to 10MB) or MP4/MOV/WebM videos (up to 25MB).'
     );
   }
 
@@ -287,6 +298,7 @@ export function validateUploadedAssetBuffer(
     'image/webp': 'webp',
     'video/mp4': 'mp4',
     'video/quicktime': 'mov',
+    'video/webm': 'webm',
   };
 
   const dims = isImage ? extractImageDimensions(buffer, magicMime) : { width: null, height: null };

@@ -20,11 +20,16 @@ import {
   recordPaddyApprovalEventDb,
 } from './paddyArchitect.ts';
 import { normalizeEnvValue } from './dataStore.ts';
+import {
+  DEFAULT_OPENAI_IMAGE_MODEL,
+  DEFAULT_OPENAI_IMAGE_PRO_MODEL,
+  resolveOpenAiImageModelsConfig,
+} from './openaiConfig.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { recordAuditLogDb } from './supabaseRepo.ts';
 
-export const DEFAULT_IMAGE_MODEL = 'gpt-image-2.6-flare';
-export const DEFAULT_PRO_IMAGE_MODEL = 'gpt-image-2.6-sunburst';
+export const DEFAULT_IMAGE_MODEL = DEFAULT_OPENAI_IMAGE_MODEL;
+export const DEFAULT_PRO_IMAGE_MODEL = DEFAULT_OPENAI_IMAGE_PRO_MODEL;
 
 export interface OpenAiImageGenerator {
   generateImage(params: {
@@ -61,10 +66,7 @@ export function createOpenAiImageGenerator(
     throw err;
   }
 
-  const standardModel =
-    normalizeEnvValue(process.env.OPENAI_IMAGE_MODEL) || DEFAULT_IMAGE_MODEL;
-  const proModel =
-    normalizeEnvValue(process.env.OPENAI_IMAGE_PRO_MODEL) || DEFAULT_PRO_IMAGE_MODEL;
+  const { standardModel, proModel } = resolveOpenAiImageModelsConfig();
 
   return {
     async generateImage({ prompt, aspectRatio, qualityMode = 'standard', referenceImages = [] }) {

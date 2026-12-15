@@ -16,6 +16,11 @@ import type {
 } from '../src/types/dspSmart.ts';
 import { getBrandProfileDb, listBrandAssetsDb, UUID_REGEX } from './paddyBrandRepo.ts';
 import { normalizeEnvValue } from './dataStore.ts';
+import {
+  callOpenAiChatWithFallback,
+  DEFAULT_PADDY_TEXT_MODEL,
+  resolvePaddyTextModelConfig,
+} from './openaiConfig.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { recordAuditLogDb } from './supabaseRepo.ts';
 import {
@@ -23,14 +28,10 @@ import {
   determineCreativePortfolioTarget,
 } from './paddyAndromedaEngine.ts';
 
-export const DEFAULT_PADDY_TEXT_MODEL = 'gpt-4o';
+export { DEFAULT_PADDY_TEXT_MODEL };
 
 export function resolvePaddyTextModel(): string {
-  return (
-    normalizeEnvValue(process.env.OPENAI_PADDY_MODEL) ||
-    normalizeEnvValue(process.env.OPENAI_MODEL) ||
-    DEFAULT_PADDY_TEXT_MODEL
-  );
+  return resolvePaddyTextModelConfig().model;
 }
 
 export const ASPECT_RATIO_DIMENSIONS: Record<'1:1' | '4:5' | '9:16' | '1.91:1', string> = {
@@ -76,55 +77,45 @@ export function createOpenAiTextClient(
     err.status = 503;
     throw err;
   }
-  const model = resolvePaddyTextModel();
+  const modelConfig = resolvePaddyTextModelConfig();
 
   return {
     async generateJson({ systemInstruction, prompt }) {
-      const response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${resolvedKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: systemInstruction },
-            { role: 'user', content: prompt },
-          ],
-          response_format: { type: 'json_object' },
-          temperature: 0.25,
-        }),
-        signal: AbortSignal.timeout(45_000),
+      const { json, modelUsed } = await callOpenAiChatWithFallback({
+        apiKey: resolvedKey,
+        modelCandidates: modelConfig.candidates,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: prompt },
+        ],
+        responseFormat: { type: 'json_object' },
+        temperature: 0.25,
+        timeoutMs: 45_000,
+        fetchImpl,
       });
 
-      if (!response.ok) {
-        let errMessage = `OpenAI Chat Completions request failed (${response.status}).`;
-        try {
-          const errJson: any = await response.json();
-          if (errJson?.error?.message) errMessage = errJson.error.message;
-        } catch {
-          // ignore non-JSON error body
-        }
-        const err: any = new Error(errMessage);
-        err.status = response.status >= 400 && response.status < 600 ? response.status : 502;
-        throw err;
-      }
-
-      const json: any = await response.json();
       const text = String(json?.choices?.[0]?.message?.content ?? '').trim();
       if (!text) {
-        throw new Error('Paddy received an empty response from OpenAI.');
+        const emptyErr: any = new Error('Paddy received an empty response from OpenAI.');
+        emptyErr.status = 502;
+        throw emptyErr;
       }
       const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      const parsed = JSON.parse(cleaned);
+      let parsed: any;
+      try {
+        parsed = JSON.parse(cleaned);
+      } catch {
+        const parseErr: any = new Error('Paddy received invalid JSON from OpenAI.');
+        parseErr.status = 502;
+        throw parseErr;
+      }
       const usage = json?.usage || {};
       const promptTokens = Number(usage.prompt_tokens || 0);
       const completionTokens = Number(usage.completion_tokens || 0);
       const totalTokens = Number(usage.total_tokens || promptTokens + completionTokens);
       return {
         data: parsed,
-        modelUsed: json?.model || model,
+        modelUsed,
         promptTokens,
         completionTokens,
         totalTokens,

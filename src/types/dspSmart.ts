@@ -192,17 +192,99 @@ export interface InboxThread {
   messages: InboxMessage[];
 }
 
+export type ContentPostStatus =
+  | 'draft'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'scheduled'
+  | 'publishing'
+  | 'published'
+  | 'manual_required'
+  | 'failed'
+  | 'cancelled';
+
+export type ContentCreativeSource = 'none' | 'uploaded' | 'library' | 'ai_generated';
+
 export interface ContentPost {
   id: string;
   organizationId: string;
   organizationName: string;
+  contentPlanId?: string | null;
   platform: 'instagram' | 'facebook' | 'linkedin' | 'tiktok' | 'youtube' | 'x' | 'threads' | 'pinterest';
   format: 'static' | 'carousel' | 'video' | 'short' | 'story' | 'article';
   title: string;
+  topic?: string;
+  objective?: string;
   caption: string;
   hashtags: string[];
+  creativeDirection?: string;
+  ctaText?: string;
+  targetDate?: string | null;
+  suggestedTime?: string | null;
+  timezone?: string;
+  scheduledFor?: string | null;
   dayLabel: string;
-  status: 'draft' | 'awaiting_approval' | 'approved' | 'scheduled' | 'published' | 'manual_required';
+  status: ContentPostStatus;
+  creativeSource?: ContentCreativeSource;
+  mediaAssetId?: string | null;
+  mediaUrls?: string[];
+  mediaMimeType?: string | null;
+  mediaKind?: 'image' | 'video' | null;
+  mediaFileName?: string | null;
+  targetAccountId?: string | null;
+  targetAccountLabel?: string | null;
+  externalPostId?: string | null;
+  publishedAt?: string | null;
+  cancelledAt?: string | null;
+  publishAttempts?: number;
+  lastPublishError?: string | null;
+  publishStatusDetail?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ContentPlan {
+  id: string;
+  organizationId: string;
+  title: string;
+  campaignTheme: string;
+  objective: string;
+  targetAudience: string;
+  tone: string;
+  style: string;
+  productsServices: string;
+  promotionsOffers: string;
+  topicsToAvoid: string;
+  platforms: Array<ContentPost['platform']>;
+  formats: Array<ContentPost['format']>;
+  startDate: string;
+  endDate: string;
+  daysOfWeek: string[];
+  timezone: string;
+  clarifyingAnswers?: Record<string, string>;
+  brainstormNotes?: ContentBrainstormResult | null;
+  status: 'draft' | 'active' | 'archived';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContentBrainstormResult {
+  summary: string;
+  brandGroundingUsed: string[];
+  clarifyingQuestions: Array<{ id: string; question: string; placeholder?: string }>;
+  contentPillars: Array<{ name: string; angle: string; sampleTopics: string[] }>;
+  recommendedPostingCadence: string;
+  modelUsed?: string;
+}
+
+export interface SocialChannelTarget {
+  id: string;
+  platform: 'facebook' | 'instagram';
+  label: string;
+  username?: string | null;
+  pageId: string;
+  instagramBusinessAccountId?: string | null;
+  canPublishDirectly: boolean;
 }
 
 export interface AdCampaign {

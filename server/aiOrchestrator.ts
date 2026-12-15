@@ -4,6 +4,11 @@ import {
   isUuid,
   recordAuditLogDb,
 } from './supabaseRepo.ts';
+import { normalizeEnvValue } from './dataStore.ts';
+import {
+  callOpenAiChatWithFallback,
+  resolveOrchestratorTextModelConfig,
+} from './openaiConfig.ts';
 import type { AiExecutionLog, Organization, UserProfile } from '../src/types/dspSmart.ts';
 
 export const AI_AGENTS = [
@@ -33,6 +38,8 @@ export interface AiOrchestrationInput {
   agentKey: string;
   prompt: string;
   conversationId?: string | null;
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
 }
 
 export interface AiOrchestrationResult {
@@ -91,7 +98,7 @@ async function loadOrganizationContextSnapshot(supabase: SupabaseClient | null, 
     };
   }
 
-  const [oppsRes, campRes, adsRes, progRes, tasksRes, finRes, knowledgeRes, propsRes] = await Promise.all([
+  const [oppsRes, campRes, adsRes, progRes, tasksRes, finRes, knowledgeRes, propsRes, goalsRes] = await Promise.all([
     supabase.from('opportunities').select('title, stage_name, lead_score, next_action, estimated_value_minor').eq('organization_id', org.id).limit(12),
     supabase.from('marketing_campaigns').select('name, channel, status, sent_count, delivered_count, replies_or_clicks').eq('organization_id', org.id).limit(10),
     supabase.from('ad_campaigns').select('campaign_name, platform, reported_spend_minor, daily_budget_minor, tracked_conversions, status').eq('organization_id', org.id).limit(10),
@@ -100,6 +107,7 @@ async function loadOrganizationContextSnapshot(supabase: SupabaseClient | null, 
     supabase.from('finance_transactions').select('transaction_type, amount_minor, currency, status').eq('organization_id', org.id).eq('status', 'verified'),
     supabase.from('ai_knowledge_documents').select('title, doc_type, content').eq('organization_id', org.id).limit(6),
     supabase.from('publisher_properties').select('domain_or_bundle, market_country, supported_formats').eq('eligibility', 'eligible').limit(10),
+    supabase.from('business_goals').select('title, target_value, current_value, unit, due_on, status, business_goal_actions(title, status)').eq('organization_id', org.id).limit(12),
   ]);
 
   const verifiedRevenueMajor =
@@ -120,7 +128,7 @@ async function loadOrganizationContextSnapshot(supabase: SupabaseClient | null, 
       nextAction: o.next_action,
       estimatedValue: Number(o.estimated_value_minor || 0) / 100,
     })),
-    marketingCampaigns: oppsRes ? (campRes.data || []) : [],
+    marketingCampaigns: campRes.data || [],
     adCampaigns: (adsRes.data || []).map((a: any) => ({
       name: a.campaign_name,
       platform: a.platform,
@@ -139,6 +147,7 @@ async function loadOrganizationContextSnapshot(supabase: SupabaseClient | null, 
     })),
     pendingApprovalsAndTasks: tasksRes.data || [],
     verifiedRevenueMajor,
+    businessGoals: !goalsRes.error ? goalsRes.data || [] : [],
     knowledgeDocs: (knowledgeRes.data || []).map((k: any) => ({
       title: k.title,
       type: k.doc_type,
@@ -280,6 +289,14 @@ function getToolDefinitions(scope: 'platform' | 'organization') {
         parameters: { type: 'object', properties: {} },
       },
     },
+    {
+      type: 'function' as const,
+      function: {
+        name: 'get_business_goals',
+        description: 'Fetch active business goals and execution actions recorded for the workspace.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
   ];
 }
 
@@ -361,6 +378,16 @@ async function executeReadTool(
         .eq('status', 'pending');
       return { result: data || [], summary: `Found ${(data || []).length} pending task/approval item(s)` };
     }
+    if (toolName === 'get_business_goals') {
+      const { data, error } = await supabase
+        .from('business_goals')
+        .select('title, target_value, current_value, unit, due_on, status, business_goal_actions(title, status)')
+        .eq('organization_id', org.id);
+      if (error && isMissingTableError(error)) {
+        return { result: [], summary: 'Business goals table unavailable' };
+      }
+      return { result: data || [], summary: `Read ${(data || []).length} business goal(s)` };
+    }
   }
 
   return { result: { note: 'Unknown tool' }, summary: `${toolName}: ignored` };
@@ -381,12 +408,14 @@ export async function runAiOrchestrator(input: AiOrchestrationInput): Promise<Ai
     throw err;
   }
 
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  const openaiKey = normalizeEnvValue(input.apiKey ?? process.env.OPENAI_API_KEY);
 
   if (!openaiKey) {
-    throw new Error(
+    const err: any = new Error(
       'OPENAI_API_KEY is not configured on the server. Add OPENAI_API_KEY in environment variables to enable the DSP SMART GPT AI Brain.'
     );
+    err.status = 503;
+    throw err;
   }
 
   const agentInfo = AI_AGENTS.find((a) => a.key === agentKey) || AI_AGENTS[0];
@@ -463,7 +492,9 @@ STRICT RULES:
     toolDescription?: string;
   } = { analysis: '', recommendedActions: [], proposesHighImpactTool: false };
 
-  let modelUsed = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+  const modelConfig = resolveOrchestratorTextModelConfig();
+  let modelUsed = modelConfig.model;
+  let activeModelCandidates = [...modelConfig.candidates];
   let promptTokens = 0;
   let completionTokens = 0;
   let totalTokens = 0;
@@ -482,34 +513,25 @@ STRICT RULES:
 
   for (let round = 0; round < 3; round++) {
     const isFinalRound = round === 2;
-    const bodyPayload: Record<string, any> = {
-      model: modelUsed,
+    const callRes = await callOpenAiChatWithFallback({
+      apiKey: openaiKey,
+      modelCandidates: activeModelCandidates,
       messages,
+      tools: !isFinalRound ? tools : undefined,
+      toolChoice: !isFinalRound ? 'auto' : undefined,
+      responseFormat: isFinalRound ? { type: 'json_object' } : undefined,
       temperature: 0.2,
-    };
-    if (!isFinalRound) {
-      bodyPayload.tools = tools;
-      bodyPayload.tool_choice = 'auto';
-    } else {
-      bodyPayload.response_format = { type: 'json_object' };
-    }
-
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${openaiKey}`,
-      },
-      body: JSON.stringify(bodyPayload),
+      timeoutMs: 45_000,
+      fetchImpl: input.fetchImpl,
     });
 
-    if (!res.ok) {
-      const errBody = await res.text();
-      throw new Error(`OpenAI API error (${res.status}): ${errBody}`);
-    }
+    const json: any = callRes.json;
+    modelUsed = callRes.modelUsed;
+    activeModelCandidates = [
+      modelUsed,
+      ...activeModelCandidates.filter((m) => m !== modelUsed),
+    ];
 
-    const json: any = await res.json();
-    if (json.model) modelUsed = json.model;
     if (json.usage) {
       promptTokens += Number(json.usage.prompt_tokens || 0);
       completionTokens += Number(json.usage.completion_tokens || 0);
@@ -518,7 +540,9 @@ STRICT RULES:
 
     const choiceMsg = json.choices?.[0]?.message;
     if (!choiceMsg) {
-      throw new Error('OpenAI returned an empty response.');
+      const emptyErr: any = new Error('OpenAI returned an empty response.');
+      emptyErr.status = 502;
+      throw emptyErr;
     }
 
     if (Array.isArray(choiceMsg.tool_calls) && choiceMsg.tool_calls.length > 0 && !isFinalRound) {

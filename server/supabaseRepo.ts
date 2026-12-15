@@ -5,6 +5,7 @@ import {
   DEFAULT_PLATFORM_SETTINGS,
   ROLE_PERMISSIONS,
 } from './dataStore.ts';
+import { resolveOrchestratorTextModelConfig } from './openaiConfig.ts';
 import type {
   AdCampaign,
   AdFormatKey,
@@ -629,7 +630,7 @@ export async function runSystemDiagnosticsDb(
   ];
 
   const openaiConfigured = Boolean(process.env.OPENAI_API_KEY?.trim());
-  const openaiModel = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+  const openaiModel = resolveOrchestratorTextModelConfig().model;
 
   if (!supabase) {
     return {
@@ -905,13 +906,42 @@ export async function fetchWorkspaceDataDb(
     id: p.id,
     organizationId: p.organization_id,
     organizationName: orgNames.get(p.organization_id) || 'Workspace',
+    contentPlanId: p.content_plan_id || null,
     platform: p.platform,
     format: p.format,
     title: p.title,
+    topic: p.topic || '',
+    objective: p.objective || '',
     caption: p.caption || '',
     hashtags: Array.isArray(p.hashtags) ? p.hashtags : [],
-    dayLabel: p.scheduled_for ? String(p.scheduled_for).slice(0, 10) : String(p.created_at || '').slice(0, 10),
+    creativeDirection: p.creative_direction || '',
+    ctaText: p.cta_text || '',
+    targetDate: p.target_date ? String(p.target_date).slice(0, 10) : null,
+    suggestedTime: p.suggested_time || null,
+    timezone: p.timezone || 'UTC',
+    scheduledFor: p.scheduled_for || null,
+    dayLabel: p.target_date
+      ? String(p.target_date).slice(0, 10)
+      : p.scheduled_for
+      ? String(p.scheduled_for).slice(0, 10)
+      : String(p.created_at || '').slice(0, 10),
     status: p.status,
+    creativeSource: p.creative_source || (p.media_asset_id ? 'uploaded' : 'none'),
+    mediaAssetId: p.media_asset_id || null,
+    mediaUrls: Array.isArray(p.media_urls) ? p.media_urls : p.media_asset_id ? [`/api/content/media/${p.media_asset_id}/file`] : [],
+    mediaMimeType: p.media_mime_type || null,
+    mediaKind: p.media_kind || null,
+    mediaFileName: p.media_file_name || null,
+    targetAccountId: p.target_account_id || null,
+    targetAccountLabel: p.target_account_label || null,
+    externalPostId: p.external_post_id || null,
+    publishedAt: p.published_at || null,
+    cancelledAt: p.cancelled_at || null,
+    publishAttempts: Number(p.publish_attempts || 0),
+    lastPublishError: p.last_publish_error || null,
+    publishStatusDetail: p.publish_status_detail || null,
+    createdAt: p.created_at || undefined,
+    updatedAt: p.updated_at || p.created_at || undefined,
   }));
 
   const adCampaigns: AdCampaign[] = (adsRes.data || []).map((a: any) => ({
