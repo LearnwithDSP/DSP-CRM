@@ -286,9 +286,9 @@ export const PlatformAdminModule: React.FC = () => {
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <StatCard
-              label="Client organizations"
+              label="Customer accounts"
               value={data.overview.clientOrganizations}
-              detail={`${data.overview.totalOrganizations} total incl. internal & publisher`}
+              detail={`${data.overview.totalOrganizations} first-level accounts`}
               icon={<Building2 className="w-4 h-4" />}
             />
             <StatCard

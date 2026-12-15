@@ -1180,7 +1180,6 @@ export async function fetchWorkspaceDataDb(
   });
 
   const auditLogs: AuditLogEntry[] = (auditRes.data || []).map((a: any) => {
-    const det = a.details && typeof a.details === 'object' ? a.details : {};
     return {
       id: a.id,
       organizationId: a.organization_id || null,
