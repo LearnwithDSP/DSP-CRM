@@ -863,6 +863,7 @@ export interface AuditLogEntry {
 }
 
 export type NavSectionKey =
+  | 'contracts'
   | 'dashboard'
   | 'clients'
   | 'crm'
