@@ -1238,7 +1238,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
       const { name, channel, audienceSegment, subjectOrTemplate, bodyContent, contactIds } = req.body || {};
-      if (!name || !channel) return res.status(400).json({ error: 'Campaign name and channel are required.' });
+      if (!name || !['email','whatsapp'].includes(channel)) return res.status(400).json({ error: 'Campaign name and a supported channel (email or WhatsApp) are required.' });
 
       const { data: campaign, error } = await db
         .from('marketing_campaigns')
@@ -1294,7 +1294,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         });
         if (snapshots.length) {
           const { error: snapshotError } = await db.from('marketing_campaign_recipient_snapshots').insert(snapshots);
-          if (snapshotError) return res.status(400).json({ error: snapshotError.message });
+          if (snapshotError) {
+            await db.from('marketing_campaigns').delete().eq('id', campaign.id).eq('organization_id', orgId);
+            return res.status(400).json({ error: snapshotError.message });
+          }
           recipientSnapshotSummary = {
             total: snapshots.length,
             eligible: snapshots.filter((row: any) => row.eligibility_status === 'eligible').length,
