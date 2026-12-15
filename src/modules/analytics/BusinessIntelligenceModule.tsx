@@ -30,6 +30,7 @@ export const BusinessIntelligenceModule: React.FC = () => {
   const [goalDue, setGoalDue] = useState('');
   const [savingGoal, setSavingGoal] = useState(false);
   const [actionDrafts, setActionDrafts] = useState<Record<string, string>>({});
+  const [progressDrafts, setProgressDrafts] = useState<Record<string, string>>({});
   const canManageGoals = hasPermission('org.manage');
 
   useEffect(() => {
@@ -58,6 +59,22 @@ export const BusinessIntelligenceModule: React.FC = () => {
       showToast('Business goal created.');
     } catch (error: any) { setGoalsError(error?.message || 'Could not create the goal.'); }
     finally { setSavingGoal(false); }
+  };
+
+  const updateGoalProgress = async (goal: BusinessGoal) => {
+    if (!activeOrgId || activeOrgId === 'all') return;
+    const raw = progressDrafts[goal.id] ?? String(goal.current_value);
+    const currentValue = Number(raw);
+    if (!Number.isFinite(currentValue)) { setGoalsError('Enter a valid progress value.'); return; }
+    try {
+      const updated = await apiRequest<BusinessGoal>('/api/business-intelligence/goals/' + goal.id, {
+        method: 'PATCH', headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({ organizationId: activeOrgId, currentValue }),
+      });
+      setGoals((items) => items.map((item) => item.id === goal.id ? updated : item));
+      setProgressDrafts((items) => ({ ...items, [goal.id]: String(updated.current_value) }));
+      showToast('Goal progress updated.');
+    } catch (error: any) { setGoalsError(error?.message || 'Could not update goal progress.'); }
   };
 
   const addGoalAction = async (goalId: string) => {
@@ -118,7 +135,8 @@ export const BusinessIntelligenceModule: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-sm font-bold text-[#15221b]">{goal.title}</h3>{goal.description && <p className="text-[11px] text-[#718078] mt-1">{goal.description}</p>}</div><StatusLabel label={goal.status.replace('_',' ')} tone={goal.status==='completed'?'success':goal.status==='at_risk'?'warning':'neutral'}/></div>
         <div className="flex justify-between text-[11px] text-[#647168] mt-4 mb-1"><span>Progress</span><strong className="tabular-nums">{goal.current_value} / {goal.target_value} {goal.unit}</strong></div>
         <div className="h-2 rounded-full bg-[#edf2ee] overflow-hidden"><div className="h-full rounded-full bg-[#16834b]" style={{width:progress+'%'}}/></div>
-        <div className="flex justify-between text-[10px] text-[#829087] mt-1"><span>{progress.toFixed(0)}% complete</span><span>{goal.due_on ? 'Due '+new Date(goal.due_on+'T00:00:00').toLocaleDateString() : 'No due date'}</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#829087] mt-1"><span>{progress.toFixed(0)}% complete</span><span>{goal.due_on ? 'Due '+new Date(goal.due_on+'T00:00:00').toLocaleDateString() : 'No due date'}</span></div>
+        {canManageGoals && <div className="flex items-center gap-2 mt-3"><label className="text-[10px] text-[#718078]">Update actual</label><input type="number" step="any" aria-label={'Current progress for '+goal.title} value={progressDrafts[goal.id] ?? String(goal.current_value)} onChange={e=>setProgressDrafts(items=>({...items,[goal.id]:e.target.value}))} className="w-28 border border-[#dfe7e1] rounded-md px-2 py-1.5 text-xs"/><button onClick={()=>updateGoalProgress(goal)} className="rounded-md border border-[#dfe7e1] px-2.5 py-1.5 text-[10px] font-semibold">Save progress</button></div>}
         <div className="mt-4 pt-3 border-t border-[#eef2ef]"><div className="text-[11px] font-bold text-[#52635a] mb-2">Execution actions ({(goal.business_goal_actions||[]).length})</div>
           {(goal.business_goal_actions||[]).map((action)=><div key={action.id} className="flex items-center justify-between gap-2 py-1.5"><span className="text-xs text-[#52635a]">{action.title}</span>{canManageGoals ? <select aria-label={'Update '+action.title} value={action.status} onChange={e=>updateGoalAction(goal.id,action.id,e.target.value as BusinessGoalAction['status'])} className="text-[10px] border border-[#e6ece8] rounded-md p-1.5 bg-white"><option value="planned">Planned</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select> : <StatusLabel label={action.status.replace('_',' ')}/>}</div>)}
           {canManageGoals && <div className="flex gap-2 mt-2"><input value={actionDrafts[goal.id]||''} onChange={e=>setActionDrafts(current=>({...current,[goal.id]:e.target.value}))} placeholder="Add an execution action…" className="min-w-0 flex-1 border border-[#dfe7e1] rounded-lg p-2 text-xs"/><button onClick={()=>addGoalAction(goal.id)} disabled={!(actionDrafts[goal.id]||'').trim()} className="rounded-lg border border-[#dfe7e1] px-3 text-xs font-semibold disabled:opacity-40">Add</button></div>}
