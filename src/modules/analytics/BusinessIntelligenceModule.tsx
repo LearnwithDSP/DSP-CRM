@@ -1,12 +1,87 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Target, Users, TrendingUp, Wallet, CheckCircle2, Clock3, Sparkles, ArrowUpRight, CircleAlert } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { formatMoneyMinor } from '../../services/apiClient';
 
+type BusinessGoalAction = {
+  id: string; title: string; description: string; expected_outcome: string;
+  actual_result: string; status: 'planned' | 'in_progress' | 'blocked' | 'completed' | 'cancelled';
+  due_on: string | null;
+};
+type BusinessGoal = {
+  id: string; title: string; description: string; metric_key: string;
+  baseline_value: number; target_value: number; current_value: number; unit: string;
+  due_on: string | null; status: string; business_goal_actions: BusinessGoalAction[];
+};
+
 export const BusinessIntelligenceModule: React.FC = () => {
-  const { workspace, activeOrganization, activeOrgId, setCurrentSection } = useApp();
+  const { workspace, activeOrganization, activeOrgId, setCurrentSection, hasPermission, showToast } = useApp();
+  const [goals, setGoals] = useState<BusinessGoal[]>([]);
+  const [goalsLoading, setGoalsLoading] = useState(false);
+  const [goalsError, setGoalsError] = useState<string | null>(null);
+  const [showGoalForm, setShowGoalForm] = useState(false);
+  const [goalTitle, setGoalTitle] = useState('');
+  const [goalDescription, setGoalDescription] = useState('');
+  const [goalTarget, setGoalTarget] = useState('');
+  const [goalUnit, setGoalUnit] = useState('count');
+  const [goalDue, setGoalDue] = useState('');
+  const [savingGoal, setSavingGoal] = useState(false);
+  const [actionDrafts, setActionDrafts] = useState<Record<string, string>>({});
+  const canManageGoals = hasPermission('org.manage');
+
+  useEffect(() => {
+    if (!activeOrgId || activeOrgId === 'all' || !hasPermission('reports.read')) { setGoals([]); return; }
+    let cancelled = false;
+    setGoalsLoading(true);
+    setGoalsError(null);
+    apiRequest<BusinessGoal[]>('/api/business-intelligence/goals', { headers: { 'X-Organization-Id': activeOrgId } })
+      .then((items) => { if (!cancelled) setGoals(items || []); })
+      .catch((error: any) => { if (!cancelled) setGoalsError(error?.message || 'Could not load business goals.'); })
+      .finally(() => { if (!cancelled) setGoalsLoading(false); });
+    return () => { cancelled = true; };
+  }, [activeOrgId, hasPermission]);
+
+  const createGoal = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeOrgId || activeOrgId === 'all') return;
+    setSavingGoal(true); setGoalsError(null);
+    try {
+      const created = await apiRequest<BusinessGoal>('/api/business-intelligence/goals', {
+        method: 'POST', headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({ organizationId: activeOrgId, title: goalTitle, description: goalDescription, targetValue: Number(goalTarget), unit: goalUnit, dueOn: goalDue || null }),
+      });
+      setGoals((current) => [...current, created]);
+      setGoalTitle(''); setGoalDescription(''); setGoalTarget(''); setGoalDue(''); setGoalUnit('count'); setShowGoalForm(false);
+      showToast('Business goal created.');
+    } catch (error: any) { setGoalsError(error?.message || 'Could not create the goal.'); }
+    finally { setSavingGoal(false); }
+  };
+
+  const addGoalAction = async (goalId: string) => {
+    const title = (actionDrafts[goalId] || '').trim();
+    if (!title || !activeOrgId || activeOrgId === 'all') return;
+    try {
+      const action = await apiRequest<BusinessGoalAction>(`/api/business-intelligence/goals/${goalId}/actions`, {
+        method: 'POST', headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({ organizationId: activeOrgId, title }),
+      });
+      setGoals((current) => current.map((goal) => goal.id === goalId ? { ...goal, business_goal_actions: [...(goal.business_goal_actions || []), action] } : goal));
+      setActionDrafts((current) => ({ ...current, [goalId]: '' }));
+    } catch (error: any) { setGoalsError(error?.message || 'Could not add this action.'); }
+  };
+
+  const updateGoalAction = async (goalId: string, actionId: string, status: BusinessGoalAction['status']) => {
+    if (!activeOrgId || activeOrgId === 'all') return;
+    try {
+      const updated = await apiRequest<BusinessGoalAction>(`/api/business-intelligence/goals/${goalId}/actions/${actionId}`, {
+        method: 'PATCH', headers: { 'X-Organization-Id': activeOrgId }, body: JSON.stringify({ organizationId: activeOrgId, status }),
+      });
+      setGoals((current) => current.map((goal) => goal.id === goalId ? { ...goal, business_goal_actions: goal.business_goal_actions.map((item) => item.id === actionId ? updated : item) } : goal));
+    } catch (error: any) { setGoalsError(error?.message || 'Could not update this action.'); }
+  };
   const opportunities = workspace?.opportunities || [];
   const tasks = workspace?.tasksAndApprovals || [];
   const campaigns = workspace?.campaigns || [];
@@ -24,6 +99,32 @@ export const BusinessIntelligenceModule: React.FC = () => {
   return <div>
     <PageHeader eyebrow={`Business performance · ${activeOrgId==='all'?'Agency overview':activeOrganization?.name||'Project'}`} title="Business intelligence" subtitle="Understand performance, execution and the next decisions that move your business forward."
       actions={<button onClick={()=>setCurrentSection('reports')} className="rounded-lg border border-[#e2e9e4] bg-white px-3 py-2 text-xs font-semibold text-[#33453a]">Detailed reports <ArrowUpRight className="inline w-3.5 h-3.5 ml-1"/></button>}/>
+    <section className="bg-white border border-[#e6ece8] rounded-xl p-5 mb-4">
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div><div className="flex items-center gap-2"><h2 className="text-sm font-bold text-[#15221b]">Business goals & execution</h2><HelpTip title="Goals and execution">Set measurable targets for this project, break them into accountable actions and track progress against actual results. Goal management is restricted to workspace administrators.</HelpTip></div><p className="text-[11px] text-[#718078] mt-1">Track the outcomes that matter, then turn strategy into assigned work.</p></div>
+        {canManageGoals && <button onClick={()=>setShowGoalForm((value)=>!value)} className="shrink-0 rounded-lg bg-[#16834b] px-3 py-2 text-xs font-bold text-white">{showGoalForm ? 'Close' : 'New goal'}</button>}
+      </div>
+      {showGoalForm && <form onSubmit={createGoal} className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-lg bg-[#f7faf8] border border-[#e6ece8] p-4 mb-4">
+        <label className="text-xs font-semibold text-[#52635a] md:col-span-2">Goal title<input required minLength={2} maxLength={180} value={goalTitle} onChange={e=>setGoalTitle(e.target.value)} placeholder="e.g. Generate 150 qualified leads" className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 bg-white text-sm font-normal"/></label>
+        <label className="text-xs font-semibold text-[#52635a]">Target value<input required type="number" step="any" value={goalTarget} onChange={e=>setGoalTarget(e.target.value)} placeholder="150" className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 bg-white text-sm font-normal"/></label>
+        <label className="text-xs font-semibold text-[#52635a]">Unit<select value={goalUnit} onChange={e=>setGoalUnit(e.target.value)} className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 bg-white text-sm font-normal"><option value="count">Count</option><option value="NGN">NGN</option><option value="USD">USD</option><option value="percent">Percent</option><option value="customers">Customers</option><option value="leads">Leads</option></select></label>
+        <label className="text-xs font-semibold text-[#52635a]">Target date<input type="date" value={goalDue} onChange={e=>setGoalDue(e.target.value)} className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 bg-white text-sm font-normal"/></label>
+        <label className="text-xs font-semibold text-[#52635a] md:col-span-2">Description<textarea rows={2} value={goalDescription} onChange={e=>setGoalDescription(e.target.value)} placeholder="Why this goal matters and what success means." className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 bg-white text-sm font-normal"/></label>
+        <div className="md:col-span-2 flex justify-end"><button disabled={savingGoal} className="rounded-lg bg-[#16834b] disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white">{savingGoal ? 'Saving…' : 'Create goal'}</button></div>
+      </form>}
+      {goalsError && <p role="alert" className="text-xs text-[#b34848] mb-3">{goalsError}</p>}
+      {goalsLoading ? <p className="text-xs text-[#718078] py-4">Loading project goals…</p> : goals.length === 0 ? <div className="rounded-lg border border-dashed border-[#dfe7e1] p-5 text-center"><p className="text-xs font-semibold text-[#52635a]">No business goals have been set for this project.</p><p className="text-[11px] text-[#829087] mt-1">{canManageGoals ? 'Create the first measurable goal to start tracking execution.' : 'A workspace administrator can create and assign goals here.'}</p></div> :
+      <div className="space-y-3">{goals.map((goal) => { const progress = goal.target_value !== 0 ? Math.max(0, Math.min(100, goal.current_value / goal.target_value * 100)) : 0; return <div key={goal.id} className="rounded-lg border border-[#e6ece8] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-sm font-bold text-[#15221b]">{goal.title}</h3>{goal.description && <p className="text-[11px] text-[#718078] mt-1">{goal.description}</p>}</div><StatusLabel label={goal.status.replace('_',' ')} tone={goal.status==='completed'?'success':goal.status==='at_risk'?'warning':'neutral'}/></div>
+        <div className="flex justify-between text-[11px] text-[#647168] mt-4 mb-1"><span>Progress</span><strong className="tabular-nums">{goal.current_value} / {goal.target_value} {goal.unit}</strong></div>
+        <div className="h-2 rounded-full bg-[#edf2ee] overflow-hidden"><div className="h-full rounded-full bg-[#16834b]" style={{width:progress+'%'}}/></div>
+        <div className="flex justify-between text-[10px] text-[#829087] mt-1"><span>{progress.toFixed(0)}% complete</span><span>{goal.due_on ? 'Due '+new Date(goal.due_on+'T00:00:00').toLocaleDateString() : 'No due date'}</span></div>
+        <div className="mt-4 pt-3 border-t border-[#eef2ef]"><div className="text-[11px] font-bold text-[#52635a] mb-2">Execution actions ({(goal.business_goal_actions||[]).length})</div>
+          {(goal.business_goal_actions||[]).map((action)=><div key={action.id} className="flex items-center justify-between gap-2 py-1.5"><span className="text-xs text-[#52635a]">{action.title}</span>{canManageGoals ? <select aria-label={'Update '+action.title} value={action.status} onChange={e=>updateGoalAction(goal.id,action.id,e.target.value as BusinessGoalAction['status'])} className="text-[10px] border border-[#e6ece8] rounded-md p-1.5 bg-white"><option value="planned">Planned</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select> : <StatusLabel label={action.status.replace('_',' ')}/>}</div>)}
+          {canManageGoals && <div className="flex gap-2 mt-2"><input value={actionDrafts[goal.id]||''} onChange={e=>setActionDrafts(current=>({...current,[goal.id]:e.target.value}))} placeholder="Add an execution action…" className="min-w-0 flex-1 border border-[#dfe7e1] rounded-lg p-2 text-xs"/><button onClick={()=>addGoalAction(goal.id)} disabled={!(actionDrafts[goal.id]||'').trim()} className="rounded-lg border border-[#dfe7e1] px-3 text-xs font-semibold disabled:opacity-40">Add</button></div>}
+        </div>
+      </div>;})}</div>}
+    </section>
     <div className="flex items-center gap-2 text-xs text-[#718078] mb-4">Live workspace snapshot <HelpTip title="Live workspace snapshot">These measures are calculated from data currently loaded for the selected workspace. Missing integrations are not treated as zero-performance evidence.</HelpTip><StatusLabel label="Connected data" tone="success"/></div>
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5">
       <StatCard label="Total leads & opportunities" value={opportunities.length} detail={`${open.length} currently open`} icon={<Users className="w-4 h-4"/>}/>
