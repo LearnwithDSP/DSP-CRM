@@ -3802,6 +3802,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
       const pmId = isUuid(projectManagerUserId) ? projectManagerUserId : req.user!.id;
       const orgUuid = isUuid(organizationId) ? organizationId : null;
+      if (!orgUuid) return res.status(400).json({ error: 'Create projects inside a workspace you belong to.' });
+      if (!(await assertOrgAccess(req, res, orgUuid, 'org.manage'))) return;
       const projectCode = `DSP-${Math.floor(300 + Math.random() * 699)}-${Date.now().toString().slice(-3)}`;
 
       const { data: project, error } = await db
@@ -3861,6 +3863,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const { data: project } = await db.from('dsp_projects').select('*').eq('id', req.params.id).maybeSingle();
       if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+      if (!project.organization_id || !(await assertOrgAccess(req, res, project.organization_id, 'org.manage'))) return;
 
       const { status, expenditureNaira, budgetNaira, notes } = req.body || {};
       const updates: Record<string, any> = {};
@@ -3905,6 +3908,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const { data: project } = await db.from('dsp_projects').select('*').eq('id', req.params.id).maybeSingle();
       if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+      if (!project.organization_id || !(await assertOrgAccess(req, res, project.organization_id, 'org.manage'))) return;
 
       const { title, milestoneName, dueDate, priority, isMilestone } = req.body || {};
       if (!title) return res.status(400).json({ error: 'Task title is required.' });
@@ -3944,6 +3948,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     try {
       const db = req.dbClient;
       if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: project } = await db.from('dsp_projects').select('id,organization_id').eq('id', req.params.id).maybeSingle();
+      if (!project || !project.organization_id) return res.status(404).json({ error: 'DSP project not found.' });
+      if (!(await assertOrgAccess(req, res, project.organization_id, 'org.manage'))) return;
 
       const { status } = req.body || {};
       if (!['todo', 'in_progress', 'review', 'completed', 'blocked'].includes(status)) {
