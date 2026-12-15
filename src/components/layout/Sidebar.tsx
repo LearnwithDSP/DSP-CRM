@@ -13,6 +13,8 @@ import {
   Users,
   CreditCard,
   BarChart3,
+  BrainCircuit,
+  MessageCircle,
   Settings,
   GraduationCap,
   Database,
@@ -26,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import type { NavSectionKey } from '../../types/dspSmart';
+import { HelpTip } from '../ui/HelpTip';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -36,6 +39,8 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   dashboard: 'Command centre',
   clients: 'Client workspaces',
   crm: 'CRM & pipeline',
+  engagement: 'Lead engagement',
+  intelligence: 'Business intelligence',
   marketing: 'Marketing campaigns',
   content: 'Content studio',
   ads: 'Advertising',
@@ -84,6 +89,34 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     return activeOrganization.entitledModules.includes(moduleKey);
   };
 
+  const sectionHelp: Partial<Record<NavSectionKey, string>> = {
+    dashboard: 'Your high-level workspace overview, priorities and recent activity.',
+    clients: 'Manage client workspaces and their account-level information.',
+    crm: 'Manage contacts, lead records, opportunities and sales pipeline stages.',
+    engagement: 'Prepare and review email and WhatsApp follow-up campaigns for lead segments.',
+    marketing: 'Plan and monitor marketing campaigns across your connected channels.',
+    content: 'Create, review, approve and schedule project content.',
+    ads: 'Manage advertising campaigns, budgets and performance.',
+    inbox: 'View and respond to customer conversations from connected channels.',
+    intelligence: 'Connect business goals to performance, delivery and evidence-based decisions.',
+    ai: 'Work with Paddy AI across supported project workflows.',
+    automation: 'Build and monitor rules that automate repeatable work.',
+    finance: 'Review project financial activity, transactions and balances.',
+    reports: 'Explore detailed performance and attribution reports.',
+    integrations: 'Connect external platforms and manage their permissions.',
+    settings: 'Configure workspace preferences, users and project settings.',
+    programmatic: 'Plan and monitor programmatic media buying campaigns.',
+    publishers: 'Manage publisher partners, properties and verification.',
+    inventory: 'Review available ad placements and inventory.',
+    supply: 'Manage exchanges, supply partners and delivery connections.',
+    students: 'Track learner records, coaching and education delivery.',
+    imports: 'Bring existing records into the workspace and review import jobs.',
+    team: 'Manage team responsibilities, pending tasks and approvals.',
+    billing: 'Review subscription plans, invoices and billing status.',
+    upgrade: 'Review available plan options and restore restricted workspace access.',
+    platform_admin: 'Manage platform-level operations, organizations and governance.',
+  };
+
   const navGroups: {
     title: string;
     items: {
@@ -111,6 +144,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       title: 'Growth engine',
       items: [
         { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: isEntitled('crm') },
+        { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: isEntitled('crm') },
         { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: isEntitled('marketing') },
         { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: isEntitled('content') },
         { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: isEntitled('ads') },
@@ -170,6 +204,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         },
         { key: 'billing', label: 'Plans & billing', icon: <CreditCard className="w-4 h-4" /> },
         { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: isEntitled('finance') },
+        { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: isEntitled('reports') },
         { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: isEntitled('reports') },
         { key: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
       ],
@@ -267,6 +302,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                           {item.icon}
                         </span>
                         <span className="truncate">{item.label}</span>
+                        {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
                         {item.badge !== undefined && (
                           <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[10px] font-extrabold tabular-nums">
                             {item.badge}

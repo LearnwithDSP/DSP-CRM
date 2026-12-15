@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+const consentMigration = new URL('../supabase/migrations/20261215000003_channel_consent_and_campaign_snapshots.sql', import.meta.url);
+const goalsMigration = new URL('../supabase/migrations/20261215000002_business_goals_and_actions.sql', import.meta.url);
+const serverFile = new URL('../server.ts', import.meta.url);
+
+test('channel consent migration enforces explicit channel choices and evidence-ready records', async () => {
+  const sql = await readFile(consentMigration, 'utf8');
+  assert.match(sql, /channel text not null check \(channel in \('email','whatsapp'\)\)/);
+  assert.match(sql, /consent_status text not null check \(consent_status in \('opted_in','opted_out','pending'\)\)/);
+  assert.match(sql, /unique \(organization_id, contact_id, channel\)/);
+  assert.match(sql, /foreign key \(contact_id, organization_id\)\s+references public\.contacts\(id, organization_id\)/);
+  assert.match(sql, /alter table public\.contact_channel_consents enable row level security/);
+  assert.match(sql, /has_org_permission\(organization_id, 'marketing\.write'\)/);
+});
+
+test('campaign recipient snapshots cannot reference another organization’s campaign or contact', async () => {
+  const sql = await readFile(consentMigration, 'utf8');
+  assert.match(sql, /foreign key \(campaign_id, organization_id\)\s+references public\.marketing_campaigns\(id, organization_id\)/);
+  assert.match(sql, /foreign key \(contact_id, organization_id\)\s+references public\.contacts\(id, organization_id\)/);
+  assert.match(sql, /eligibility_status text not null check/);
+  assert.match(sql, /alter table public\.marketing_campaign_recipient_snapshots enable row level security/);
+  assert.match(sql, /check \(status in \('draft','pending_approval','approved','scheduled','active','paused','completed'\)\)/);
+});
+
+test('goal action updates preserve the parent goal tenant boundary', async () => {
+  const sql = await readFile(goalsMigration, 'utf8');
+  assert.match(sql, /foreign key \(goal_id, organization_id\)\s+references public\.business_goals\(id, organization_id\)/);
+  assert.match(sql, /create policy business_goal_actions_org_update[\s\S]*?with check \([\s\S]*?g\.organization_id = business_goal_actions\.organization_id/);
+});
+
+test('campaign scheduling is approval-gated and explicitly does not dispatch messages', async () => {
+  const source = await readFile(serverFile, 'utf8');
+  const start = source.indexOf("app.post('/api/marketing/campaigns/:id/schedule'");
+  assert.notEqual(start, -1, 'schedule route exists');
+  const route = source.slice(start, start + 9000);
+  assert.match(route, /campaign\.status !== 'approved'/);
+  assert.match(route, /consent_status', 'opted_in'/);
+  assert.match(route, /email_suppressions/);
+  assert.match(route, /dispatchEnabled: false/);
+  assert.match(route, /Provider dispatch is not enabled yet/);
+});

@@ -159,7 +159,7 @@ export interface MarketingCampaign {
   organizationId: string;
   name: string;
   channel: 'email' | 'whatsapp' | 'multi_channel';
-  status: 'draft' | 'pending_approval' | 'scheduled' | 'active' | 'paused' | 'completed';
+  status: 'draft' | 'pending_approval' | 'approved' | 'scheduled' | 'active' | 'paused' | 'completed';
   audienceSegment: string;
   subjectOrTemplate: string;
   bodyContent: string;
@@ -866,6 +866,8 @@ export type NavSectionKey =
   | 'dashboard'
   | 'clients'
   | 'crm'
+  | 'engagement'
+  | 'intelligence'
   | 'marketing'
   | 'content'
   | 'ads'

@@ -1009,6 +1009,15 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         .single();
       if (error) return res.status(400).json({ error: error.message });
 
+      if (item.item_kind === 'approval' && item.related_entity_type === 'marketing_campaigns' && ['approved', 'rejected'].includes(status)) {
+        const campaignStatus = status === 'approved' ? 'approved' : 'draft';
+        const { error: campaignError } = await db.from('marketing_campaigns')
+          .update({ status: campaignStatus })
+          .eq('id', item.related_entity_id)
+          .eq('organization_id', item.organization_id);
+        if (campaignError) return res.status(400).json({ error: 'Approval was recorded, but the campaign status could not be synchronized: ' + campaignError.message });
+      }
+
       await recordAuditLogDb(db, {
         organizationId: item.organization_id,
         actorUserId: req.user!.id,
@@ -1025,8 +1034,195 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   // ---------------------------------------------------------------------------
+  // BUSINESS INTELLIGENCE: GOALS AND EXECUTION
+  // ---------------------------------------------------------------------------
+  app.get('/api/business-intelligence/goals', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'reports.read'))) return;
+      const { data, error } = await db
+        .from('business_goals')
+        .select('*, business_goal_actions(*)')
+        .eq('organization_id', orgId)
+        .order('due_on', { ascending: true, nullsFirst: false });
+      if (error) return res.status(400).json({ error: error.message });
+      res.json(data || []);
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/business-intelligence/goals', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const body = req.body || {};
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const target = Number(body.targetValue);
+      if (title.length < 2 || title.length > 180 || !Number.isFinite(target) || target === 0) {
+        return res.status(400).json({ error: 'Provide a goal title and a non-zero numeric target.' });
+      }
+      const { data, error } = await db.from('business_goals').insert({
+        organization_id: orgId,
+        title,
+        description: String(body.description || '').trim(),
+        metric_key: String(body.metricKey || 'custom'),
+        baseline_value: Number.isFinite(Number(body.baselineValue)) ? Number(body.baselineValue) : 0,
+        target_value: target,
+        current_value: Number.isFinite(Number(body.currentValue)) ? Number(body.currentValue) : 0,
+        unit: String(body.unit || 'count'),
+        starts_on: body.startsOn || null,
+        due_on: body.dueOn || null,
+        owner_id: isUuid(body.ownerId) ? body.ownerId : null,
+        created_by: req.user!.id,
+        status: 'active',
+      }).select('*, business_goal_actions(*)').single();
+      if (error || !data) return res.status(400).json({ error: error?.message || 'Could not create the goal.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_CREATED', entityType: 'business_goals', entityId: data.id, details: title,
+      });
+      res.status(201).json(data);
+    } catch (err) { next(err); }
+  });
+
+  app.patch('/api/business-intelligence/goals/:goalId', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.goalId)) return res.status(400).json({ error: 'Select a valid workspace and goal.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (req.body?.currentValue !== undefined) {
+        const current = Number(req.body.currentValue);
+        if (!Number.isFinite(current)) return res.status(400).json({ error: 'Current progress must be a valid number.' });
+        patch.current_value = current;
+      }
+      if (typeof req.body?.status === 'string' && ['draft','active','at_risk','completed','paused','cancelled'].includes(req.body.status)) {
+        patch.status = req.body.status;
+      }
+      const { data, error } = await db.from('business_goals').update(patch)
+        .eq('id', req.params.goalId).eq('organization_id', orgId).select('*, business_goal_actions(*)').maybeSingle();
+      if (error) return res.status(400).json({ error: error.message });
+      if (!data) return res.status(404).json({ error: 'Business goal not found.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_UPDATED', entityType: 'business_goals', entityId: data.id,
+        details: 'Updated goal progress or status.',
+      });
+      res.json(data);
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/business-intelligence/goals/:goalId/actions', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.goalId)) return res.status(400).json({ error: 'Select a valid workspace and goal.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      if (title.length < 2 || title.length > 180) return res.status(400).json({ error: 'Action title must be between 2 and 180 characters.' });
+      const { data: goal } = await db.from('business_goals').select('id').eq('id', req.params.goalId).eq('organization_id', orgId).maybeSingle();
+      if (!goal) return res.status(404).json({ error: 'Business goal not found in this workspace.' });
+      const { data, error } = await db.from('business_goal_actions').insert({
+        organization_id: orgId, goal_id: goal.id, title,
+        description: String(req.body.description || '').trim(),
+        expected_outcome: String(req.body.expectedOutcome || '').trim(),
+        due_on: req.body.dueOn || null,
+        owner_id: isUuid(req.body.ownerId) ? req.body.ownerId : null,
+        created_by: req.user!.id,
+      }).select('*').single();
+      if (error || !data) return res.status(400).json({ error: error?.message || 'Could not create the action.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_ACTION_CREATED', entityType: 'business_goal_actions', entityId: data.id, details: title,
+      });
+      res.status(201).json(data);
+    } catch (err) { next(err); }
+  });
+
+  app.patch('/api/business-intelligence/goals/:goalId/actions/:actionId', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.goalId) || !isUuid(req.params.actionId)) return res.status(400).json({ error: 'Select a valid workspace and action.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (typeof req.body?.status === 'string' && ['planned','in_progress','blocked','completed','cancelled'].includes(req.body.status)) {
+        patch.status = req.body.status;
+        patch.completed_at = req.body.status === 'completed' ? new Date().toISOString() : null;
+      }
+      if (typeof req.body?.actualResult === 'string') patch.actual_result = req.body.actualResult.trim();
+      const { data, error } = await db.from('business_goal_actions').update(patch)
+        .eq('id', req.params.actionId).eq('goal_id', req.params.goalId).eq('organization_id', orgId)
+        .select('*').maybeSingle();
+      if (error) return res.status(400).json({ error: error.message });
+      if (!data) return res.status(404).json({ error: 'Goal action not found.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_ACTION_UPDATED', entityType: 'business_goal_actions', entityId: data.id,
+        details: 'Updated action status or actual result.',
+      });
+      res.json(data);
+    } catch (err) { next(err); }
+  });
+
+  // ---------------------------------------------------------------------------
   // MARKETING, INBOX, CONTENT STUDIO, PAID ADS
   // ---------------------------------------------------------------------------
+  app.get('/api/engagement/channel-consent', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'marketing.write'))) return;
+      let query = db.from('contact_channel_consents').select('*').eq('organization_id', orgId);
+      if (req.query.contactId && isUuid(String(req.query.contactId))) query = query.eq('contact_id', String(req.query.contactId));
+      const { data, error } = await query.order('updated_at', { ascending: false });
+      if (error) return res.status(400).json({ error: error.message });
+      res.json(data || []);
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/engagement/channel-consent', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      const { contactId, channel, consentStatus, consentSource, evidenceReference } = req.body || {};
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(contactId)) return res.status(400).json({ error: 'Select a valid workspace and contact.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'marketing.write'))) return;
+      if (!['email','whatsapp'].includes(channel) || !['opted_in','opted_out','pending'].includes(consentStatus)) return res.status(400).json({ error: 'Invalid channel or consent status.' });
+      if (consentStatus === 'opted_in' && (!evidenceReference || !String(evidenceReference).trim())) return res.status(400).json({ error: 'An evidence reference is required to record channel opt-in.' });
+      const { data: contact } = await db.from('contacts').select('id').eq('id', contactId).eq('organization_id', orgId).maybeSingle();
+      if (!contact) return res.status(404).json({ error: 'Contact not found in this workspace.' });
+      const now = new Date().toISOString();
+      const { data, error } = await db.from('contact_channel_consents').upsert({
+        organization_id: orgId, contact_id: contactId, channel, consent_status: consentStatus,
+        consent_source: String(consentSource || 'manual').slice(0,80),
+        evidence_reference: evidenceReference ? String(evidenceReference).slice(0,500) : null,
+        captured_at: consentStatus === 'opted_in' ? now : undefined,
+        revoked_at: consentStatus === 'opted_out' ? now : null,
+        created_by: req.user!.id, updated_at: now,
+      }, { onConflict: 'organization_id,contact_id,channel' }).select('*').single();
+      if (error || !data) return res.status(400).json({ error: error?.message || 'Could not save consent.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'CHANNEL_CONSENT_UPDATED', entityType: 'contact_channel_consents', entityId: data.id,
+        details: channel + ' consent set to ' + consentStatus,
+      });
+      res.status(200).json(data);
+    } catch (err) { next(err); }
+  });
+
   app.post('/api/marketing/campaigns', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
@@ -1041,8 +1237,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
       }
 
-      const { name, channel, audienceSegment, subjectOrTemplate, bodyContent } = req.body || {};
-      if (!name || !channel) return res.status(400).json({ error: 'Campaign name and channel are required.' });
+      const { name, channel, audienceSegment, subjectOrTemplate, bodyContent, contactIds } = req.body || {};
+      if (!name || !['email','whatsapp'].includes(channel)) return res.status(400).json({ error: 'Campaign name and a supported channel (email or WhatsApp) are required.' });
 
       const { data: campaign, error } = await db
         .from('marketing_campaigns')
@@ -1059,6 +1255,57 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         .select('*')
         .single();
       if (error || !campaign) return res.status(400).json({ error: error?.message || 'Failed to save campaign.' });
+      let recipientSnapshotSummary = { total: 0, eligible: 0, excluded: 0 };
+      const requestedIds = Array.isArray(contactIds) ? Array.from(new Set(contactIds.filter((id: unknown) => typeof id === 'string' && isUuid(id)))) : [];
+      if (requestedIds.length) {
+        const { data: contacts, error: contactsError } = await db.from('contacts')
+          .select('id,email,phone,whatsapp,whatsapp_phone_e164')
+          .eq('organization_id', orgId).in('id', requestedIds);
+        if (contactsError) return res.status(400).json({ error: contactsError.message });
+        const { data: consents, error: consentError } = await db.from('contact_channel_consents')
+          .select('id,contact_id,consent_status')
+          .eq('organization_id', orgId).eq('channel', channel).eq('consent_status', 'opted_in')
+          .in('contact_id', requestedIds);
+        if (consentError) return res.status(400).json({ error: consentError.message });
+        const consentByContact = new Map((consents || []).map((row: any) => [row.contact_id, row]));
+        const emails = channel === 'email' ? (contacts || []).map((row: any) => String(row.email || '').trim().toLowerCase()).filter(Boolean) : [];
+        let suppressed = new Set<string>();
+        if (emails.length) {
+          const { data: suppressionRows, error: suppressionError } = await db.from('email_suppressions')
+            .select('email').eq('organization_id', orgId).in('email', emails);
+          if (suppressionError) return res.status(400).json({ error: suppressionError.message });
+          suppressed = new Set((suppressionRows || []).map((row: any) => String(row.email).toLowerCase()));
+        }
+        const snapshots = (contacts || []).map((contact: any) => {
+          const consent: any = consentByContact.get(contact.id);
+          const value = channel === 'email' ? String(contact.email || '').trim().toLowerCase() :
+            String(contact.whatsapp_phone_e164 || contact.whatsapp || contact.phone || '').replace(/[\\s()-]/g, '');
+          const valid = channel === 'email' ? /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value) : /^\\+?[1-9]\\d{7,14}$/.test(value);
+          let eligibility = 'eligible', reason = null;
+          if (!consent) { eligibility = 'no_channel_consent'; reason = 'No explicit channel-specific opt-in recorded.'; }
+          else if (!value) { eligibility = 'missing_detail'; reason = 'No recipient address or phone number.'; }
+          else if (!valid) { eligibility = 'invalid_detail'; reason = 'Recipient detail is not in a valid format.'; }
+          else if (channel === 'email' && suppressed.has(value)) { eligibility = 'suppressed'; reason = 'Recipient is on the email suppression list.'; }
+          return {
+            organization_id: orgId, campaign_id: campaign.id, contact_id: contact.id, channel,
+            recipient_value: value || null, eligibility_status: eligibility, exclusion_reason: reason,
+            consent_record_id: consent?.id || null,
+          };
+        });
+        if (snapshots.length) {
+          const { error: snapshotError } = await db.from('marketing_campaign_recipient_snapshots').insert(snapshots);
+          if (snapshotError) {
+            await db.from('marketing_campaigns').delete().eq('id', campaign.id).eq('organization_id', orgId);
+            return res.status(400).json({ error: snapshotError.message });
+          }
+          recipientSnapshotSummary = {
+            total: snapshots.length,
+            eligible: snapshots.filter((row: any) => row.eligibility_status === 'eligible').length,
+            excluded: snapshots.filter((row: any) => row.eligibility_status !== 'eligible').length,
+          };
+        }
+      }
+
 
       await db.from('tasks_and_approvals').insert({
         organization_id: orgId,
@@ -1084,10 +1331,97 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         details: campaign.name,
       });
 
-      res.status(201).json(campaign);
+      res.status(201).json({ ...campaign, recipientSnapshot: recipientSnapshotSummary });
     } catch (err) {
       next(err);
     }
+  });
+
+  app.get('/api/marketing/campaigns/:id/recipients', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.id)) return res.status(400).json({ error: 'Select a valid workspace and campaign.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'marketing.write'))) return;
+      const { data, error } = await db.from('marketing_campaign_recipient_snapshots')
+        .select('id,contact_id,channel,recipient_value,eligibility_status,exclusion_reason,created_at')
+        .eq('organization_id', orgId).eq('campaign_id', req.params.id)
+        .order('created_at', { ascending: true });
+      if (error) return res.status(400).json({ error: error.message });
+      const rows = data || [];
+      res.json({
+        total: rows.length,
+        eligible: rows.filter((row: any) => row.eligibility_status === 'eligible').length,
+        excluded: rows.filter((row: any) => row.eligibility_status !== 'eligible').length,
+        reasons: rows.reduce((counts: Record<string, number>, row: any) => {
+          const key = row.exclusion_reason || 'eligible';
+          counts[key] = (counts[key] || 0) + 1;
+          return counts;
+        }, {}),
+        recipients: rows,
+      });
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/marketing/campaigns/:id/schedule', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.id)) return res.status(400).json({ error: 'Select a valid workspace and campaign.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'marketing.write'))) return;
+      const scheduledAt = new Date(String(req.body?.scheduledAt || ''));
+      if (!Number.isFinite(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now() + 5 * 60 * 1000) {
+        return res.status(400).json({ error: 'Choose a schedule at least five minutes in the future.' });
+      }
+      const { data: campaign, error: loadError } = await db.from('marketing_campaigns')
+        .select('id,status,channel').eq('id', req.params.id).eq('organization_id', orgId).maybeSingle();
+      if (loadError || !campaign) return res.status(404).json({ error: 'Campaign not found in this workspace.' });
+      if (campaign.status !== 'approved') return res.status(409).json({ error: 'Only human-approved campaigns can be scheduled.' });
+      const { data: snapshots, error: snapshotError } = await db.from('marketing_campaign_recipient_snapshots')
+        .select('id,contact_id,recipient_value,eligibility_status').eq('campaign_id', campaign.id).eq('organization_id', orgId);
+      if (snapshotError) return res.status(400).json({ error: snapshotError.message });
+      const previouslyEligible = (snapshots || []).filter((row: any) => row.eligibility_status === 'eligible');
+      const contactIds = previouslyEligible.map((row: any) => row.contact_id).filter(Boolean);
+      const { data: activeConsents, error: activeConsentError } = contactIds.length
+        ? await db.from('contact_channel_consents').select('contact_id').eq('organization_id', orgId)
+            .eq('channel', campaign.channel).eq('consent_status', 'opted_in').in('contact_id', contactIds)
+        : { data: [], error: null };
+      if (activeConsentError) return res.status(400).json({ error: activeConsentError.message });
+      const activeConsentIds = new Set((activeConsents || []).map((row: any) => row.contact_id));
+      const emailValues = campaign.channel === 'email' ? previouslyEligible.map((row: any) => row.recipient_value).filter(Boolean) : [];
+      const { data: currentSuppressions, error: currentSuppressionError } = emailValues.length
+        ? await db.from('email_suppressions').select('email').eq('organization_id', orgId).in('email', emailValues)
+        : { data: [], error: null };
+      if (currentSuppressionError) return res.status(400).json({ error: currentSuppressionError.message });
+      const suppressedValues = new Set((currentSuppressions || []).map((row: any) => String(row.email).toLowerCase()));
+      const invalidated = previouslyEligible.filter((row: any) =>
+        !activeConsentIds.has(row.contact_id) ||
+        (campaign.channel === 'email' && suppressedValues.has(String(row.recipient_value || '').toLowerCase()))
+      );
+      for (const row of invalidated) {
+        const isSuppressed = campaign.channel === 'email' && suppressedValues.has(String(row.recipient_value || '').toLowerCase());
+        const { error: updateSnapshotError } = await db.from('marketing_campaign_recipient_snapshots')
+          .update({
+            eligibility_status: isSuppressed ? 'suppressed' : 'no_channel_consent',
+            exclusion_reason: isSuppressed ? 'Added to suppression list after audience snapshot.' : 'Channel consent is no longer active.',
+          }).eq('id', row.id).eq('organization_id', orgId);
+        if (updateSnapshotError) return res.status(400).json({ error: updateSnapshotError.message });
+      }
+      const eligibleCount = previouslyEligible.length - invalidated.length;
+      if (!eligibleCount) return res.status(409).json({ error: 'No eligible recipients remain after the latest consent and suppression checks.' });
+      const { data, error } = await db.from('marketing_campaigns').update({
+        status: 'scheduled', scheduled_at: scheduledAt.toISOString(),
+      }).eq('id', campaign.id).eq('organization_id', orgId).select('*').single();
+      if (error || !data) return res.status(400).json({ error: error?.message || 'Could not schedule campaign.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'CAMPAIGN_SCHEDULED', entityType: 'marketing_campaigns', entityId: campaign.id,
+        details: 'Scheduled for ' + scheduledAt.toISOString() + '; ' + eligibleCount + ' eligible recipients.',
+      });
+      res.json({ campaign: data, eligibleCount, dispatchEnabled: false, message: 'Schedule saved. Provider dispatch is not enabled yet.' });
+    } catch (err) { next(err); }
   });
 
   app.post('/api/inbox/threads/:id/messages', requireAuth, async (req: AuthedRequest, res, next) => {
