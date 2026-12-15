@@ -27,7 +27,7 @@ import type { PlatformTeamRole } from '../../types/dspSmart';
 
 const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: 'Platform Overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
-  { key: 'organizations', label: `Organisations (${data?.organizations.length || 0})`, icon: <Building2 className="w-3.5 h-3.5" /> },
+  { key: 'organizations', label: 'Organisations', icon: <Building2 className="w-3.5 h-3.5" /> },
   { key: 'subscriptions', label: 'Subscriptions', icon: <CreditCard className="w-3.5 h-3.5" /> },
   { key: 'billing_revenue', label: 'Billing & Revenue', icon: <Receipt className="w-3.5 h-3.5" /> },
   { key: 'workspace_pricing', label: 'Workspace Pricing', icon: <Layers3 className="w-3.5 h-3.5" /> },
@@ -274,7 +274,7 @@ export const PlatformAdminModule: React.FC = () => {
               }`}
             >
               {tab.icon}
-              <span>{tab.label}</span>
+              <span>{tab.key === 'organizations' ? `Organisations (${data.organizations.length})` : tab.label}</span>
             </button>
           );
         })}
