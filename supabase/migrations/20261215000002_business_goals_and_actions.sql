@@ -29,7 +29,7 @@ create index if not exists business_goals_org_status_due_idx
 create table if not exists public.business_goal_actions (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
-  goal_id uuid not null references public.business_goals(id) on delete cascade,
+  goal_id uuid not null,
   title text not null check (length(trim(title)) between 2 and 180),
   description text not null default '',
   owner_id uuid,
