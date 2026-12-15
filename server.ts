@@ -3011,6 +3011,23 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
+  app.get('/api/client-contracts/:id/invoices', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!isUuid(orgId) || !isUuid(String(req.params.id))) return res.status(400).json({ error: 'Valid workspace and contract are required.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.read', 'finance.read']))) return;
+      const { data, error } = await db.from('invoices').select('*')
+        .eq('organization_id', orgId).eq('contract_id', req.params.id)
+        .order('issued_at', { ascending: false });
+      if (error) return res.status(400).json({ error: error.message });
+      return res.json({ invoices: data || [] });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post('/api/client-contracts/:id/invoices', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
