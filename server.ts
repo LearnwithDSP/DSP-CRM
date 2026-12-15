@@ -3220,7 +3220,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!ownerRoleId) throw new Error('Unable to assign workspace owner role.');
       const { error: memberError } = await adminDb.from('organization_members').insert({
         organization_id: workspaceOrg.id, user_id: req.user!.id, role_id: ownerRoleId,
-        membership_status: 'active', is_primary_owner: true, joined_at: new Date().toISOString(),
+        // Invitation state keeps the unpaid, archived workspace out of membership-based access queries.
+        // The payment finalizer activates this membership atomically with workspace activation.
+        membership_status: 'invited', is_primary_owner: true, invited_at: new Date().toISOString(),
       });
       if (memberError) throw memberError;
       const { data: addon, error: addonError } = await adminDb.from('additional_workspace_subscriptions').insert({
@@ -3271,19 +3273,27 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         return res.status(404).json({ error: 'Additional workspace payment not found.' });
       }
       if (!(await assertOrgAccess(req, res, payment.organization_id, 'org.manage'))) return;
+      const { data: billingOwner } = await adminDb.from('organizations')
+        .select('owner_user_id').eq('id', payment.organization_id).maybeSingle();
+      if (!billingOwner || billingOwner.owner_user_id !== req.user!.id) {
+        return res.status(403).json({ error: 'Only the primary account owner can verify this workspace purchase.' });
+      }
       const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
       if (verified.status !== 'success') return res.status(409).json({ error: 'Paystack has not confirmed this payment.' });
       const metadata = verified.metadata && typeof verified.metadata === 'object' ? verified.metadata as Record<string, unknown> : {};
       if (String(metadata.paymentRecordId || '') !== payment.id ||
-          String(metadata.additionalWorkspaceSubscriptionId || '') !== String(payment.raw_metadata.additionalWorkspaceSubscriptionId || '')) {
+          String(metadata.additionalWorkspaceSubscriptionId || '') !== String(payment.raw_metadata.additionalWorkspaceSubscriptionId || '') ||
+          String(metadata.workspaceOrganizationId || '') !== String(payment.raw_metadata.workspaceOrganizationId || '')) {
         return res.status(400).json({ error: 'Paystack metadata does not match this workspace purchase.' });
       }
+      const providerTransactionId = String((verified as any).id || '').trim();
+      if (!providerTransactionId) return res.status(400).json({ error: 'Paystack verification did not include a provider transaction ID.' });
       const result = await adminDb.rpc('finalize_additional_workspace_payment', {
         p_reference: reference, p_payment_record_id: payment.id, p_verified_amount: Number(verified.amount),
-        p_verified_currency: String(verified.currency), p_provider_transaction_id: String((verified as any).id || ''),
+        p_verified_currency: String(verified.currency), p_provider_transaction_id: providerTransactionId,
       });
       if (result.error) throw new Error(result.error.message || 'Unable to finalize workspace payment.');
-      return res.json({ ok: true, finalized: result.data, workspaceOrganizationId: payment.raw_metadata.workspaceOrganizationId });
+      return res.json({ ok: true, finalized: result.data, workspaceOrganizationId: result.data?.workspaceOrganizationId || payment.raw_metadata.workspaceOrganizationId });
     } catch (error) { next(error); }
   });
 
