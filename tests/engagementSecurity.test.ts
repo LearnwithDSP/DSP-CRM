@@ -22,6 +22,7 @@ test('campaign recipient snapshots cannot reference another organization’s cam
   assert.match(sql, /foreign key \(contact_id, organization_id\)\s+references public\.contacts\(id, organization_id\)/);
   assert.match(sql, /eligibility_status text not null check/);
   assert.match(sql, /alter table public\.marketing_campaign_recipient_snapshots enable row level security/);
+  assert.match(sql, /check \(status in \('draft','pending_approval','approved','scheduled','active','paused','completed'\)\)/);
 });
 
 test('goal action updates preserve the parent goal tenant boundary', async () => {
