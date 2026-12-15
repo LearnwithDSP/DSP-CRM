@@ -359,6 +359,7 @@ export async function getAccessibleOrganizationsDb(
     .select('*')
     .in('id', Array.from(orgIds))
     .is('deleted_at', null)
+    .neq('status', 'archived')
     .order('created_at', { ascending: true });
 
   return (data || []).map(mapOrgRow);
