@@ -330,7 +330,7 @@ export const BillingModule: React.FC = () => {
           </label>
           <label className="flex items-start gap-2 text-xs leading-5 text-[#52635a]">
             <input type="checkbox" required checked={automaticRenewalConsent} onChange={e => setAutomaticRenewalConsent(e.target.checked)} className="mt-0.5 accent-[#16834b]"/>
-            <span>I authorize DSP Academy to charge my saved reusable Paystack card authorization monthly for this additional workspace until I cancel. I understand the renewal amount follows the disclosed workspace price and applicable configured discount.</span>
+            <span>I authorize DSP Academy to charge my saved reusable Paystack card authorization monthly for this additional workspace until I request cancellation. I understand the renewal amount follows the disclosed workspace price and applicable configured discount.</span>
           </label>
           <div className="flex justify-end">
           <button type="submit" disabled={creatingAdditionalWorkspace || !additionalWorkspaceName.trim() || !automaticRenewalConsent}
