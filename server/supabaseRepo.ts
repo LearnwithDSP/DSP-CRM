@@ -1299,20 +1299,20 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     fetchSubscriptionPlansDb(supabase),
     supabase.from('organization_subscriptions').select('*').order('updated_at', { ascending: false }),
     supabase.from('subscription_events').select('*').order('created_at', { ascending: false }).limit(60),
-    supabase.from('invoices').select('*').order('issued_at', { ascending: false }),
-    supabase.from('payment_transactions').select('*').order('created_at', { ascending: false }),
+    supabase.from('invoices').select('id,organization_id,subscription_id,contract_id,invoice_number,billing_cycle,status,currency,subtotal_minor,tax_minor,discount_minor,total_minor,amount_paid_minor,issued_at,due_at,paid_at,description').not('subscription_id', 'is', null).is('contract_id', null).order('issued_at', { ascending: false }),
+    supabase.from('payment_transactions').select('id,organization_id,subscription_id,invoice_id,provider,provider_reference,payment_method,currency,amount_minor,status,paid_at,created_at').order('created_at', { ascending: false }),
     supabase.from('organization_usage_counters').select('*'),
-    supabase.from('dsp_projects').select('*').order('created_at', { ascending: false }),
-    supabase.from('dsp_project_tasks').select('*').order('created_at', { ascending: true }),
-    supabase.from('dsp_project_assignments').select('*'),
+    supabase.from('dsp_projects').select('organization_id,status'),
+    supabase.from('dsp_project_tasks').select('project_id'),
+    supabase.from('dsp_project_assignments').select('project_id'),
     supabase.from('admin_workspace_access_logs').select('*').order('started_at', { ascending: false }).limit(100),
-    supabase.from('opportunities').select('id, organization_id'),
-    supabase.from('marketing_campaigns').select('id, organization_id, name, channel, status, replies_or_clicks'),
-    supabase.from('ad_campaigns').select('id, organization_id, campaign_name, platform, status, reported_spend_minor, daily_budget_minor, currency, tracked_conversions'),
-    supabase.from('programmatic_campaigns').select('id, organization_id, name, supply_route, status, spent_minor, budget_ceiling_minor, currency'),
-    supabase.from('integration_connections').select('*').order('created_at', { ascending: false }),
-    supabase.from('ai_tool_executions').select('*').order('created_at', { ascending: false }).limit(60),
-    supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
+    supabase.from('opportunities').select('organization_id'),
+    supabase.from('marketing_campaigns').select('organization_id'),
+    supabase.from('ad_campaigns').select('organization_id'),
+    supabase.from('programmatic_campaigns').select('organization_id'),
+    supabase.from('integration_connections').select('organization_id,status'),
+    supabase.from('ai_tool_executions').select('organization_id'),
+    supabase.from('audit_logs').select('id,organization_id,actor_user_id,action,entity_type,created_at,event_category,severity').is('organization_id', null).order('created_at', { ascending: false }).limit(100),
     fetchPlatformSettingsDb(supabase),
   ]);
 
@@ -1430,7 +1430,12 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     assignsByProject.set(a.project_id, arr);
   }
 
-  const projects: DspProject[] = (projectsRes.data || []).map((p: any) => {
+  const projects: DspProject[] = [];
+  const projectCountsByOrg = new Map<string, number>();
+  for (const p of projectsRes.data || []) {
+    if (p.organization_id) projectCountsByOrg.set(p.organization_id, (projectCountsByOrg.get(p.organization_id) || 0) + 1);
+  }
+  /* const projects: DspProject[] = (projectsRes.data || []).map((p: any) => {
     const tasks = tasksByProject.get(p.id) || [];
     const perf = (p.performance_summary || {}) as Record<string, any>;
     const pm = usersMap.get(p.project_manager_id);
@@ -1465,6 +1470,7 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     };
   });
 
+  */
   const adminWorkspaceAccessLogs: AdminWorkspaceAccessLog[] = (accessLogsRes.data || []).map((l: any) => ({
     id: l.id,
     adminUserId: l.admin_user_id,
@@ -1494,7 +1500,7 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     updatedAt: u.updated_at,
   }));
 
-  const aiExecutions: AiExecutionLog[] = (aiExecRes.data || []).map((e: any) => ({
+  const aiExecutions: AiExecutionLog[] = []; /* (aiExecRes.data || []).map((e: any) => ({
     id: e.id,
     conversationId: e.conversation_id || null,
     scope: e.scope || 'organization',
@@ -1522,7 +1528,7 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     createdAt: e.created_at,
   }));
 
-  const integrations: (IntegrationConnection & { organizationName: string })[] = (integrationsRes.data || []).map((i: any) => ({
+  const integrations: (IntegrationConnection & { organizationName: string })[] = []; /* (integrationsRes.data || []).map((i: any) => ({
     id: i.id,
     organizationId: i.organization_id,
     organizationName: orgNames.get(i.organization_id) || i.organization_id,
@@ -1573,6 +1579,7 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     paymentTransactions,
     usageCounters,
     projects,
+    projectCountsByOrg,
     adminWorkspaceAccessLogs,
     oppsRaw: oppsRes.data || [],
     campaignsRaw: campaignsRes.data || [],

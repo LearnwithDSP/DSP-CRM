@@ -3691,10 +3691,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const aiUsageByOrg = orgSummaries.map((org) => {
         const aiMeter = org.billingSummary.meters.find((m) => m.metric === 'ai_requests');
         const tokMeter = org.billingSummary.meters.find((m) => m.metric === 'ai_tokens');
-        const orgExecs = data.aiExecutions.filter((e) => e.organizationId === org.id);
-        const estimatedCostUsd = Number(
-          orgExecs.reduce((s, e) => s + Number(e.estimatedCostUsd || 0), 0).toFixed(6)
-        );
+        const estimatedCostUsd = 0;
         return {
           organizationId: org.id,
           organizationName: org.name,
