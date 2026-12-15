@@ -3589,7 +3589,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const accountGroups = new Map<string, typeof data.organizations>();
       for (const org of data.organizations) {
-        if (org.organizationType !== 'client' || !org.ownerUserId) continue;
+        if (org.organizationType === 'internal' || !org.ownerUserId) continue;
         const owner = data.users.find((u) => u.id === org.ownerUserId);
         if (!owner || owner.isPlatformSuperAdmin) continue;
         const rows = accountGroups.get(org.ownerUserId) || [];
