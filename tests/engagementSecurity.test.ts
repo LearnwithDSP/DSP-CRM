@@ -72,3 +72,17 @@ test('schedule-time checks invalidate changed or invalid recipient details befor
   assert.match(route, /Current recipient detail is invalid/);
   assert.match(route, /eligibility_status: eligibility/);
 });
+
+
+test('WhatsApp E.164 validation accepts optional plus prefixes and rejects malformed numbers', async () => {
+  const source = await readFile(serverFile, 'utf8');
+  const start = source.indexOf("app.post('/api/marketing/campaigns/:id/schedule'");
+  const end = source.indexOf("app.post('/api/inbox/threads/:id/messages'", start);
+  const route = source.slice(start, end);
+  assert.equal(route.split("!/^\\+?[1-9]\\d{7,14}$/.test(currentValue)").length - 1, 2);
+  const isValidE164 = /^\+?[1-9]\d{7,14}$/;
+  assert.equal(isValidE164.test('+14155552671'), true);
+  assert.equal(isValidE164.test('14155552671'), true);
+  assert.equal(isValidE164.test('+0123456789'), false);
+  assert.equal(isValidE164.test('+123'), false);
+});
