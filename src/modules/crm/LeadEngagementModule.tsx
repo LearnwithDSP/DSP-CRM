@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Mail, MessageCircle, Users, ShieldCheck, Sparkles, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
+import type { AiExecutionLog } from '../../types/dspSmart';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { HelpTip } from '../../components/ui/HelpTip';
 
@@ -78,7 +79,7 @@ export const LeadEngagementModule: React.FC = () => {
           name: campaignName,
           channel,
           audienceSegment: `${segment === 'all' ? 'All contacts' : segment} · ${eligible.length} currently eligible`,
-          subjectOrTemplate: channel === 'email' ? (draft.split('\\n')[0] || 'Email follow-up') : 'WhatsApp follow-up',
+          subjectOrTemplate: channel === 'email' ? (draft.split('\n')[0] || 'Email follow-up') : 'WhatsApp follow-up',
           bodyContent: draft,
         }),
       });
