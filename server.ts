@@ -3420,7 +3420,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           }
           const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, attempt.provider_reference);
           if (verified.status === 'success' && Number(verified.amount) === Number(attempt.amount_minor) &&
-              String(verified.currency).toUpperCase() === String(attempt.currency).toUpperCase() && verified.id) {
+              String(verified.currency).toUpperCase() === String(attempt.currency).toUpperCase() &&
+              String(verified.reference || '') === String(attempt.provider_reference) && verified.id) {
             const finalized = await adminDb.rpc('finalize_additional_workspace_renewal', {
               p_attempt_id: attempt.id,
               p_verified_amount: Number(verified.amount),
@@ -3430,7 +3431,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             if (finalized.error) throw new Error(finalized.error.message || 'Renewal finalization failed.');
             succeeded += 1;
             outcomes.push({ subscriptionId: addon.id, status: 'succeeded' });
-          } else if (verified.status === 'failed' || verified.status === 'abandoned') {
+          } else if (verified.status === 'failed' || verified.status === 'abandoned' || verified.status === 'success') {
             await adminDb.from('additional_workspace_renewal_attempts').update({
               status: 'failed', failure_reason: String(verified.gateway_response || verified.status), processed_at: new Date().toISOString(),
             }).eq('id', attempt.id).eq('status', 'pending');
