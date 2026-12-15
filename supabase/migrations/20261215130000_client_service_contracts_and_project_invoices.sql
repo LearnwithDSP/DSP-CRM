@@ -167,6 +167,13 @@ declare
   v_billing_cycle text;
   v_line_items jsonb;
 begin
+  if p_actor_id is null then
+    raise exception 'An authenticated actor is required to issue an invoice.';
+  end if;
+  if auth.uid() is not null and auth.uid() <> p_actor_id then
+    raise exception 'Invoice actor does not match the authenticated user.';
+  end if;
+
   select * into v_contract
   from public.client_service_contracts
   where id = p_contract_id and organization_id = p_organization_id
