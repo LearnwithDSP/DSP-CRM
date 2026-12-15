@@ -12,6 +12,7 @@ export interface WorkspacePricingConfig {
   tiers: WorkspaceDiscountTier[];
 }
 export interface WorkspaceCheckoutQuote {
+  currency: string;
   quantity: number;
   tier: WorkspaceDiscountTier | null;
   discountPercent: number;
@@ -44,5 +45,5 @@ export function quoteAdditionalWorkspace(config: WorkspacePricingConfig, activeP
   if (!Number.isSafeInteger(netUnitPriceMinor) || !Number.isSafeInteger(netUnitPriceMinor * quantity)) {
     throw new Error('Workspace checkout amount exceeds safe currency limits.');
   }
-  return { quantity, tier, discountPercent, unitPriceMinor: config.unitPriceMinor, netUnitPriceMinor, totalMinor: netUnitPriceMinor };
+  return { currency: config.currency, quantity, tier, discountPercent, unitPriceMinor: config.unitPriceMinor, netUnitPriceMinor, totalMinor: netUnitPriceMinor };
 }
