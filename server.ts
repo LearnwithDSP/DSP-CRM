@@ -3620,6 +3620,56 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
+  // Additional workspace pricing configuration (separate from base SaaS plans).
+  app.get('/api/platform-admin/additional-workspace-pricing', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
+    const db = req.dbClient;
+    if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+    const { data, error } = await db.from('platform_settings').select('additional_workspace_pricing').eq('id', 'global').maybeSingle();
+    if (error) return res.status(500).json({ error: 'Unable to load additional workspace pricing.' });
+    res.json({ config: data?.additional_workspace_pricing || null });
+  });
+
+  app.put('/api/platform-admin/additional-workspace-pricing', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const body = req.body || {};
+      const currency = String(body.currency || '').toUpperCase();
+      const allowedCurrencies = ['NGN', 'USD', 'GBP', 'EUR', 'GHS', 'KES', 'ZAR'];
+      const unitPriceMinor = Number(body.unitPriceMinor);
+      const minimumNetUnitPriceMinor = Number(body.minimumNetUnitPriceMinor);
+      if (!allowedCurrencies.includes(currency)) return res.status(400).json({ error: 'Unsupported workspace pricing currency.' });
+      if (!Number.isSafeInteger(unitPriceMinor) || unitPriceMinor <= 0 || !Number.isSafeInteger(minimumNetUnitPriceMinor) || minimumNetUnitPriceMinor < 0 || minimumNetUnitPriceMinor > unitPriceMinor) {
+        return res.status(400).json({ error: 'Enter valid prices. Minimum net price cannot exceed the standard price.' });
+      }
+      if (!Array.isArray(body.tiers) || body.tiers.length > 20) return res.status(400).json({ error: 'Provide up to 20 discount tiers.' });
+      const tiers = body.tiers.map((tier: any) => ({
+        minQuantity: Number(tier.minQuantity),
+        maxQuantity: tier.maxQuantity === null || tier.maxQuantity === '' || tier.maxQuantity === undefined ? null : Number(tier.maxQuantity),
+        discountPercent: Number(tier.discountPercent),
+      }));
+      for (const tier of tiers) {
+        if (!Number.isSafeInteger(tier.minQuantity) || tier.minQuantity < 1 ||
+            (tier.maxQuantity !== null && (!Number.isSafeInteger(tier.maxQuantity) || tier.maxQuantity < tier.minQuantity)) ||
+            !Number.isFinite(tier.discountPercent) || tier.discountPercent < 0 || tier.discountPercent > 100) {
+          return res.status(400).json({ error: 'A discount tier contains an invalid quantity range or discount percentage.' });
+        }
+      }
+      const ordered = [...tiers].sort((a,b) => a.minQuantity - b.minQuantity);
+      for (let i = 1; i < ordered.length; i++) {
+        const prev = ordered[i - 1];
+        if (prev.maxQuantity === null || ordered[i].minQuantity <= prev.maxQuantity) {
+          return res.status(400).json({ error: 'Discount tiers overlap. Adjust the quantity ranges before saving.' });
+        }
+      }
+      const config = { enabled: body.enabled === true, currency, unitPriceMinor, minimumNetUnitPriceMinor, tiers: ordered };
+      const { error } = await db.from('platform_settings').update({ additional_workspace_pricing: config, updated_by: req.user!.id, updated_at: new Date().toISOString() }).eq('id', 'global');
+      if (error) return res.status(400).json({ error: 'Unable to save workspace pricing configuration.' });
+      await recordAuditLogDb(db, { organizationId: null, actorUserId: req.user!.id, actorName: req.user!.fullName, action: 'ADDITIONAL_WORKSPACE_PRICING_UPDATED', entityType: 'platform_settings', entityId: 'global', details: JSON.stringify({ currency, unitPriceMinor, minimumNetUnitPriceMinor, enabled: config.enabled, tiers: config.tiers }) });
+      res.json({ config });
+    } catch (err) { next(err); }
+  });
+
   // Configurable Subscription Plans
   app.post('/api/platform-admin/plans', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
     try {
