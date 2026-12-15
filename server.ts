@@ -25,6 +25,7 @@ import { registerMetaReportingRoutes, type MetaReportingOptions } from './server
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature } from './server/paystack.ts';
+import { calculateProjectBillingQuote } from './server/projectBilling.ts';
 import {
   isPlatformAdminUser,
   isDspInternalTeamMember,
@@ -2862,6 +2863,180 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // ---------------------------------------------------------------------------
   // WORKSPACE BILLING, TRIALS & PRODUCT-LED UPGRADES
   // ---------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // CLIENT SERVICE CONTRACTS & PROJECT INVOICING
+  // ---------------------------------------------------------------------------
+  app.get('/api/client-contracts', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a valid client workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.read', 'finance.read']))) return;
+      const { data, error } = await db.from('client_service_contracts').select('*')
+        .eq('organization_id', orgId).order('created_at', { ascending: false });
+      if (error) return res.status(400).json({ error: error.message });
+      return res.json({ contracts: data || [] });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/client-contracts', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a valid client workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.write', 'finance.write']))) return;
+
+      const body = req.body || {};
+      const title = String(body.title || '').trim();
+      const startsOn = String(body.startsOn || '');
+      const endsOn = body.endsOn ? String(body.endsOn) : null;
+      const dateOnly = (value: string) => /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(Date.parse(value + 'T00:00:00Z'));
+      if (title.length < 2 || title.length > 180) return res.status(400).json({ error: 'Contract title must be between 2 and 180 characters.' });
+      if (!dateOnly(startsOn) || (endsOn && !dateOnly(endsOn)) || (endsOn && endsOn < startsOn)) {
+        return res.status(400).json({ error: 'Provide valid contract start and end dates.' });
+      }
+      const currency = String(body.currency || '').toUpperCase();
+      const billingInterval = String(body.billingInterval || 'one_time');
+      const lineItems = body.lineItems;
+      const quote = calculateProjectBillingQuote({
+        currency,
+        billingInterval: billingInterval as any,
+        lineItems,
+        bulkDiscountTiers: Array.isArray(body.bulkDiscountTiers) ? body.bulkDiscountTiers : [],
+        manualDiscountMinor: Number(body.manualDiscountMinor || 0),
+        taxPercent: Number(body.taxPercent || 0),
+      });
+      const paymentTermsDays = Number(body.paymentTermsDays ?? 7);
+      if (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 365) {
+        return res.status(400).json({ error: 'Payment terms must be between 0 and 365 days.' });
+      }
+
+      let projectId: string | null = null;
+      if (body.projectId) {
+        if (!isUuid(String(body.projectId))) return res.status(400).json({ error: 'Invalid project reference.' });
+        const { data: project, error: projectError } = await db.from('dsp_projects')
+          .select('id, organization_id').eq('id', body.projectId).maybeSingle();
+        if (projectError || !project || project.organization_id !== orgId) {
+          return res.status(400).json({ error: 'The selected project does not belong to this client workspace.' });
+        }
+        projectId = project.id;
+      }
+
+      const contractNumber = `DSP-CNT-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+      const { data: contract, error } = await db.from('client_service_contracts').insert({
+        organization_id: orgId,
+        project_id: projectId,
+        contract_number: contractNumber,
+        title,
+        description: String(body.description || '').trim().slice(0, 5000),
+        status: 'draft',
+        billing_interval: quote.billingInterval,
+        currency: quote.currency,
+        line_items: lineItems,
+        subtotal_minor: quote.subtotalMinor,
+        bulk_discount_percent: quote.bulkDiscountPercent,
+        bulk_discount_minor: quote.bulkDiscountMinor,
+        manual_discount_minor: quote.manualDiscountMinor,
+        discount_minor: quote.discountMinor,
+        tax_percent: Number(body.taxPercent || 0),
+        tax_minor: quote.taxMinor,
+        total_minor: quote.totalMinor,
+        starts_on: startsOn,
+        ends_on: endsOn,
+        next_invoice_on: startsOn,
+        payment_terms_days: paymentTermsDays,
+        auto_renew: body.autoRenew === true,
+        renewal_notice_days: Number.isInteger(Number(body.renewalNoticeDays)) ? Math.min(365, Math.max(0, Number(body.renewalNoticeDays))) : 30,
+        created_by: req.user!.id,
+        updated_by: req.user!.id,
+      }).select('*').single();
+      if (error || !contract) return res.status(400).json({ error: error?.message || 'Unable to create contract.' });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'CLIENT_SERVICE_CONTRACT_CREATED', entityType: 'client_service_contracts',
+        entityId: contract.id, details: `Created draft ${contract.contract_number} for ${contract.title}`,
+      });
+      return res.status(201).json({ contract, quote });
+    } catch (error: any) {
+      return res.status(400).json({ error: error?.message || 'Unable to create client contract.' });
+    }
+  });
+
+  app.patch('/api/client-contracts/:id/status', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!isUuid(orgId) || !isUuid(String(req.params.id))) return res.status(400).json({ error: 'Valid workspace and contract are required.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.write', 'finance.write']))) return;
+      const { data: current, error: findError } = await db.from('client_service_contracts').select('*')
+        .eq('id', req.params.id).eq('organization_id', orgId).maybeSingle();
+      if (findError || !current) return res.status(404).json({ error: 'Contract not found.' });
+      const nextStatus = String(req.body?.status || '');
+      const transitions: Record<string, string[]> = {
+        draft: ['sent', 'active', 'cancelled'],
+        sent: ['active', 'cancelled'],
+        active: ['paused', 'completed', 'cancelled'],
+        paused: ['active', 'cancelled'],
+      };
+      if (!transitions[current.status]?.includes(nextStatus)) {
+        return res.status(409).json({ error: `Cannot change contract from ${current.status} to ${nextStatus}.` });
+      }
+      const now = new Date().toISOString();
+      const patch: Record<string, any> = {
+        status: nextStatus, updated_by: req.user!.id, updated_at: now,
+      };
+      if (nextStatus === 'active') {
+        patch.activated_at = current.activated_at || now;
+        patch.accepted_at = current.accepted_at || now;
+        patch.next_invoice_on = current.next_invoice_on || current.starts_on;
+      }
+      if (nextStatus === 'cancelled') patch.cancelled_at = now;
+      const { data: updated, error } = await db.from('client_service_contracts').update(patch)
+        .eq('id', current.id).eq('organization_id', orgId).select('*').single();
+      if (error || !updated) return res.status(400).json({ error: error?.message || 'Unable to update contract status.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'CLIENT_SERVICE_CONTRACT_STATUS_CHANGED', entityType: 'client_service_contracts',
+        entityId: current.id, details: `Contract ${current.contract_number}: ${current.status} → ${nextStatus}`,
+      });
+      return res.json({ contract: updated });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/client-contracts/:id/invoices', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!isUuid(orgId) || !isUuid(String(req.params.id))) return res.status(400).json({ error: 'Valid workspace and contract are required.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.write', 'finance.write']))) return;
+      const { data: invoiceId, error: issueError } = await db.rpc('issue_client_contract_invoice', {
+        p_contract_id: req.params.id,
+        p_organization_id: orgId,
+        p_actor_id: req.user!.id,
+      });
+      if (issueError || !invoiceId) return res.status(409).json({ error: issueError?.message || 'Unable to issue invoice for this contract.' });
+      const { data: invoice, error: invoiceError } = await db.from('invoices').select('*').eq('id', invoiceId).eq('organization_id', orgId).single();
+      if (invoiceError || !invoice) return res.status(500).json({ error: 'Invoice was issued but could not be loaded. Contact support with the invoice ID.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'CLIENT_CONTRACT_INVOICE_ISSUED', entityType: 'invoices',
+        entityId: invoice.id, details: `Issued ${invoice.invoice_number} from contract ${req.params.id}`,
+      });
+      return res.status(201).json({ invoice });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get('/api/billing/summary/:orgId', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const orgId = String(req.params.orgId);
