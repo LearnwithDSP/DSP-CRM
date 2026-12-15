@@ -20,7 +20,6 @@ import {
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
-import { PlatformAdminProjectsTab } from './PlatformAdminProjectsTab';
 import { PlatformAdminBillingTab } from './PlatformAdminBillingTab';
 import { PlatformAdminWorkspacePricingTab } from './PlatformAdminWorkspacePricingTab';
 import type { AdminTabKey, PlatformAdminBootstrap } from './platformAdminTypes';
@@ -390,13 +389,7 @@ export const PlatformAdminModule: React.FC = () => {
       )}
 
       {/* 2. DSP PROJECTS */}
-      {activeTab === 'projects' && (
-        <PlatformAdminProjectsTab
-          data={data}
-          onRefresh={fetchBootstrap}
-          showToast={showToast}
-        />
-      )}
+
 
       {/* 3. ORGANISATIONS */}
       {activeTab === 'organizations' && (
@@ -520,45 +513,7 @@ export const PlatformAdminModule: React.FC = () => {
       )}
 
       {/* 4. CLIENTS & USERS */}
-      {activeTab === 'clients_users' && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <input
-              value={userSearch}
-              onChange={(e) => setUserSearch(e.target.value)}
-              placeholder="Search users by name or work email…"
-              className="w-full sm:w-80 border border-[#e6ece8] rounded-lg px-3 py-2 text-xs bg-white outline-none focus:border-[#16834b]"
-            />
-            <span className="text-xs text-[#718078] tabular-nums">
-              {filteredUsers.length} platform & tenant accounts
-            </span>
-          </div>
 
-          <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-x-auto">
-            <table className="w-full border-collapse min-w-[760px]">
-              <thead>
-                <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
-                  <th className="text-left px-4 py-3 font-extrabold">User</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Platform privilege</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Workspace memberships</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#edf1ee] text-xs">
-                {filteredUsers.map((u) => (
-                  <tr key={u.id}>
-                    <td className="px-4 py-3">
-                      <strong className="text-[#15221b] block">{u.fullName}</strong>
-                      <span className="text-[11px] text-[#718078]">{u.email}</span>
-                    </td>
-                    <td className="px-4 py-3">
-                      {u.isPlatformSuperAdmin || u.platformMember ? (
-                        <StatusLabel
-                          label={u.platformMember?.platformRole.replace(/_/g, ' ') || 'Super Admin'}
-                          tone="success"
-                        />
-                      ) : (
-                        <StatusLabel label="Tenant customer" tone="neutral" />
-                      )}
                     </td>
                     <td className="px-4 py-3 text-[#52635a]">
                       {u.memberships.length === 0
@@ -596,216 +551,13 @@ export const PlatformAdminModule: React.FC = () => {
       )}
 
       {/* 7. CAMPAIGN MANAGEMENT */}
-      {activeTab === 'campaigns' && (
-        <div className="space-y-4">
-          <div className="p-3.5 rounded-[11px] bg-[#f4f8f5] border border-[#dce7df] text-xs text-[#3b5245] flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-[#16834b] shrink-0 mt-0.5" />
-            <span>{data.settings.liveAdSpendNotice}</span>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-lg border border-[#e6ece8] bg-white p-0.5 text-xs">
-              {(['all', 'paid_ad', 'programmatic', 'lifecycle'] as const).map((k) => (
-                <button
-                  key={k}
-                  onClick={() => setCampaignKindFilter(k)}
-                  className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer ${
-                    campaignKindFilter === k ? 'bg-[#16834b] text-white' : 'text-[#52635a]'
-                  }`}
-                >
-                  {k === 'all' ? 'All campaigns' : k.replace('_', ' ')}
-                </button>
-              ))}
-            </div>
-            <span className="text-xs text-[#718078] tabular-nums">
-              {filteredCampaigns.length} cross-tenant campaigns
-            </span>
-          </div>
-
-          <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-x-auto">
-            <table className="w-full border-collapse min-w-[780px]">
-              <thead>
-                <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
-                  <th className="text-left px-4 py-3 font-extrabold">Campaign</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Organization</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Category & channel</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Media spend / cap</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Conversions</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#edf1ee] text-xs">
-                {filteredCampaigns.map((c) => (
-                  <tr key={c.id}>
-                    <td className="px-4 py-3 font-bold text-[#15221b]">{c.name}</td>
-                    <td className="px-4 py-3 text-[#52635a]">{c.organizationName}</td>
-                    <td className="px-4 py-3 capitalize text-[#52635a]">
-                      {c.kind.replace('_', ' ')} · {c.channel}
-                    </td>
-                    <td className="px-4 py-3 font-mono-num tabular-nums">
-                      {c.budgetMinor > 0
-                        ? `${formatMoneyMinor(c.spendMinor, c.currency)} / ${formatMoneyMinor(c.budgetMinor, c.currency)}`
-                        : 'Lifecycle automation'}
-                    </td>
-                    <td className="px-4 py-3 font-mono-num tabular-nums font-semibold">
-                      {c.conversions}
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusLabel
-                        label={c.status.replace('_', ' ')}
-                        tone={
-                          c.status === 'active' || c.status === 'delivering' || c.status === 'approved'
-                            ? 'success'
-                            : c.status === 'rejected'
-                            ? 'danger'
-                            : 'warning'
-                        }
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       {/* 8. AI USAGE & MANAGEMENT */}
-      {activeTab === 'ai_usage' && (
-        <div className="space-y-5">
-          <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-x-auto">
-            <div className="px-4 py-3 border-b border-[#edf1ee] flex items-center justify-between">
-              <h3 className="text-[14px] font-bold text-[#15221b] m-0">
-                Organization AI request & token quotas
-              </h3>
-              <span className="text-[11px] text-[#718078]">
-                Automated 50% / 80% / 100% consumption warnings
-              </span>
-            </div>
-            <table className="w-full border-collapse min-w-[700px]">
-              <thead>
-                <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
-                  <th className="text-left px-4 py-3 font-extrabold">Organization</th>
-                  <th className="text-left px-4 py-3 font-extrabold">AI requests used</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Tokens consumed</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Utilization</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Warning tier</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#edf1ee] text-xs">
-                {data.aiUsageByOrg.map((row) => {
-                  const pct =
-                    row.requestLimit > 0 ? Math.min(100, Math.round((row.requestsUsed / row.requestLimit) * 100)) : 0;
-                  return (
-                    <tr key={row.organizationId}>
-                      <td className="px-4 py-3 font-bold text-[#15221b]">{row.organizationName}</td>
-                      <td className="px-4 py-3 font-mono-num tabular-nums">
-                        {row.requestsUsed.toLocaleString()} / {row.requestLimit.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 font-mono-num tabular-nums text-[#52635a]">
-                        {row.tokensUsed.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 w-48">
-                        <div className="h-2 bg-[#edf1ee] rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              row.warningTier >= 100
-                                ? 'bg-[#b34848]'
-                                : row.warningTier >= 80
-                                ? 'bg-[#d07e12]'
-                                : 'bg-[#16834b]'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusLabel
-                          label={row.warningTier > 0 ? `${row.warningTier}% alert` : 'Healthy'}
-                          tone={
-                            row.warningTier >= 100
-                              ? 'danger'
-                              : row.warningTier >= 50
-                              ? 'warning'
-                              : 'success'
-                          }
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
 
-          <div className="bg-white border border-[#e6ece8] rounded-[11px] p-4">
-            <h3 className="text-[14px] font-bold text-[#15221b] mb-3">Recent AI execution trace</h3>
-            <div className="divide-y divide-[#eff3f0] text-xs">
-              {data.aiExecutions.slice(0, 8).map((ex) => (
-                <div key={ex.id} className="py-2.5 flex items-start justify-between gap-3">
-                  <div>
-                    <strong className="text-[#15221b] block">{ex.promptSummary}</strong>
-                    <span className="text-[11px] text-[#718078]">
-                      {ex.agentKey} · {ex.userName} · {ex.modelUsed}
-                    </span>
-                  </div>
-                  <StatusLabel label={ex.approvalStatus.replace('_', ' ')} tone="neutral" />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 9. INTEGRATIONS */}
-      {activeTab === 'integrations' && (
-        <div className="space-y-4">
-          <div className="p-4 rounded-[11px] bg-[#f8faf8] border border-[#dce7df] text-xs text-[#2b4235] space-y-1">
-            <strong className="block text-[#15221b]">
-              External Provider Authorization & Phase 2 Scope Notice
-            </strong>
-            <p className="m-0">
-              {data.settings.liveAdSpendNotice} Meta / Facebook / Instagram / WhatsApp connector integrations remain intentionally deferred in Phase 2 until Phase 3 OAuth provisioning.
-            </p>
-          </div>
 
-          <div className="bg-white border border-[#e6ece8] rounded-[11px] overflow-x-auto">
-            <table className="w-full border-collapse min-w-[740px]">
-              <thead>
-                <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
-                  <th className="text-left px-4 py-3 font-extrabold">Provider</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Organization</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Category</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Account</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#edf1ee] text-xs">
-                {data.integrations.map((intg) => (
-                  <tr key={intg.id}>
-                    <td className="px-4 py-3 font-bold text-[#15221b]">{intg.name}</td>
-                    <td className="px-4 py-3 text-[#52635a]">{intg.organizationName}</td>
-                    <td className="px-4 py-3 capitalize text-[#52635a]">{intg.category}</td>
-                    <td className="px-4 py-3 text-[#718078]">{intg.accountLabel || 'Not linked'}</td>
-                    <td className="px-4 py-3">
-                      <StatusLabel
-                        label={intg.status.replace('_', ' ')}
-                        tone={
-                          intg.status === 'connected'
-                            ? 'success'
-                            : intg.status === 'needs_setup'
-                            ? 'warning'
-                            : 'neutral'
-                        }
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       {/* 10. TEAM & PERMISSIONS */}
       {activeTab === 'team_permissions' && (
