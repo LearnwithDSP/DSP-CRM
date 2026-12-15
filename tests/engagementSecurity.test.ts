@@ -68,7 +68,7 @@ test('schedule-time checks invalidate changed or invalid recipient details befor
   const route = source.slice(start, end);
   assert.match(route, /from\('contacts'\)\.select\('id,email,phone,whatsapp,whatsapp_phone_e164'\)/);
   assert.match(route, /currentValue !== snapshotValue/);
-  assert.match(route, /recipient detail changed after audience snapshot/);
+  assert.match(route, /Recipient detail changed after audience snapshot/i);
   assert.match(route, /Current recipient detail is invalid/);
   assert.match(route, /eligibility_status: eligibility/);
 });
