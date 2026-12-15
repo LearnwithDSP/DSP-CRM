@@ -235,7 +235,7 @@ export const ContractsModule: React.FC = () => {
           <textarea required rows={4} value={servicesText} onChange={(e) => setServicesText(e.target.value)} placeholder={'SEO Retainer | 250000\nContent Production | 150000\nPaid Advertising Management | 100000'} className="mt-1 w-full rounded-lg border border-[#dce6df] p-3 text-sm text-[#15221b] font-mono" />
         </label>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="text-xs text-[#52635a] flex items-center gap-2"><input type="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} /> Auto-renew agreement at end of term</label>
+          <label className="text-xs text-[#52635a] flex items-center gap-2"><input type="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} /> Mark this contract for auto-renewal (automation will be enabled in the next billing phase)</label>
           <button disabled={saving} className="px-4 py-2.5 rounded-lg bg-[#16834b] text-white text-xs font-bold disabled:opacity-50">{saving ? 'Saving...' : 'Save draft contract'}</button>
         </div>
       </form>}
