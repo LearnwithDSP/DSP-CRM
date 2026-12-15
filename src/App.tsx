@@ -11,6 +11,8 @@ import { Topbar } from './components/layout/Topbar';
 import { CommandCentreModule } from './modules/dashboard/CommandCentreModule';
 import { ClientWorkspacesModule } from './modules/organizations/ClientWorkspacesModule';
 import { CrmPipelineModule } from './modules/crm/CrmPipelineModule';
+import { LeadEngagementModule } from './modules/crm/LeadEngagementModule';
+import { BusinessIntelligenceModule } from './modules/analytics/BusinessIntelligenceModule';
 import { MarketingCampaignsModule } from './modules/marketing/MarketingCampaignsModule';
 import { ContentStudioModule } from './modules/content/ContentStudioModule';
 import { AdvertisingModule } from './modules/ads/AdvertisingModule';
@@ -164,6 +166,10 @@ const DspSmartShell: React.FC = () => {
         return <ClientWorkspacesModule />;
       case 'crm':
         return <CrmPipelineModule />;
+      case 'engagement':
+        return <LeadEngagementModule />;
+      case 'intelligence':
+        return <BusinessIntelligenceModule />;
       case 'marketing':
         return <MarketingCampaignsModule />;
       case 'content':
