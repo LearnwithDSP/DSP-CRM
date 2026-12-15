@@ -1212,11 +1212,10 @@ export async function fetchWorkspaceDataDb(
     return {
       id: a.id,
       organizationId: a.organization_id || null,
-      actorName: det.actorName || usersMap.get(a.actor_user_id)?.fullName || 'System',
+      actorName: usersMap.get(a.actor_user_id)?.fullName || 'System',
       action: a.action,
       entityType: a.entity_type,
-      entityId: a.entity_id || undefined,
-      details: det.message || JSON.stringify(det),
+      details: a.action,
       createdAt: a.created_at,
     };
   });
@@ -1279,8 +1278,6 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     paymentsRes,
     usageRes,
     projectsRes,
-    projectTasksRes,
-    projectAssignsRes,
     accessLogsRes,
     oppsRes,
     campaignsRes,
@@ -1293,18 +1290,16 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
   ] = await Promise.all([
     supabase.from('organizations').select('*').is('deleted_at', null).order('created_at', { ascending: false }),
     fetchUsersMap(supabase),
-    supabase.from('user_profiles').select('*').order('created_at', { ascending: false }),
+    supabase.from('user_profiles').select('id,full_name,email,avatar_initials,is_platform_super_admin,platform_role,status,created_at').order('created_at', { ascending: false }),
     supabase.from('organization_members').select('*, organization_roles(role_key, name)'),
     supabase.from('platform_team_members').select('*').order('granted_at', { ascending: false }),
     fetchSubscriptionPlansDb(supabase),
     supabase.from('organization_subscriptions').select('*').order('updated_at', { ascending: false }),
-    supabase.from('subscription_events').select('*').order('created_at', { ascending: false }).limit(60),
+    supabase.from('subscription_events').select('id,organization_id,subscription_id,event_type,actor_user_id,previous_status,new_status,previous_plan_id,new_plan_id,payload,created_at').order('created_at', { ascending: false }).limit(60),
     supabase.from('invoices').select('id,organization_id,subscription_id,contract_id,invoice_number,billing_cycle,status,currency,subtotal_minor,tax_minor,discount_minor,total_minor,amount_paid_minor,issued_at,due_at,paid_at,description').not('subscription_id', 'is', null).is('contract_id', null).order('issued_at', { ascending: false }),
     supabase.from('payment_transactions').select('id,organization_id,subscription_id,invoice_id,provider,provider_reference,payment_method,currency,amount_minor,status,paid_at,created_at').order('created_at', { ascending: false }),
     supabase.from('organization_usage_counters').select('*'),
     supabase.from('dsp_projects').select('organization_id,status'),
-    supabase.from('dsp_project_tasks').select('project_id'),
-    supabase.from('dsp_project_assignments').select('project_id'),
     supabase.from('admin_workspace_access_logs').select('*').order('started_at', { ascending: false }).limit(100),
     supabase.from('opportunities').select('organization_id'),
     supabase.from('marketing_campaigns').select('organization_id'),
@@ -1400,77 +1395,14 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     createdAt: p.created_at,
   }));
 
-  const tasksByProject = new Map<string, DspProjectTask[]>();
-  for (const t of projectTasksRes.data || []) {
-    const arr = tasksByProject.get(t.project_id) || [];
-    arr.push({
-      id: t.id,
-      projectId: t.project_id,
-      title: t.title,
-      milestoneName: t.milestone_name || undefined,
-      description: t.description || '',
-      assigneeName: usersMap.get(t.assignee_id)?.fullName || 'Team Member',
-      dueDate: t.due_date || '',
-      priority: t.priority,
-      status: t.status,
-      isMilestone: Boolean(t.is_milestone),
-      createdAt: t.created_at,
-    });
-    tasksByProject.set(t.project_id, arr);
-  }
-
-  const assignsByProject = new Map<string, { userId: string; fullName: string; roleInProject: string }[]>();
-  for (const a of projectAssignsRes.data || []) {
-    const arr = assignsByProject.get(a.project_id) || [];
-    arr.push({
-      userId: a.user_id,
-      fullName: usersMap.get(a.user_id)?.fullName || 'Team Member',
-      roleInProject: a.role_in_project || 'Team Member',
-    });
-    assignsByProject.set(a.project_id, arr);
-  }
-
   const projects: DspProject[] = [];
   const projectCountsByOrg = new Map<string, number>();
-  for (const p of projectsRes.data || []) {
-    if (p.organization_id) projectCountsByOrg.set(p.organization_id, (projectCountsByOrg.get(p.organization_id) || 0) + 1);
+  for (const row of projectsRes.data || []) {
+    if (row.organization_id) {
+      projectCountsByOrg.set(row.organization_id, (projectCountsByOrg.get(row.organization_id) || 0) + 1);
+    }
   }
-  /* const projects: DspProject[] = (projectsRes.data || []).map((p: any) => {
-    const tasks = tasksByProject.get(p.id) || [];
-    const perf = (p.performance_summary || {}) as Record<string, any>;
-    const pm = usersMap.get(p.project_manager_id);
-    const team = assignsByProject.get(p.id) || (pm ? [{ userId: pm.id, fullName: pm.fullName, roleInProject: 'Project Manager' }] : []);
-    return {
-      id: p.id,
-      organizationId: p.organization_id || null,
-      organizationName: p.organization_id ? orgNames.get(p.organization_id) || 'Client' : 'Internal DSP Academy',
-      projectCode: p.project_code,
-      name: p.name,
-      projectType: p.project_type,
-      status: p.status,
-      projectManagerUserId: p.project_manager_id || '',
-      projectManagerName: pm?.fullName || 'Unassigned',
-      assignedTeam: team,
-      servicesDelivered: Array.isArray(p.services_delivered) ? p.services_delivered : [],
-      linkedCampaignCount: Array.isArray(p.linked_campaign_ids) ? p.linked_campaign_ids.length : 0,
-      currency: asCurrency(p.currency),
-      budgetMinor: Number(p.budget_minor || 0),
-      expenditureMinor: Number(p.expenditure_minor || 0),
-      startDate: p.start_date || '',
-      targetEndDate: p.target_end_date || '',
-      performanceSummary: {
-        leadsGenerated: Number(perf.leadsGenerated || 0),
-        roiLabel: String(perf.roiLabel || 'Tracking initialized'),
-        deliverablesCompleted: tasks.filter((tk) => tk.status === 'completed').length,
-        deliverablesTotal: tasks.length,
-      },
-      notes: p.notes || '',
-      tasks,
-      createdAt: p.created_at,
-    };
-  });
 
-  */
   const adminWorkspaceAccessLogs: AdminWorkspaceAccessLog[] = (accessLogsRes.data || []).map((l: any) => ({
     id: l.id,
     adminUserId: l.admin_user_id,
@@ -1500,46 +1432,8 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     updatedAt: u.updated_at,
   }));
 
-  const aiExecutions: AiExecutionLog[] = []; /* (aiExecRes.data || []).map((e: any) => ({
-    id: e.id,
-    conversationId: e.conversation_id || null,
-    scope: e.scope || 'organization',
-    organizationId: e.organization_id || null,
-    userId: e.user_id || '',
-    userName: usersMap.get(e.user_id)?.fullName || 'User',
-    agentKey: e.agent_key,
-    promptSummary: e.prompt_summary,
-    responseText: e.result_summary || '',
-    proposedAction: e.tool_name
-      ? {
-          toolName: e.tool_name,
-          description: e.proposed_payload?.description || e.tool_name,
-          requiresApproval: Boolean(e.approval_required),
-          payload: e.proposed_payload || {},
-        }
-      : undefined,
-    approvalStatus: e.approval_status,
-    modelUsed: e.model_used || 'gpt-4o-mini',
-    promptTokens: Number(e.prompt_tokens || 0),
-    completionTokens: Number(e.completion_tokens || 0),
-    totalTokens: Number(e.total_tokens ?? e.tokens_used ?? 0),
-    estimatedCostUsd: Number(e.estimated_cost_usd || 0),
-    errorMessage: e.error_message || null,
-    createdAt: e.created_at,
-  }));
-
-  const integrations: (IntegrationConnection & { organizationName: string })[] = []; /* (integrationsRes.data || []).map((i: any) => ({
-    id: i.id,
-    organizationId: i.organization_id,
-    organizationName: orgNames.get(i.organization_id) || i.organization_id,
-    providerKey: i.provider_key,
-    name: i.provider_key.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()),
-    category: i.category,
-    description: i.error_detail || `${i.provider_key} connector`,
-    status: i.status,
-    accountLabel: i.account_label || undefined,
-    lastSyncedAt: i.last_synced_at ? String(i.last_synced_at).slice(0, 16).replace('T', ' ') : undefined,
-  }));
+  const aiExecutions: AiExecutionLog[] = [];
+  const integrations: (IntegrationConnection & { organizationName: string })[] = [];
 
   const auditLogs: AuditLogEntry[] = (auditRes.data || []).map((a: any) => {
     const det = a.details && typeof a.details === 'object' ? a.details : {};
