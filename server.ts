@@ -3244,7 +3244,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         organization_id: billingOrgId, provider: 'paystack', provider_reference: reference,
         payment_method: 'Paystack', currency: quote.currency, amount_minor: quote.totalMinor,
         status: 'pending', raw_metadata: { purchaseType: 'additional_workspace', additionalWorkspaceSubscriptionId: addon.id,
-          workspaceOrganizationId: workspaceOrg.id, workspaceName, initiatedBy: req.user!.id, quote },
+          workspaceOrganizationId: workspaceOrg.id, workspaceName, initiatedBy: req.user!.id, quote,
+          autoRenewConsent: true, autoRenewConsentVersion: '2026-12-15' },
       }).select('id').single();
       if (paymentError || !payment) throw paymentError || new Error('Unable to create payment record.');
       try {
@@ -3434,9 +3435,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             outcomes.push({ subscriptionId: addon.id, status: 'pending_verification' });
           }
         } catch (error) {
+          await adminDb.from('additional_workspace_subscriptions').update({
+            status: 'past_due', auto_renew: false, last_payment_failed_at: new Date().toISOString(),
+          }).eq('id', addon.id);
+          await adminDb.from('organizations').update({ status: 'archived' }).eq('id', addon.workspace_organization_id);
           failed += 1;
-          outcomes.push({ subscriptionId: addon.id, status: 'error' });
-          // Do not extend access on worker errors; leave the existing paid period unchanged.
+          outcomes.push({ subscriptionId: addon.id, status: 'error_access_suspended' });
+          // The paid period has expired; worker errors never extend access.
         }
       }
       return res.json({ ok: true, processed: (dueRows || []).length, succeeded, failed, pending, outcomes });
