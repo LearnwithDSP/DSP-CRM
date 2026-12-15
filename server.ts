@@ -424,13 +424,29 @@ async function assertOrgAccess(
   return true;
 }
 
-function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+async function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.user || !req.isPlatformAdmin) {
     return res.status(403).json({
       error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
     });
   }
-  next();
+  try {
+    const db = req.dbClient;
+    if (db) {
+      const activeOrgId = String(req.headers['x-organization-id'] || '');
+      if (!isUuid(activeOrgId)) {
+        return res.status(403).json({ error: 'Switch to your internal DSP CRM workspace to access platform controls.' });
+      }
+      const ownOrganizations = await getAccessibleOrganizationsDb(db, req.user, false);
+      const activeOrganization = ownOrganizations.find((org) => org.id === activeOrgId);
+      if (!activeOrganization || activeOrganization.organizationType !== 'internal') {
+        return res.status(403).json({ error: 'Platform controls are available only from your internal DSP CRM workspace.' });
+      }
+    }
+    next();
+  } catch (error) {
+    next(error);
+  }
 }
 
 function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -678,7 +694,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         db,
         orgId,
         user,
-        Boolean(req.isPlatformAdmin),
+        false,
         canReadFinance
       );
 
@@ -3193,16 +3209,22 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (workspaceName.length < 2 || workspaceName.length > 80) return res.status(400).json({ error: 'Workspace name must be between 2 and 80 characters.' });
       if (!(await assertOrgAccess(req, res, billingOrgId, 'org.manage'))) return;
       const { data: ownerOrg } = await adminDb.from('organizations')
-        .select('id,name,owner_user_id,billing_email,country,timezone')
+        .select('id,name,owner_user_id,organization_type,billing_email,country,timezone')
         .eq('id', billingOrgId).maybeSingle();
       if (!ownerOrg || ownerOrg.owner_user_id !== req.user!.id) {
         return res.status(403).json({ error: 'Only the primary account owner can purchase additional workspaces.' });
       }
-      const { data: baseSub } = await adminDb.from('organization_subscriptions')
-        .select('id,status,current_period_end').eq('organization_id', billingOrgId)
-        .eq('status', 'active').order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (!baseSub || (baseSub.current_period_end && new Date(baseSub.current_period_end).getTime() <= Date.now())) {
-        return res.status(409).json({ error: 'An active paid main SaaS subscription is required before adding workspaces.' });
+      const adminInternalBilling = Boolean(req.isPlatformAdmin && ownerOrg.organization_type === 'internal');
+      if (req.isPlatformAdmin && !adminInternalBilling) {
+        return res.status(403).json({ error: 'Platform administrators must purchase additional workspaces from their internal DSP CRM account.' });
+      }
+      if (!adminInternalBilling) {
+        const { data: baseSub } = await adminDb.from('organization_subscriptions')
+          .select('id,status,current_period_end').eq('organization_id', billingOrgId)
+          .eq('status', 'active').order('created_at', { ascending: false }).limit(1).maybeSingle();
+        if (!baseSub || (baseSub.current_period_end && new Date(baseSub.current_period_end).getTime() <= Date.now())) {
+          return res.status(409).json({ error: 'An active paid main SaaS subscription is required before adding workspaces.' });
+        }
       }
       const { data: settings } = await adminDb.from('platform_settings')
         .select('additional_workspace_pricing').limit(1).maybeSingle();
@@ -3557,7 +3579,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
-  app.get('/api/platform-admin/bootstrap', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
+  app.get('/api/platform-admin/bootstrap', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient || supabaseServer;
       if (!db) {
@@ -3587,72 +3609,57 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
       const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
-      const orgSummaries = data.organizations.map((org) => {
+      const accountGroups = new Map<string, typeof data.organizations>();
+      for (const org of data.organizations) {
+        if (org.organizationType === 'internal' || !org.ownerUserId) continue;
+        const owner = data.users.find((u) => u.id === org.ownerUserId);
+        if (!owner || owner.isPlatformSuperAdmin) continue;
+        const rows = accountGroups.get(org.ownerUserId) || [];
+        rows.push(org);
+        accountGroups.set(org.ownerUserId, rows);
+      }
+
+      const orgSummaries = Array.from(accountGroups.entries()).map(([ownerId, workspaces]) => {
+        const owner = data.users.find((u) => u.id === ownerId);
+        const org = [...workspaces].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
         const sub = subsByOrg.get(org.id) || null;
         const plan = sub ? plansById.get(sub.planId) || data.plans.find((p) => p.planKey === sub.planKey) || null : null;
-        const membersCount = data.memberships.filter((m) => m.organizationId === org.id && m.status === 'active').length;
-        const leadsCount = data.oppsRaw.filter((o: any) => o.organization_id === org.id).length;
-        const campaignsCount =
-          data.campaignsRaw.filter((c: any) => c.organization_id === org.id).length +
-          data.adsRaw.filter((a: any) => a.organization_id === org.id).length +
-          data.progRaw.filter((p: any) => p.organization_id === org.id).length;
-        const connectedIntegrations = data.integrations.filter(
-          (i) => i.organizationId === org.id && i.status === 'connected'
-        ).length;
-
+        const membersCount = workspaces.reduce((sum, item) =>
+          sum + data.memberships.filter((m) => m.organizationId === item.id && m.status === 'active').length, 0);
         const usage = usageByOrg.get(org.id) || {
-          organizationId: org.id,
-          periodStart,
-          periodEnd,
-          aiRequestsUsed: data.aiExecutions.filter((e) => e.organizationId === org.id).length,
-          aiTokensUsed: data.aiExecutions
-            .filter((e) => e.organizationId === org.id)
-            .reduce((s, e) => s + (e.totalTokens || 0), 0),
-          activeSeats: membersCount,
-          connectedAdAccounts: connectedIntegrations,
-          activeCampaigns: campaignsCount,
-          activeWorkflows: 0,
-          crmContactsCount: 0,
-          storageUsedMb: 0,
-          updatedAt: now.toISOString(),
+          organizationId: org.id, periodStart, periodEnd, aiRequestsUsed: 0, aiTokensUsed: 0,
+          activeSeats: membersCount, connectedAdAccounts: 0, activeCampaigns: 0,
+          activeWorkflows: 0, crmContactsCount: 0, storageUsedMb: 0, updatedAt: now.toISOString(),
         };
-
         const lifecycle = evaluateLifecyclePure(org, sub, data.settings);
         const meters = computeUsageMetersFromValues(usage, plan, sub, data.settings);
         const activeWarnings = meters.filter((m) => m.warningTier >= 50);
         const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
-          (max, m) => (m.warningTier > max ? m.warningTier : max),
-          0
+          (max, m) => (m.warningTier > max ? m.warningTier : max), 0
         );
-
         return {
           ...org,
+          ownerName: owner?.fullName || 'Account owner',
+          ownerEmail: owner?.email || '',
+          managedWorkspaceCount: workspaces.filter((item) => item.status !== 'archived').length,
           membersCount,
-          leadsCount,
-          campaignsCount,
-          connectedIntegrations,
+          leadsCount: 0,
+          campaignsCount: 0,
+          connectedIntegrations: 0,
           billingSummary: {
-            organizationId: org.id,
-            organizationName: org.name,
-            subscription: sub,
-            plan,
-            lifecycleState: lifecycle.lifecycleState,
-            isReadOnly: lifecycle.isReadOnly,
-            dataPreserved: true,
-            daysRemaining: lifecycle.daysRemaining,
+            organizationId: org.id, organizationName: org.name, subscription: sub, plan,
+            lifecycleState: lifecycle.lifecycleState, isReadOnly: lifecycle.isReadOnly,
+            dataPreserved: true, daysRemaining: lifecycle.daysRemaining,
             graceDaysRemaining: lifecycle.graceDaysRemaining,
-            trialEligible: org.organizationType !== 'internal' && !sub?.trialStartsAt && data.settings.defaultTrialDays > 0,
-            trialEligibilityReason: org.organizationType === 'internal' ? 'Internal organization' : 'Eligible when no prior trial',
-            meters,
-            highestWarningTier,
-            activeWarnings,
+            trialEligible: !sub?.trialStartsAt && data.settings.defaultTrialDays > 0,
+            trialEligibilityReason: 'Eligible when no prior trial',
+            meters, highestWarningTier, activeWarnings,
             liveAdSpendNotice: data.settings.liveAdSpendNotice,
             recentEvents: (eventsByOrg.get(org.id) || []).slice(0, 10),
             invoices: (invoicesByOrg.get(org.id) || []).slice(0, 10),
           },
         };
       });
-
       const totalPaidRevenueMinor = data.paymentTransactions
         .filter((p) => p.status === 'succeeded')
         .reduce((s, p) => s + p.amountMinor, 0);
@@ -3706,10 +3713,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const aiUsageByOrg = orgSummaries.map((org) => {
         const aiMeter = org.billingSummary.meters.find((m) => m.metric === 'ai_requests');
         const tokMeter = org.billingSummary.meters.find((m) => m.metric === 'ai_tokens');
-        const orgExecs = data.aiExecutions.filter((e) => e.organizationId === org.id);
-        const estimatedCostUsd = Number(
-          orgExecs.reduce((s, e) => s + Number(e.estimatedCostUsd || 0), 0).toFixed(6)
-        );
+        const estimatedCostUsd = 0;
         return {
           organizationId: org.id,
           organizationName: org.name,
@@ -3725,34 +3729,34 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         isPlatformAdmin: Boolean(req.isPlatformAdmin),
         overview: {
           totalOrganizations: orgSummaries.length,
-          clientOrganizations: orgSummaries.filter((o) => o.organizationType === 'client').length,
+          clientOrganizations: orgSummaries.length,
           activeSubscriptions: orgSummaries.filter((o) => o.billingSummary.lifecycleState === 'active').length,
           activeTrials: orgSummaries.filter((o) =>
             ['active_trial', 'trial_ending_soon', 'grace_period'].includes(o.billingSummary.lifecycleState)
           ).length,
           readOnlyExpiredTrials: orgSummaries.filter((o) => o.billingSummary.lifecycleState === 'read_only').length,
-          totalUsers: data.users.length,
-          totalProjects: data.projects.length,
-          activeProjects: data.projects.filter((p) => p.status === 'active' || p.status === 'in_review').length,
+          totalUsers: orgSummaries.length,
+          totalProjects: orgSummaries.reduce((sum, org) => sum + org.managedWorkspaceCount, 0),
+          activeProjects: orgSummaries.reduce((sum, org) => sum + org.managedWorkspaceCount, 0),
           totalPaidRevenueMinor,
           openInvoicesMinor,
-          totalCampaigns: unifiedCampaigns.length,
-          totalAiExecutions: data.aiExecutions.length,
+          totalCampaigns: 0,
+          totalAiExecutions: 0,
           auditedAccessSessions: data.adminWorkspaceAccessLogs.length,
         },
         organizations: orgSummaries,
-        users: data.users,
-        projects: data.projects,
+        users: data.users.filter((u) => orgSummaries.some((org) => org.ownerUserId === u.id)),
+        projects: [],
         plans: data.plans,
         subscriptionEvents: data.subEvents,
         invoices: data.invoices,
         paymentTransactions: data.paymentTransactions,
-        campaigns: unifiedCampaigns,
-        aiExecutions: data.aiExecutions,
+        campaigns: [],
+        aiExecutions: [],
         aiUsageByOrg,
-        integrations: data.integrations,
+        integrations: [],
         platformTeam: data.platformTeam,
-        auditLogs: data.auditLogs,
+        auditLogs: data.auditLogs.filter((log) => !log.organizationId),
         adminWorkspaceAccessLogs: data.adminWorkspaceAccessLogs,
         settings: data.settings,
         systemDiagnostics: diagnostics,
@@ -3800,7 +3804,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         entityId: org.id,
         details: `${org.name}: ${org.status} -> ${status}. Reason: ${healthNote}`,
       });
-      res.json(updated);
+      res.json({ id: updated.id, name: updated.name, status: updated.status });
     } catch (err) {
       next(err);
     }
@@ -3820,6 +3824,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
       const pmId = isUuid(projectManagerUserId) ? projectManagerUserId : req.user!.id;
       const orgUuid = isUuid(organizationId) ? organizationId : null;
+      if (!orgUuid) return res.status(400).json({ error: 'Create projects inside a workspace you belong to.' });
+      if (!(await assertOrgAccess(req, res, orgUuid, 'org.manage'))) return;
       const projectCode = `DSP-${Math.floor(300 + Math.random() * 699)}-${Date.now().toString().slice(-3)}`;
 
       const { data: project, error } = await db
@@ -3879,6 +3885,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const { data: project } = await db.from('dsp_projects').select('*').eq('id', req.params.id).maybeSingle();
       if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+      if (!project.organization_id || !(await assertOrgAccess(req, res, project.organization_id, 'org.manage'))) return;
 
       const { status, expenditureNaira, budgetNaira, notes } = req.body || {};
       const updates: Record<string, any> = {};
@@ -3923,6 +3930,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const { data: project } = await db.from('dsp_projects').select('*').eq('id', req.params.id).maybeSingle();
       if (!project) return res.status(404).json({ error: 'DSP project not found.' });
+      if (!project.organization_id || !(await assertOrgAccess(req, res, project.organization_id, 'org.manage'))) return;
 
       const { title, milestoneName, dueDate, priority, isMilestone } = req.body || {};
       if (!title) return res.status(400).json({ error: 'Task title is required.' });
@@ -3962,6 +3970,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     try {
       const db = req.dbClient;
       if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const { data: project } = await db.from('dsp_projects').select('id,organization_id').eq('id', req.params.id).maybeSingle();
+      if (!project || !project.organization_id) return res.status(404).json({ error: 'DSP project not found.' });
+      if (!(await assertOrgAccess(req, res, project.organization_id, 'org.manage'))) return;
 
       const { status } = req.body || {};
       if (!['todo', 'in_progress', 'review', 'completed', 'blocked'].includes(status)) {

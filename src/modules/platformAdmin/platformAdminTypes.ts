@@ -19,15 +19,10 @@ import type {
 
 export type AdminTabKey =
   | 'overview'
-  | 'projects'
   | 'organizations'
-  | 'clients_users'
   | 'subscriptions'
   | 'billing_revenue'
   | 'workspace_pricing'
-  | 'campaigns'
-  | 'ai_usage'
-  | 'integrations'
   | 'team_permissions'
   | 'analytics'
   | 'security_audit'
@@ -51,6 +46,9 @@ export interface PlatformAdminBootstrap {
     auditedAccessSessions: number;
   };
   organizations: (Organization & {
+    ownerName: string;
+    ownerEmail: string;
+    managedWorkspaceCount: number;
     membersCount: number;
     leadsCount: number;
     campaignsCount: number;

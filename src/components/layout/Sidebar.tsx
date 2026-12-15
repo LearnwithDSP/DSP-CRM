@@ -83,7 +83,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const openInboxCount = workspace?.inboxThreads.filter((t) => t.status === 'open').length || 0;
   const pendingApprovals = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
   const billingSummary = workspace?.billingSummary;
-  const showPlatformAdminLink = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+  const showPlatformAdminLink = Boolean(
+    (user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole) &&
+    activeOrganization?.organizationType === 'internal'
+  );
 
   const isEntitled = (moduleKey: string) => {
     if (activeOrgId === 'all') return true;
@@ -139,7 +142,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
           label: 'Client workspaces',
           icon: <Building2 className="w-4 h-4" />,
           badge: organizations.length,
-          visible: Boolean(user?.isPlatformSuperAdmin || organizations.length > 1),
+          visible: !isPlatformAdmin && organizations.length > 1,
         },
       ],
     },
@@ -262,7 +265,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
           </label>
           <select
             value={activeOrgId}
-            onChange={(e) => switchOrganization(e.target.value)}
+            onChange={(e) => {
+              const nextOrg = organizations.find((org) => org.id === e.target.value);
+              switchOrganization(e.target.value);
+              if (currentSection === 'platform_admin' && nextOrg?.organizationType !== 'internal') {
+                setCurrentSection('dashboard');
+              }
+            }}
             className="w-full bg-[#10251a] text-white border border-[#3b5b46] p-[8px_9px] rounded-[8px] text-[12px] outline-none cursor-pointer"
           >
             {organizations.map((org) => (
@@ -270,9 +279,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                 {org.name} · {org.organizationType === 'internal' ? 'Internal' : org.commercialModel.replace('_', ' ')}
               </option>
             ))}
-            {user?.isPlatformSuperAdmin && (
-              <option value="all">Agency overview · All clients</option>
-            )}
           </select>
         </div>
 

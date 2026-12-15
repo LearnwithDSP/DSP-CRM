@@ -341,7 +341,10 @@ export function logAudit(
 
 export function getAccessibleOrganizationsForUser(user: UserProfile): Organization[] {
   if (user.isPlatformSuperAdmin) {
-    return dbStore.organizations;
+    return dbStore.organizations.filter((org) =>
+      org.ownerUserId === user.id && (org.organizationType === 'internal' || org.isAdditionalWorkspace === true) &&
+      dbStore.memberships.some((m) => m.userId === user.id && m.organizationId === org.id && m.status === 'active')
+    );
   }
   const memberOrgIds = new Set(
     dbStore.memberships
@@ -370,8 +373,11 @@ export function hasActiveAuditedWorkspaceAccess(userId: string, orgId: string): 
 }
 
 export function canUserAccessOrganization(user: UserProfile, orgId: string): boolean {
-  if (user.isPlatformSuperAdmin) return true;
-  if (hasActiveAuditedWorkspaceAccess(user.id, orgId)) return true;
+  if (user.isPlatformSuperAdmin) {
+    const org = dbStore.organizations.find((item) => item.id === orgId);
+    return Boolean(org && org.ownerUserId === user.id && (org.organizationType === 'internal' || org.isAdditionalWorkspace === true) &&
+      dbStore.memberships.some((m) => m.userId === user.id && m.organizationId === orgId && m.status === 'active'));
+  }
   const isMember = dbStore.memberships.some(
     (m) => m.userId === user.id && m.organizationId === orgId && m.status === 'active'
   );
@@ -382,14 +388,11 @@ export function canUserAccessOrganization(user: UserProfile, orgId: string): boo
 }
 
 export function getUserPermissionsForOrganization(user: UserProfile, orgId: string): string[] {
-  if (user.isPlatformSuperAdmin) return ['*'];
-  if (hasActiveAuditedWorkspaceAccess(user.id, orgId)) {
-    return ROLE_PERMISSIONS.agency_account_manager;
-  }
   const membership = dbStore.memberships.find(
     (m) => m.userId === user.id && m.organizationId === orgId && m.status === 'active'
   );
   if (membership) return membership.permissions;
+  if (user.isPlatformSuperAdmin) return [];
   const assigned = dbStore.agencyAssignments.find(
     (a) => a.staffUserId === user.id && a.clientOrgId === orgId && a.status === 'active'
   );
