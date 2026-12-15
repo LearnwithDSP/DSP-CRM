@@ -27,7 +27,7 @@ import type { PlatformTeamRole } from '../../types/dspSmart';
 
 const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: 'Platform Overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
-  { key: 'organizations', label: 'Organisations', icon: <Building2 className="w-3.5 h-3.5" /> },
+  { key: 'organizations', label: `Organisations (${data?.organizations.length || 0})`, icon: <Building2 className="w-3.5 h-3.5" /> },
   { key: 'subscriptions', label: 'Subscriptions', icon: <CreditCard className="w-3.5 h-3.5" /> },
   { key: 'billing_revenue', label: 'Billing & Revenue', icon: <Receipt className="w-3.5 h-3.5" /> },
   { key: 'workspace_pricing', label: 'Workspace Pricing', icon: <Layers3 className="w-3.5 h-3.5" /> },
@@ -202,7 +202,9 @@ export const PlatformAdminModule: React.FC = () => {
     const matchesQ =
       !orgSearch.trim() ||
       o.name.toLowerCase().includes(orgSearch.toLowerCase()) ||
-      o.industry.toLowerCase().includes(orgSearch.toLowerCase());
+      o.industry.toLowerCase().includes(orgSearch.toLowerCase()) ||
+      o.ownerName.toLowerCase().includes(orgSearch.toLowerCase()) ||
+      o.ownerEmail.toLowerCase().includes(orgSearch.toLowerCase());
     const matchesStatus =
       orgStatusFilter === 'all' ||
       o.status === orgStatusFilter ||
@@ -398,7 +400,7 @@ export const PlatformAdminModule: React.FC = () => {
             <input
               value={orgSearch}
               onChange={(e) => setOrgSearch(e.target.value)}
-              placeholder="Search organizations or industries…"
+              placeholder="Search account owners or organisations…"
               className="w-full sm:w-72 border border-[#e6ece8] rounded-lg px-3 py-2 text-xs bg-white outline-none focus:border-[#16834b]"
             />
             <select
@@ -420,9 +422,9 @@ export const PlatformAdminModule: React.FC = () => {
             <table className="w-full border-collapse min-w-[860px]">
               <thead>
                 <tr className="bg-[#f8faf8] text-[#77847c] text-[10px] uppercase tracking-[0.08em]">
-                  <th className="text-left px-4 py-3 font-extrabold">Organisation</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Model & plan</th>
-                  <th className="text-left px-4 py-3 font-extrabold">Footprint</th>
+                  <th className="text-left px-4 py-3 font-extrabold">Account owner</th>
+                  <th className="text-left px-4 py-3 font-extrabold">Organisation & plan</th>
+                  <th className="text-left px-4 py-3 font-extrabold">Projects managed</th>
                   <th className="text-left px-4 py-3 font-extrabold">Trial / billing state</th>
                   <th className="text-left px-4 py-3 font-extrabold">Org status</th>
                   <th className="text-right px-4 py-3 font-extrabold">Admin actions</th>
@@ -434,22 +436,19 @@ export const PlatformAdminModule: React.FC = () => {
                   return (
                     <tr key={org.id} className="hover:bg-[#fbfdfb]">
                       <td className="px-4 py-3">
-                        <strong className="text-[#15221b] block">{org.name}</strong>
-                        <span className="text-[11px] text-[#718078]">
-                          {org.industry} · {org.countryCode || 'NG'}
-                        </span>
+                        <strong className="text-[#15221b] block">{org.ownerName}</strong>
+                        <span className="text-[11px] text-[#718078]">{org.ownerEmail}</span>
                       </td>
                       <td className="px-4 py-3">
                         <span className="capitalize block text-[#15221b]">
-                          {org.commercialModel.replace('_', ' ')}
+                          {org.name}
                         </span>
                         <span className="text-[11px] text-[#718078]">
                           {bs.plan?.name || 'No plan'}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-[#52635a] tabular-nums">
-                        {org.membersCount} seats · {org.leadsCount} deals · {org.campaignsCount} campaigns ·{' '}
-                        {org.connectedIntegrations} integrations
+                        <strong className="text-[#15221b]">{org.managedWorkspaceCount}</strong> workspaces
                       </td>
                       <td className="px-4 py-3">
                         <StatusLabel
@@ -506,24 +505,6 @@ export const PlatformAdminModule: React.FC = () => {
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* 4. CLIENTS & USERS */}
-
-                    </td>
-                    <td className="px-4 py-3 text-[#52635a]">
-                      {u.memberships.length === 0
-                        ? 'No organization memberships'
-                        : u.memberships
-                            .map((m) => `${m.organizationName} (${m.roleLabel})`)
-                            .join(' · ')}
-                    </td>
-                  </tr>
-                ))}
               </tbody>
             </table>
           </div>

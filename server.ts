@@ -3587,72 +3587,57 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
       const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
-      const orgSummaries = data.organizations.map((org) => {
+      const accountGroups = new Map<string, typeof data.organizations>();
+      for (const org of data.organizations) {
+        if (org.organizationType !== 'client' || !org.ownerUserId) continue;
+        const owner = data.users.find((u) => u.id === org.ownerUserId);
+        if (!owner || owner.isPlatformSuperAdmin) continue;
+        const rows = accountGroups.get(org.ownerUserId) || [];
+        rows.push(org);
+        accountGroups.set(org.ownerUserId, rows);
+      }
+
+      const orgSummaries = Array.from(accountGroups.entries()).map(([ownerId, workspaces]) => {
+        const owner = data.users.find((u) => u.id === ownerId);
+        const org = [...workspaces].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
         const sub = subsByOrg.get(org.id) || null;
         const plan = sub ? plansById.get(sub.planId) || data.plans.find((p) => p.planKey === sub.planKey) || null : null;
-        const membersCount = data.memberships.filter((m) => m.organizationId === org.id && m.status === 'active').length;
-        const leadsCount = data.oppsRaw.filter((o: any) => o.organization_id === org.id).length;
-        const campaignsCount =
-          data.campaignsRaw.filter((c: any) => c.organization_id === org.id).length +
-          data.adsRaw.filter((a: any) => a.organization_id === org.id).length +
-          data.progRaw.filter((p: any) => p.organization_id === org.id).length;
-        const connectedIntegrations = data.integrations.filter(
-          (i) => i.organizationId === org.id && i.status === 'connected'
-        ).length;
-
+        const membersCount = workspaces.reduce((sum, item) =>
+          sum + data.memberships.filter((m) => m.organizationId === item.id && m.status === 'active').length, 0);
         const usage = usageByOrg.get(org.id) || {
-          organizationId: org.id,
-          periodStart,
-          periodEnd,
-          aiRequestsUsed: data.aiExecutions.filter((e) => e.organizationId === org.id).length,
-          aiTokensUsed: data.aiExecutions
-            .filter((e) => e.organizationId === org.id)
-            .reduce((s, e) => s + (e.totalTokens || 0), 0),
-          activeSeats: membersCount,
-          connectedAdAccounts: connectedIntegrations,
-          activeCampaigns: campaignsCount,
-          activeWorkflows: 0,
-          crmContactsCount: 0,
-          storageUsedMb: 0,
-          updatedAt: now.toISOString(),
+          organizationId: org.id, periodStart, periodEnd, aiRequestsUsed: 0, aiTokensUsed: 0,
+          activeSeats: membersCount, connectedAdAccounts: 0, activeCampaigns: 0,
+          activeWorkflows: 0, crmContactsCount: 0, storageUsedMb: 0, updatedAt: now.toISOString(),
         };
-
         const lifecycle = evaluateLifecyclePure(org, sub, data.settings);
         const meters = computeUsageMetersFromValues(usage, plan, sub, data.settings);
         const activeWarnings = meters.filter((m) => m.warningTier >= 50);
         const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
-          (max, m) => (m.warningTier > max ? m.warningTier : max),
-          0
+          (max, m) => (m.warningTier > max ? m.warningTier : max), 0
         );
-
         return {
           ...org,
+          ownerName: owner?.fullName || 'Account owner',
+          ownerEmail: owner?.email || '',
+          managedWorkspaceCount: workspaces.filter((item) => item.status !== 'archived').length,
           membersCount,
-          leadsCount,
-          campaignsCount,
-          connectedIntegrations,
+          leadsCount: 0,
+          campaignsCount: 0,
+          connectedIntegrations: 0,
           billingSummary: {
-            organizationId: org.id,
-            organizationName: org.name,
-            subscription: sub,
-            plan,
-            lifecycleState: lifecycle.lifecycleState,
-            isReadOnly: lifecycle.isReadOnly,
-            dataPreserved: true,
-            daysRemaining: lifecycle.daysRemaining,
+            organizationId: org.id, organizationName: org.name, subscription: sub, plan,
+            lifecycleState: lifecycle.lifecycleState, isReadOnly: lifecycle.isReadOnly,
+            dataPreserved: true, daysRemaining: lifecycle.daysRemaining,
             graceDaysRemaining: lifecycle.graceDaysRemaining,
-            trialEligible: org.organizationType !== 'internal' && !sub?.trialStartsAt && data.settings.defaultTrialDays > 0,
-            trialEligibilityReason: org.organizationType === 'internal' ? 'Internal organization' : 'Eligible when no prior trial',
-            meters,
-            highestWarningTier,
-            activeWarnings,
+            trialEligible: !sub?.trialStartsAt && data.settings.defaultTrialDays > 0,
+            trialEligibilityReason: 'Eligible when no prior trial',
+            meters, highestWarningTier, activeWarnings,
             liveAdSpendNotice: data.settings.liveAdSpendNotice,
             recentEvents: (eventsByOrg.get(org.id) || []).slice(0, 10),
             invoices: (invoicesByOrg.get(org.id) || []).slice(0, 10),
           },
         };
       });
-
       const totalPaidRevenueMinor = data.paymentTransactions
         .filter((p) => p.status === 'succeeded')
         .reduce((s, p) => s + p.amountMinor, 0);
@@ -3725,34 +3710,34 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         isPlatformAdmin: Boolean(req.isPlatformAdmin),
         overview: {
           totalOrganizations: orgSummaries.length,
-          clientOrganizations: orgSummaries.filter((o) => o.organizationType === 'client').length,
+          clientOrganizations: orgSummaries.length,
           activeSubscriptions: orgSummaries.filter((o) => o.billingSummary.lifecycleState === 'active').length,
           activeTrials: orgSummaries.filter((o) =>
             ['active_trial', 'trial_ending_soon', 'grace_period'].includes(o.billingSummary.lifecycleState)
           ).length,
           readOnlyExpiredTrials: orgSummaries.filter((o) => o.billingSummary.lifecycleState === 'read_only').length,
-          totalUsers: data.users.length,
-          totalProjects: data.projects.length,
-          activeProjects: data.projects.filter((p) => p.status === 'active' || p.status === 'in_review').length,
+          totalUsers: orgSummaries.length,
+          totalProjects: orgSummaries.reduce((sum, org) => sum + org.managedWorkspaceCount, 0),
+          activeProjects: orgSummaries.reduce((sum, org) => sum + org.managedWorkspaceCount, 0),
           totalPaidRevenueMinor,
           openInvoicesMinor,
-          totalCampaigns: unifiedCampaigns.length,
-          totalAiExecutions: data.aiExecutions.length,
+          totalCampaigns: 0,
+          totalAiExecutions: 0,
           auditedAccessSessions: data.adminWorkspaceAccessLogs.length,
         },
         organizations: orgSummaries,
-        users: data.users,
-        projects: data.projects,
+        users: data.users.filter((u) => orgSummaries.some((org) => org.ownerUserId === u.id)),
+        projects: [],
         plans: data.plans,
         subscriptionEvents: data.subEvents,
         invoices: data.invoices,
         paymentTransactions: data.paymentTransactions,
-        campaigns: unifiedCampaigns,
-        aiExecutions: data.aiExecutions,
+        campaigns: [],
+        aiExecutions: [],
         aiUsageByOrg,
-        integrations: data.integrations,
+        integrations: [],
         platformTeam: data.platformTeam,
-        auditLogs: data.auditLogs,
+        auditLogs: data.auditLogs.filter((log) => !log.organizationId),
         adminWorkspaceAccessLogs: data.adminWorkspaceAccessLogs,
         settings: data.settings,
         systemDiagnostics: diagnostics,

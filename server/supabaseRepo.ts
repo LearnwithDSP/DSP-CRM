@@ -126,6 +126,7 @@ function mapOrgRow(row: any): Organization {
     id: row.id,
     name: row.name,
     slug: row.slug,
+    ownerUserId: row.owner_user_id || null,
     organizationType: (row.organization_type || 'client') as Organization['organizationType'],
     commercialModel: (row.commercial_model || 'self_service') as Organization['commercialModel'],
     status,

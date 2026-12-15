@@ -46,6 +46,9 @@ export interface PlatformAdminBootstrap {
     auditedAccessSessions: number;
   };
   organizations: (Organization & {
+    ownerName: string;
+    ownerEmail: string;
+    managedWorkspaceCount: number;
     membersCount: number;
     leadsCount: number;
     campaignsCount: number;
