@@ -111,7 +111,7 @@ export const LeadEngagementModule: React.FC = () => {
     setError(null);
     try {
       const campaignName = `${channel === 'email' ? 'Email' : 'WhatsApp'} nurture · ${segment === 'all' ? 'All contacts' : segment}`;
-      await apiRequest('/api/marketing/campaigns', {
+      const savedCampaign = await apiRequest<{ recipientSnapshot?: { eligible: number; excluded: number } }>('/api/marketing/campaigns', {
         method: 'POST',
         headers: { 'X-Organization-Id': organizationId },
         body: JSON.stringify({
@@ -126,7 +126,8 @@ export const LeadEngagementModule: React.FC = () => {
       });
       await refreshWorkspace();
       setSavedForApproval(true);
-      showToast('Campaign saved and submitted to the approval queue. No messages were sent.');
+      const snapshot = savedCampaign?.recipientSnapshot;
+      showToast(snapshot ? `Saved for approval · ${snapshot.eligible} eligible, ${snapshot.excluded} excluded. No messages were sent.` : 'Campaign saved for approval. No messages were sent.');
     } catch (err: any) {
       setError(err?.message || 'Unable to save this campaign.');
     } finally {
