@@ -347,7 +347,7 @@ export const BillingModule: React.FC = () => {
             <h3 className="mt-1 mb-1 text-[16px] font-bold text-[#15221b]">Add another business workspace</h3>
             <p className="m-0 max-w-2xl text-xs leading-5 text-[#718078]">Each additional workspace is managed independently and billed separately from your main DSP CRM subscription. Volume discounts, when configured, apply only to additional workspaces.</p>
           </div>
-          <span className="rounded-full bg-[#fff5df] px-3 py-1.5 text-[11px] font-bold text-[#8a5a10]">Monthly add-on · renewal automation pending</span>
+          <span className="rounded-full bg-[#fff5df] px-3 py-1.5 text-[11px] font-bold text-[#8a5a10]">Monthly add-on · automatic renewal available</span>
         </div>
         <form onSubmit={handleAddWorkspace} className="mt-4 flex flex-col gap-3">
           <label className="block flex-1 text-xs font-semibold text-[#52635a]">
@@ -367,7 +367,7 @@ export const BillingModule: React.FC = () => {
           </button>
           </div>
         </form>
-        <p className="mt-3 mb-0 text-[11px] leading-5 text-[#7b8980]">Payment is processed by DSP Academy through Paystack. The workspace remains unavailable until payment is independently verified. Automatic recurring renewals are not yet enabled; platform administrators must keep workspace pricing disabled until renewal automation is ready. Client payments and client invoices are not collected through this feature.</p>
+        <p className="mt-3 mb-0 text-[11px] leading-5 text-[#7b8980]">Payment is processed by DSP Academy through Paystack. The workspace remains unavailable until payment is independently verified. Automatic renewal is enabled only when Paystack confirms a reusable card authorization. Client payments and client invoices are not collected through this feature.</p>
       </section>
 
       <section className="rounded-[13px] border border-[#e6ece8] bg-white p-5 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
