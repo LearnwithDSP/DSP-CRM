@@ -3340,6 +3340,65 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
 
+  app.get('/api/billing/additional-workspaces', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const adminDb = createVaultServiceRoleClient();
+      if (!adminDb) return res.status(503).json({ error: 'Secure billing services are unavailable.' });
+      const billingOrgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!isUuid(billingOrgId)) return res.status(400).json({ error: 'Select your billing workspace.' });
+      if (!(await assertOrgAccess(req, res, billingOrgId, 'org.manage'))) return;
+      const { data: ownerOrg } = await adminDb.from('organizations').select('owner_user_id').eq('id', billingOrgId).maybeSingle();
+      if (!ownerOrg || ownerOrg.owner_user_id !== req.user!.id) return res.status(403).json({ error: 'Only the primary account owner can manage additional workspaces.' });
+      const { data: addons, error } = await adminDb.from('additional_workspace_subscriptions')
+        .select('id,workspace_organization_id,status,currency,unit_price_minor,net_unit_price_minor,discount_percent,current_period_start,current_period_end,auto_renew,cancel_at_period_end,next_billing_at')
+        .eq('billing_organization_id', billingOrgId).order('created_at', { ascending: false });
+      if (error) throw error;
+      const workspaceIds = (addons || []).map((x: any) => x.workspace_organization_id);
+      const { data: orgs, error: orgError } = workspaceIds.length
+        ? await adminDb.from('organizations').select('id,name,status').in('id', workspaceIds)
+        : { data: [], error: null };
+      if (orgError) throw orgError;
+      const addonIds = (addons || []).map((x: any) => x.id);
+      const { data: methods, error: methodError } = addonIds.length
+        ? await adminDb.from('additional_workspace_payment_methods').select('additional_workspace_subscription_id,card_last4,card_brand,status,reusable').in('additional_workspace_subscription_id', addonIds)
+        : { data: [], error: null };
+      if (methodError) throw methodError;
+      const orgById = new Map((orgs || []).map((x: any) => [x.id, x]));
+      const methodByAddon = new Map((methods || []).map((x: any) => [x.additional_workspace_subscription_id, x]));
+      return res.json({ subscriptions: (addons || []).map((x: any) => ({
+        ...x,
+        workspaceName: (orgById.get(x.workspace_organization_id) as any)?.name || 'Additional workspace',
+        workspaceStatus: (orgById.get(x.workspace_organization_id) as any)?.status || 'unknown',
+        paymentMethod: methodByAddon.get(x.id) || null,
+      })) });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/billing/additional-workspaces/:subscriptionId/cancel-renewal', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const adminDb = createVaultServiceRoleClient();
+      if (!adminDb) return res.status(503).json({ error: 'Secure billing services are unavailable.' });
+      const billingOrgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      const subscriptionId = String(req.params.subscriptionId || '');
+      if (!isUuid(billingOrgId) || !isUuid(subscriptionId)) return res.status(400).json({ error: 'A valid billing workspace and subscription are required.' });
+      if (!(await assertOrgAccess(req, res, billingOrgId, 'org.manage'))) return;
+      const { data: ownerOrg } = await adminDb.from('organizations').select('owner_user_id').eq('id', billingOrgId).maybeSingle();
+      if (!ownerOrg || ownerOrg.owner_user_id !== req.user!.id) return res.status(403).json({ error: 'Only the primary account owner can cancel workspace renewal.' });
+      const { data: addon, error: addonError } = await adminDb.from('additional_workspace_subscriptions')
+        .select('id,status,current_period_end,billing_organization_id').eq('id', subscriptionId).eq('billing_organization_id', billingOrgId).maybeSingle();
+      if (addonError) throw addonError;
+      if (!addon) return res.status(404).json({ error: 'Additional workspace subscription not found.' });
+      if (!['active','past_due','cancel_at_period_end'].includes(addon.status)) return res.status(409).json({ error: 'This subscription cannot be cancelled in its current state.' });
+      const { error: updateError } = await adminDb.from('additional_workspace_subscriptions').update({
+        auto_renew: false, cancel_at_period_end: true, status: 'cancel_at_period_end', cancelled_at: new Date().toISOString(),
+      }).eq('id', subscriptionId);
+      if (updateError) throw updateError;
+      const { error: methodError } = await adminDb.from('additional_workspace_payment_methods').update({ status: 'revoked', updated_at: new Date().toISOString() }).eq('additional_workspace_subscription_id', subscriptionId).eq('status', 'active');
+      if (methodError) throw methodError;
+      return res.json({ ok: true, status: 'cancel_at_period_end', accessUntil: addon.current_period_end, message: 'Automatic renewal has been cancelled. Workspace access remains available until the paid period ends.' });
+    } catch (error) { next(error); }
+  });
+
   app.post('/api/internal/billing/additional-workspace-renewals/run', async (req: Request, res, next) => {
     try {
       const expected = process.env.PAYSTACK_RENEWAL_CRON_SECRET?.trim() || '';
