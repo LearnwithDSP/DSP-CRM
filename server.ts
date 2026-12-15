@@ -1261,19 +1261,28 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         const { data: contacts, error: contactsError } = await db.from('contacts')
           .select('id,email,phone,whatsapp,whatsapp_phone_e164')
           .eq('organization_id', orgId).in('id', requestedIds);
-        if (contactsError) return res.status(400).json({ error: contactsError.message });
+        if (contactsError) {
+          await db.from('marketing_campaigns').delete().eq('id', campaign.id).eq('organization_id', orgId);
+          return res.status(400).json({ error: contactsError.message });
+        }
         const { data: consents, error: consentError } = await db.from('contact_channel_consents')
           .select('id,contact_id,consent_status')
           .eq('organization_id', orgId).eq('channel', channel).eq('consent_status', 'opted_in')
           .in('contact_id', requestedIds);
-        if (consentError) return res.status(400).json({ error: consentError.message });
+        if (consentError) {
+          await db.from('marketing_campaigns').delete().eq('id', campaign.id).eq('organization_id', orgId);
+          return res.status(400).json({ error: consentError.message });
+        }
         const consentByContact = new Map((consents || []).map((row: any) => [row.contact_id, row]));
         const emails = channel === 'email' ? (contacts || []).map((row: any) => String(row.email || '').trim().toLowerCase()).filter(Boolean) : [];
         let suppressed = new Set<string>();
         if (emails.length) {
           const { data: suppressionRows, error: suppressionError } = await db.from('email_suppressions')
             .select('email').eq('organization_id', orgId).in('email', emails);
-          if (suppressionError) return res.status(400).json({ error: suppressionError.message });
+          if (suppressionError) {
+            await db.from('marketing_campaigns').delete().eq('id', campaign.id).eq('organization_id', orgId);
+            return res.status(400).json({ error: suppressionError.message });
+          }
           suppressed = new Set((suppressionRows || []).map((row: any) => String(row.email).toLowerCase()));
         }
         const snapshots = (contacts || []).map((contact: any) => {
@@ -1307,7 +1316,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
 
-      await db.from('tasks_and_approvals').insert({
+      const { error: approvalTaskError } = await db.from('tasks_and_approvals').insert({
         organization_id: orgId,
         item_kind: 'approval',
         category: 'Marketing',
@@ -1319,6 +1328,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         priority: 'high',
         status: 'pending',
       });
+      if (approvalTaskError) {
+        await db.from('marketing_campaigns').delete().eq('id', campaign.id).eq('organization_id', orgId);
+        return res.status(400).json({ error: 'Campaign was not saved because its approval task could not be created: ' + approvalTaskError.message });
+      }
 
       await incrementUsageCounterLive(db, orgId, { campaigns: 1 });
       await recordAuditLogDb(db, {
@@ -1390,23 +1403,57 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         : { data: [], error: null };
       if (activeConsentError) return res.status(400).json({ error: activeConsentError.message });
       const activeConsentIds = new Set((activeConsents || []).map((row: any) => row.contact_id));
+      const contactLookup = contactIds.length
+        ? await db.from('contacts').select('id,email,phone,whatsapp,whatsapp_phone_e164')
+            .eq('organization_id', orgId).in('id', contactIds)
+        : { data: [], error: null };
+      if (contactLookup.error) return res.status(400).json({ error: contactLookup.error.message });
+      const currentContactById = new Map((contactLookup.data || []).map((contact: any) => [contact.id, contact]));
       const emailValues = campaign.channel === 'email' ? previouslyEligible.map((row: any) => row.recipient_value).filter(Boolean) : [];
       const { data: currentSuppressions, error: currentSuppressionError } = emailValues.length
         ? await db.from('email_suppressions').select('email').eq('organization_id', orgId).in('email', emailValues)
         : { data: [], error: null };
       if (currentSuppressionError) return res.status(400).json({ error: currentSuppressionError.message });
       const suppressedValues = new Set((currentSuppressions || []).map((row: any) => String(row.email).toLowerCase()));
-      const invalidated = previouslyEligible.filter((row: any) =>
-        !activeConsentIds.has(row.contact_id) ||
-        (campaign.channel === 'email' && suppressedValues.has(String(row.recipient_value || '').toLowerCase()))
-      );
+      const invalidated = previouslyEligible.filter((row: any) => {
+        const contact: any = currentContactById.get(row.contact_id);
+        const currentValue = !contact ? '' : campaign.channel === 'email'
+          ? String(contact.email || '').trim().toLowerCase()
+          : String(contact.whatsapp_phone_e164 || contact.whatsapp || contact.phone || '').replace(/[\s()-]/g, '');
+        const snapshotValue = String(row.recipient_value || '');
+        const recipientChanged = !contact || currentValue !== snapshotValue;
+        const recipientMissing = !currentValue;
+        const recipientInvalid = currentValue && (campaign.channel === 'email'
+          ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(currentValue)
+          : !/^\\+?[1-9]\d{7,14}$/.test(currentValue));
+        return !activeConsentIds.has(row.contact_id) ||
+          (campaign.channel === 'email' && suppressedValues.has(snapshotValue.toLowerCase())) ||
+          recipientChanged || Boolean(recipientMissing) || Boolean(recipientInvalid);
+      });
       for (const row of invalidated) {
-        const isSuppressed = campaign.channel === 'email' && suppressedValues.has(String(row.recipient_value || '').toLowerCase());
+        const contact: any = currentContactById.get(row.contact_id);
+        const currentValue = !contact ? '' : campaign.channel === 'email'
+          ? String(contact.email || '').trim().toLowerCase()
+          : String(contact.whatsapp_phone_e164 || contact.whatsapp || contact.phone || '').replace(/[\s()-]/g, '');
+        const snapshotValue = String(row.recipient_value || '');
+        const isSuppressed = campaign.channel === 'email' && suppressedValues.has(snapshotValue.toLowerCase());
+        const recipientChanged = !contact || currentValue !== snapshotValue;
+        const recipientMissing = !currentValue;
+        const recipientInvalid = currentValue && (campaign.channel === 'email'
+          ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(currentValue)
+          : !/^\\+?[1-9]\d{7,14}$/.test(currentValue));
+        const eligibility = isSuppressed ? 'suppressed' :
+          !activeConsentIds.has(row.contact_id) ? 'no_channel_consent' :
+          recipientMissing ? 'missing_detail' : 'invalid_detail';
+        const reason = isSuppressed ? 'Added to suppression list after audience snapshot.' :
+          !activeConsentIds.has(row.contact_id) ? 'Channel consent is no longer active.' :
+          recipientMissing ? 'Recipient detail is now missing.' :
+          recipientInvalid ? 'Current recipient detail is invalid.' :
+          recipientChanged ? 'Recipient detail changed after audience snapshot; create a fresh campaign snapshot.' :
+          'Recipient detail failed schedule-time validation.';
         const { error: updateSnapshotError } = await db.from('marketing_campaign_recipient_snapshots')
-          .update({
-            eligibility_status: isSuppressed ? 'suppressed' : 'no_channel_consent',
-            exclusion_reason: isSuppressed ? 'Added to suppression list after audience snapshot.' : 'Channel consent is no longer active.',
-          }).eq('id', row.id).eq('organization_id', orgId);
+          .update({ eligibility_status: eligibility, exclusion_reason: reason })
+          .eq('id', row.id).eq('organization_id', orgId);
         if (updateSnapshotError) return res.status(400).json({ error: updateSnapshotError.message });
       }
       const eligibleCount = previouslyEligible.length - invalidated.length;
