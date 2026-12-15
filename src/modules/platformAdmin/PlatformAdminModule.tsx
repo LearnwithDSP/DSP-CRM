@@ -15,6 +15,7 @@ import {
   BarChart3,
   FileSearch,
   Sliders,
+  Layers3,
   ArrowUpRight,
   RefreshCw,
   Lock,
@@ -26,6 +27,7 @@ import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { PlatformAdminProjectsTab } from './PlatformAdminProjectsTab';
 import { PlatformAdminBillingTab } from './PlatformAdminBillingTab';
+import { PlatformAdminWorkspacePricingTab } from './PlatformAdminWorkspacePricingTab';
 import type { AdminTabKey, PlatformAdminBootstrap } from './platformAdminTypes';
 import type { PlatformTeamRole } from '../../types/dspSmart';
 
@@ -36,6 +38,7 @@ const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] =
   { key: 'clients_users', label: 'Clients & Users', icon: <Users className="w-3.5 h-3.5" /> },
   { key: 'subscriptions', label: 'Subscriptions', icon: <CreditCard className="w-3.5 h-3.5" /> },
   { key: 'billing_revenue', label: 'Billing & Revenue', icon: <Receipt className="w-3.5 h-3.5" /> },
+  { key: 'workspace_pricing', label: 'Workspace Pricing', icon: <Layers3 className="w-3.5 h-3.5" /> },
   { key: 'campaigns', label: 'Campaign Management', icon: <Megaphone className="w-3.5 h-3.5" /> },
   { key: 'ai_usage', label: 'AI Usage & Management', icon: <Sparkles className="w-3.5 h-3.5" /> },
   { key: 'integrations', label: 'Integrations', icon: <Plug className="w-3.5 h-3.5" /> },
@@ -267,7 +270,7 @@ export const PlatformAdminModule: React.FC = () => {
         {ADMIN_TABS.map((tab) => {
           const isCurrent = activeTab === tab.key;
           const adminOnlyTab =
-            tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions';
+            tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions' || tab.key === 'workspace_pricing';
           if (adminOnlyTab && !data.isPlatformAdmin) return null;
           return (
             <button
@@ -1061,6 +1064,10 @@ export const PlatformAdminModule: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {activeTab === 'workspace_pricing' && (
+        <PlatformAdminWorkspacePricingTab showToast={showToast} />
       )}
 
       {/* 13. PLATFORM SETTINGS */}
