@@ -1425,7 +1425,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         const recipientMissing = !currentValue;
         const recipientInvalid = currentValue && (campaign.channel === 'email'
           ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(currentValue)
-          : !/^\\+?[1-9]\d{7,14}$/.test(currentValue));
+          : !/^\+?[1-9]\d{7,14}$/.test(currentValue));
         return !activeConsentIds.has(row.contact_id) ||
           (campaign.channel === 'email' && suppressedValues.has(snapshotValue.toLowerCase())) ||
           recipientChanged || Boolean(recipientMissing) || Boolean(recipientInvalid);
@@ -1441,7 +1441,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         const recipientMissing = !currentValue;
         const recipientInvalid = currentValue && (campaign.channel === 'email'
           ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(currentValue)
-          : !/^\\+?[1-9]\d{7,14}$/.test(currentValue));
+          : !/^\+?[1-9]\d{7,14}$/.test(currentValue));
         const eligibility = isSuppressed ? 'suppressed' :
           !activeConsentIds.has(row.contact_id) ? 'no_channel_consent' :
           recipientMissing ? 'missing_detail' : 'invalid_detail';
