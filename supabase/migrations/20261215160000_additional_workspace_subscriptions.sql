@@ -65,8 +65,10 @@ begin
   end if;
   v_metadata := coalesce(v_payment.raw_metadata, '{}'::jsonb);
   if v_metadata->>'purchaseType' <> 'additional_workspace'
-     or nullif(v_metadata->>'additionalWorkspaceSubscriptionId','') is null then
-    raise exception 'Payment is not an additional workspace purchase.';
+     or nullif(v_metadata->>'additionalWorkspaceSubscriptionId','') is null
+     or nullif(v_metadata->>'workspaceOrganizationId','') is null
+     or coalesce(p_provider_transaction_id, '') = '' then
+    raise exception 'Payment is not a complete additional workspace purchase.';
   end if;
   select * into v_addon
   from public.additional_workspace_subscriptions
@@ -87,9 +89,23 @@ begin
         current_period_end = v_now + interval '1 month',
         updated_at = v_now
     where id = v_addon.id;
+  if (v_metadata->>'workspaceOrganizationId')::uuid <> v_addon.workspace_organization_id then
+    raise exception 'Payment workspace does not match the pending subscription.';
+  end if;
   update public.organizations
     set status = 'active', updated_at = v_now
     where id = v_addon.workspace_organization_id;
+  update public.organization_members
+    set membership_status = 'active',
+        joined_at = v_now,
+        is_primary_owner = true,
+        updated_at = v_now
+    where organization_id = v_addon.workspace_organization_id
+      and user_id = v_addon.created_by
+      and membership_status = 'invited';
+  if not found then
+    raise exception 'Pending workspace owner membership was not found.';
+  end if;
   update public.payment_transactions
     set status = 'succeeded',
         paid_at = v_now,
