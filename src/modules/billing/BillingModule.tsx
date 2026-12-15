@@ -43,12 +43,12 @@ export const BillingModule: React.FC = () => {
     (async () => {
       try {
         if (!reference) throw new Error('Paystack returned without a workspace payment reference.');
-        await apiRequest('/api/billing/additional-workspaces/verify', {
+        const verification = await apiRequest<{ autoRenewalEnabled?: boolean; renewalMessage?: string }>('/api/billing/additional-workspaces/verify', {
           method: 'POST', body: JSON.stringify({ reference }),
         });
         if (!active) return;
         await refreshWorkspace();
-        showToast('Additional workspace payment verified. Workspace access is now active.');
+        showToast(verification.autoRenewalEnabled ? 'Payment verified. Monthly automatic renewal is enabled.' : (verification.renewalMessage || 'Payment verified. Workspace access is active; renewal will require manual payment.'));
       } catch (err: any) {
         if (active) showToast(err?.message || 'Workspace payment is not yet verified. Your workspace remains pending until confirmation.');
       } finally {
