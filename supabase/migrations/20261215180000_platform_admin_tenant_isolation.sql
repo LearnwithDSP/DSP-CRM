@@ -104,6 +104,7 @@ AS $function$
               'content.read','content.write','ads.read','ads.write',
               'inbox.read','inbox.write','ai.use','automation.read',
               'integrations.read','integrations.write',
+              'integrations.read','integrations.write',
               'finance.read','team.read','team.manage','approvals.review',
               'org.manage','reports.read','billing.read'
             ]::text[])
@@ -127,7 +128,7 @@ AS $function$
               AND (op.permission_key = perm_key OR op.permission_key = '*')
           )
           OR (
-            r.role_key IN ('org_owner', 'org_admin', 'client_owner')
+            r.role_key IN ('org_owner', 'org_admin', 'client_owner', 'client_admin')
             AND perm_key = ANY (ARRAY[
               'crm.read','crm.write','marketing.read','marketing.write',
               'content.read','content.write','ads.read','ads.write',
