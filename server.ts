@@ -981,7 +981,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         entityId: opp.id,
         details: `${opp.title}: ${prev} -> ${stageName}`,
       });
-      res.json({ id: updated.id, name: updated.name, status: updated.status });
+      res.json(updated);
     } catch (err) {
       next(err);
     }
@@ -3794,7 +3794,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         entityId: org.id,
         details: `${org.name}: ${org.status} -> ${status}. Reason: ${healthNote}`,
       });
-      res.json(updated);
+      res.json({ id: updated.id, name: updated.name, status: updated.status });
     } catch (err) {
       next(err);
     }
