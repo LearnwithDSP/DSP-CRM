@@ -1009,6 +1009,15 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         .single();
       if (error) return res.status(400).json({ error: error.message });
 
+      if (item.item_kind === 'approval' && item.related_entity_type === 'marketing_campaigns' && ['approved', 'rejected'].includes(status)) {
+        const campaignStatus = status === 'approved' ? 'approved' : 'draft';
+        const { error: campaignError } = await db.from('marketing_campaigns')
+          .update({ status: campaignStatus })
+          .eq('id', item.related_entity_id)
+          .eq('organization_id', item.organization_id);
+        if (campaignError) return res.status(400).json({ error: 'Approval was recorded, but the campaign status could not be synchronized: ' + campaignError.message });
+      }
+
       await recordAuditLogDb(db, {
         organizationId: item.organization_id,
         actorUserId: req.user!.id,
