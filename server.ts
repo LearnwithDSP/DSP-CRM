@@ -690,7 +690,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         db,
         orgId,
         user,
-        Boolean(req.isPlatformAdmin),
+        false,
         canReadFinance
       );
 
