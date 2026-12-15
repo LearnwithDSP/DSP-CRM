@@ -37,6 +37,7 @@ export interface Organization {
   name: string;
   slug: string;
   ownerUserId?: string | null;
+  isAdditionalWorkspace?: boolean;
   organizationType: OrganizationType;
   commercialModel: CommercialModel;
   status: OrgStatus;

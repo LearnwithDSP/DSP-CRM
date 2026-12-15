@@ -127,6 +127,7 @@ function mapOrgRow(row: any): Organization {
     name: row.name,
     slug: row.slug,
     ownerUserId: row.owner_user_id || null,
+    isAdditionalWorkspace: settings.additional_workspace === true,
     organizationType: (row.organization_type || 'client') as Organization['organizationType'],
     commercialModel: (row.commercial_model || 'self_service') as Organization['commercialModel'],
     status,
@@ -320,32 +321,36 @@ export async function getAccessibleOrganizationsDb(
   user: UserProfile,
   isPlatformAdmin: boolean
 ): Promise<Organization[]> {
-  // Platform-admin privileges apply to platform governance only. Tenant workspaces
-  // are listed only when the user has an active membership or explicit assignment.
-  void isPlatformAdmin;
-  const memRes = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .eq('membership_status', 'active');
+  if (isPlatformAdmin) {
+    // A platform admin sees only their internal control workspace and paid add-on workspaces
+    // that they own. A tenant membership/agency assignment elsewhere never grants visibility.
+    const [orgsRes, membershipsRes] = await Promise.all([
+      supabase.from('organizations').select('*').eq('owner_user_id', user.id)
+        .is('deleted_at', null).neq('status', 'archived').order('created_at', { ascending: true }),
+      supabase.from('organization_members').select('organization_id')
+        .eq('user_id', user.id).eq('membership_status', 'active'),
+    ]);
+    const memberIds = new Set((membershipsRes.data || []).map((m) => m.organization_id));
+    return (orgsRes.data || [])
+      .filter((row: any) => memberIds.has(row.id) && (
+        row.organization_type === 'internal' ||
+        (row.settings && typeof row.settings === 'object' && row.settings.additional_workspace === true)
+      ))
+      .map(mapOrgRow);
+  }
 
+  const memRes = await supabase.from('organization_members').select('organization_id')
+    .eq('user_id', user.id).eq('membership_status', 'active');
   const orgIds = new Set<string>();
   for (const m of memRes.data || []) orgIds.add(m.organization_id);
 
-  const staffRes = await supabase
-    .from('agency_staff_assignments')
-    .select('client_organization_id')
-    .eq('staff_user_id', user.id)
-    .eq('status', 'active');
+  const staffRes = await supabase.from('agency_staff_assignments').select('client_organization_id')
+    .eq('staff_user_id', user.id).eq('status', 'active');
   for (const assignment of staffRes.data || []) orgIds.add(assignment.client_organization_id);
 
   if (orgIds.size === 0) return [];
-  const { data } = await supabase
-    .from('organizations')
-    .select('*')
-    .in('id', Array.from(orgIds))
-    .is('deleted_at', null)
-    .neq('status', 'archived')
+  const { data } = await supabase.from('organizations').select('*')
+    .in('id', Array.from(orgIds)).is('deleted_at', null).neq('status', 'archived')
     .order('created_at', { ascending: true });
   return (data || []).map(mapOrgRow);
 }
@@ -360,12 +365,16 @@ export async function canUserAccessOrganizationDb(
   if (!isUuid(orgId)) return false;
   const { data: targetOrg } = await supabase
     .from('organizations')
-    .select('status,settings')
+    .select('status,settings,owner_user_id,organization_type')
     .eq('id', orgId)
     .maybeSingle();
   const orgSettings = targetOrg?.settings && typeof targetOrg.settings === 'object'
     ? targetOrg.settings as Record<string, unknown>
     : {};
+  if (isPlatformAdmin && (
+    targetOrg?.owner_user_id !== user.id ||
+    (targetOrg?.organization_type !== 'internal' && orgSettings.additional_workspace !== true)
+  )) return false;
   if (orgSettings.additional_workspace === true && targetOrg?.status !== 'active') return false;
 
   const [memRes, staffRes] = await Promise.all([
@@ -385,7 +394,6 @@ export async function getUserPermissionsForOrgDb(
   orgId: string,
   isPlatformAdmin: boolean
 ): Promise<string[]> {
-  void isPlatformAdmin;
   if (!isUuid(orgId)) return [];
 
   const { data: mem } = await supabase
@@ -409,8 +417,10 @@ export async function getUserPermissionsForOrgDb(
     return ROLE_PERMISSIONS.client_owner;
   }
 
+  if (isPlatformAdmin) return [];
+
   const { data: staff } = await supabase
-    .from('agency_staff_assignments')
+    .from('agency_staff_assignments'
     .select('id')
     .eq('client_organization_id', orgId)
     .eq('staff_user_id', user.id)
