@@ -34,6 +34,7 @@ export const BillingModule: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState('Corporate Card / Paystack Checkout');
   const [additionalWorkspaceName, setAdditionalWorkspaceName] = useState('');
   const [creatingAdditionalWorkspace, setCreatingAdditionalWorkspace] = useState(false);
+  const [automaticRenewalConsent, setAutomaticRenewalConsent] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('workspace_payment') !== 'paystack') return;
@@ -138,7 +139,7 @@ export const BillingModule: React.FC = () => {
       const checkout = await apiRequest<{ authorizationUrl: string; reference: string }>('/api/billing/additional-workspaces/initialize', {
         method: 'POST',
         headers: { 'X-Organization-Id': targetOrgId },
-        body: JSON.stringify({ organizationId: targetOrgId, workspaceName: additionalWorkspaceName.trim() }),
+        body: JSON.stringify({ organizationId: targetOrgId, workspaceName: additionalWorkspaceName.trim(), autoRenewConsent: automaticRenewalConsent }),
       });
       if (!checkout.authorizationUrl?.startsWith('https://')) throw new Error('Paystack did not return a valid checkout URL.');
       showToast('Opening secure Paystack checkout for your additional workspace…');
@@ -320,17 +321,23 @@ export const BillingModule: React.FC = () => {
           </div>
           <span className="rounded-full bg-[#fff5df] px-3 py-1.5 text-[11px] font-bold text-[#8a5a10]">Monthly add-on · renewal automation pending</span>
         </div>
-        <form onSubmit={handleAddWorkspace} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+        <form onSubmit={handleAddWorkspace} className="mt-4 flex flex-col gap-3">
           <label className="block flex-1 text-xs font-semibold text-[#52635a]">
             New workspace name
             <span className="ml-1 inline-flex align-middle text-[#8a9890]" title="This creates a separate workspace under your account. It stays inaccessible until Paystack confirms payment."><span aria-hidden="true">?</span></span>
             <input required minLength={2} maxLength={80} value={additionalWorkspaceName} onChange={e=>setAdditionalWorkspaceName(e.target.value)}
               placeholder="e.g. Vision Planet Eye Clinic" className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2.5 text-sm text-[#18251e] outline-none focus:border-[#16834b] focus:ring-2 focus:ring-[#16834b]/10"/>
           </label>
-          <button type="submit" disabled={creatingAdditionalWorkspace || !additionalWorkspaceName.trim()}
+          <label className="flex items-start gap-2 text-xs leading-5 text-[#52635a]">
+            <input type="checkbox" required checked={automaticRenewalConsent} onChange={e => setAutomaticRenewalConsent(e.target.checked)} className="mt-0.5 accent-[#16834b]"/>
+            <span>I authorize DSP Academy to charge my saved reusable Paystack card authorization monthly for this additional workspace until I cancel. I understand the renewal amount follows the disclosed workspace price and applicable configured discount.</span>
+          </label>
+          <div className="flex justify-end">
+          <button type="submit" disabled={creatingAdditionalWorkspace || !additionalWorkspaceName.trim() || !automaticRenewalConsent}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#16834b] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#116d3e] disabled:cursor-not-allowed disabled:opacity-60">
             <Layers className="h-4 w-4"/>{creatingAdditionalWorkspace ? 'Preparing checkout…' : 'Add workspace'}
           </button>
+          </div>
         </form>
         <p className="mt-3 mb-0 text-[11px] leading-5 text-[#7b8980]">Payment is processed by DSP Academy through Paystack. The workspace remains unavailable until payment is independently verified. Automatic recurring renewals are not yet enabled; platform administrators must keep workspace pricing disabled until renewal automation is ready. Client payments and client invoices are not collected through this feature.</p>
       </section>
