@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import type { NavSectionKey } from '../../types/dspSmart';
+import { HelpTip } from '../ui/HelpTip';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -86,6 +87,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     if (activeOrgId === 'all') return true;
     if (!activeOrganization) return true;
     return activeOrganization.entitledModules.includes(moduleKey);
+  };
+
+  const sectionHelp: Partial<Record<NavSectionKey, string>> = {
+    dashboard: 'Your high-level workspace overview, priorities and recent activity.',
+    clients: 'Manage client workspaces and their account-level information.',
+    crm: 'Manage contacts, lead records, opportunities and sales pipeline stages.',
+    engagement: 'Prepare and review email and WhatsApp follow-up campaigns for lead segments.',
+    marketing: 'Plan and monitor marketing campaigns across your connected channels.',
+    content: 'Create, review, approve and schedule project content.',
+    ads: 'Manage advertising campaigns, budgets and performance.',
+    inbox: 'View and respond to customer conversations from connected channels.',
+    intelligence: 'Connect business goals to performance, delivery and evidence-based decisions.',
+    ai: 'Work with Paddy AI across supported project workflows.',
+    automation: 'Build and monitor rules that automate repeatable work.',
+    finance: 'Review project financial activity, transactions and balances.',
+    reports: 'Explore detailed performance and attribution reports.',
+    integrations: 'Connect external platforms and manage their permissions.',
+    settings: 'Configure workspace preferences, users and project settings.',
   };
 
   const navGroups: {
@@ -272,7 +291,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                         <span className="w-[17px] flex items-center justify-center opacity-95 shrink-0">
                           {item.icon}
                         </span>
-                        <span className="truncate">{item.label}</span>
+                        <span className="truncate">{item.label}</span>\n                        {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
                         {item.badge !== undefined && (
                           <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[10px] font-extrabold tabular-nums">
                             {item.badge}
