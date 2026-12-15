@@ -26,6 +26,7 @@ import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRout
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature } from './server/paystack.ts';
 import { calculateProjectBillingQuote, isValidDateOnly } from './server/projectBilling.ts';
+import { quoteAdditionalWorkspace } from './server/workspaceCheckout.ts';
 import {
   isPlatformAdminUser,
   isDspInternalTeamMember,
@@ -3172,6 +3173,118 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     } catch (error) {
       next(error);
     }
+  });
+
+  app.post('/api/billing/additional-workspaces/initialize', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const userDb = req.dbClient;
+      const adminDb = createVaultServiceRoleClient();
+      if (!userDb || !adminDb) return res.status(503).json({ error: 'Secure database access is required.' });
+      if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured.' });
+      const billingOrgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      const workspaceName = String(req.body?.workspaceName || '').trim();
+      if (!isUuid(billingOrgId)) return res.status(400).json({ error: 'Select your billing workspace.' });
+      if (workspaceName.length < 2 || workspaceName.length > 80) return res.status(400).json({ error: 'Workspace name must be between 2 and 80 characters.' });
+      if (!(await assertOrgAccess(req, res, billingOrgId, 'org.manage'))) return;
+      const { data: ownerOrg } = await adminDb.from('organizations')
+        .select('id,name,owner_user_id,billing_email,country,timezone')
+        .eq('id', billingOrgId).maybeSingle();
+      if (!ownerOrg || ownerOrg.owner_user_id !== req.user!.id) {
+        return res.status(403).json({ error: 'Only the primary account owner can purchase additional workspaces.' });
+      }
+      const { data: baseSub } = await adminDb.from('organization_subscriptions')
+        .select('id,status,current_period_end').eq('organization_id', billingOrgId)
+        .eq('status', 'active').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!baseSub || (baseSub.current_period_end && new Date(baseSub.current_period_end).getTime() <= Date.now())) {
+        return res.status(409).json({ error: 'An active paid main SaaS subscription is required before adding workspaces.' });
+      }
+      const { data: settings } = await adminDb.from('platform_settings')
+        .select('additional_workspace_pricing').limit(1).maybeSingle();
+      const pricing = settings?.additional_workspace_pricing as any;
+      if (!pricing) return res.status(409).json({ error: 'Additional workspace pricing has not been configured by the platform administrator.' });
+      const { count: activeCount, error: countError } = await adminDb.from('additional_workspace_subscriptions')
+        .select('id', { count: 'exact', head: true })
+        .eq('billing_organization_id', billingOrgId).eq('status', 'active')
+        .gt('current_period_end', new Date().toISOString());
+      if (countError) throw countError;
+      const quote = quoteAdditionalWorkspace(pricing, activeCount || 0);
+      const slug = `ws-${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+      const { data: workspaceOrg, error: orgError } = await adminDb.from('organizations').insert({
+        name: workspaceName, slug, organization_type: 'client', commercial_model: 'self_service',
+        status: 'archived', owner_user_id: req.user!.id, billing_email: ownerOrg.billing_email || req.user!.email,
+        country: ownerOrg.country, timezone: ownerOrg.timezone, currency: quote.currency,
+        settings: { additional_workspace: true, billing_parent_organization_id: billingOrgId, activation_pending_payment: true },
+      }).select('id').single();
+      if (orgError || !workspaceOrg) throw orgError || new Error('Unable to create pending workspace.');
+      const ownerRoleId = await resolveOrgRoleId(adminDb, workspaceOrg.id, 'org_owner');
+      if (!ownerRoleId) throw new Error('Unable to assign workspace owner role.');
+      const { error: memberError } = await adminDb.from('organization_members').insert({
+        organization_id: workspaceOrg.id, user_id: req.user!.id, role_id: ownerRoleId,
+        membership_status: 'active', is_primary_owner: true, joined_at: new Date().toISOString(),
+      });
+      if (memberError) throw memberError;
+      const { data: addon, error: addonError } = await adminDb.from('additional_workspace_subscriptions').insert({
+        billing_organization_id: billingOrgId, workspace_organization_id: workspaceOrg.id,
+        status: 'pending', currency: quote.currency, unit_price_minor: quote.unitPriceMinor,
+        discount_percent: quote.discountPercent, net_unit_price_minor: quote.netUnitPriceMinor,
+        price_snapshot: { ...quote, tier: quote.tier, pricingVersion: 1 }, created_by: req.user!.id,
+      }).select('id').single();
+      if (addonError || !addon) throw addonError || new Error('Unable to create workspace billing record.');
+      const reference = `DSP-WORKSPACE-${crypto.randomUUID().replace(/-/g, '')}`;
+      const { data: payment, error: paymentError } = await adminDb.from('payment_transactions').insert({
+        organization_id: billingOrgId, provider: 'paystack', provider_reference: reference,
+        payment_method: 'Paystack', currency: quote.currency, amount_minor: quote.totalMinor,
+        status: 'pending', raw_metadata: { purchaseType: 'additional_workspace', additionalWorkspaceSubscriptionId: addon.id,
+          workspaceOrganizationId: workspaceOrg.id, workspaceName, initiatedBy: req.user!.id, quote },
+      }).select('id').single();
+      if (paymentError || !payment) throw paymentError || new Error('Unable to create payment record.');
+      try {
+        const baseUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://dsp-crm-theta.vercel.app').replace(/\/$/, '');
+        const checkout = await initializePaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, {
+          email: req.user!.email, amount: quote.totalMinor, currency: quote.currency, reference,
+          callback_url: `${baseUrl}/billing?workspace_payment=paystack`,
+          metadata: { organizationId: billingOrgId, organizationName: ownerOrg.name, purchaseType: 'additional_workspace',
+            additionalWorkspaceSubscriptionId: addon.id, workspaceOrganizationId: workspaceOrg.id, paymentRecordId: payment.id },
+        });
+        return res.status(201).json({ authorizationUrl: checkout.authorization_url, reference, amountMinor: quote.totalMinor,
+          currency: quote.currency, workspaceName, status: 'pending_payment' });
+      } catch (checkoutError) {
+        await adminDb.from('payment_transactions').update({ status: 'failed', failure_reason: 'Paystack initialization failed.' }).eq('id', payment.id);
+        await adminDb.from('additional_workspace_subscriptions').update({ status: 'failed' }).eq('id', addon.id);
+        throw checkoutError;
+      }
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/billing/additional-workspaces/verify', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const userDb = req.dbClient;
+      const adminDb = createVaultServiceRoleClient();
+      if (!userDb || !adminDb) return res.status(503).json({ error: 'Secure database access is required.' });
+      if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured.' });
+      const reference = String(req.body?.reference || '').trim();
+      if (!reference) return res.status(400).json({ error: 'Paystack reference is required.' });
+      const { data: payment } = await adminDb.from('payment_transactions')
+        .select('id,organization_id,provider_reference,raw_metadata,status')
+        .eq('provider','paystack').eq('provider_reference',reference).maybeSingle();
+      if (!payment || payment.raw_metadata?.purchaseType !== 'additional_workspace') {
+        return res.status(404).json({ error: 'Additional workspace payment not found.' });
+      }
+      if (!(await assertOrgAccess(req, res, payment.organization_id, 'org.manage'))) return;
+      const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
+      if (verified.status !== 'success') return res.status(409).json({ error: 'Paystack has not confirmed this payment.' });
+      const metadata = verified.metadata && typeof verified.metadata === 'object' ? verified.metadata as Record<string, unknown> : {};
+      if (String(metadata.paymentRecordId || '') !== payment.id ||
+          String(metadata.additionalWorkspaceSubscriptionId || '') !== String(payment.raw_metadata.additionalWorkspaceSubscriptionId || '')) {
+        return res.status(400).json({ error: 'Paystack metadata does not match this workspace purchase.' });
+      }
+      const result = await adminDb.rpc('finalize_additional_workspace_payment', {
+        p_reference: reference, p_payment_record_id: payment.id, p_verified_amount: Number(verified.amount),
+        p_verified_currency: String(verified.currency), p_provider_transaction_id: String((verified as any).id || ''),
+      });
+      if (result.error) throw new Error(result.error.message || 'Unable to finalize workspace payment.');
+      return res.json({ ok: true, finalized: result.data, workspaceOrganizationId: payment.raw_metadata.workspaceOrganizationId });
+    } catch (error) { next(error); }
   });
 
   app.post('/api/billing/upgrade', requireAuth, (_req, res) => {
