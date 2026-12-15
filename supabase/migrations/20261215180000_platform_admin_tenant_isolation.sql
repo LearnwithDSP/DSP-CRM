@@ -1,6 +1,33 @@
 -- Platform administrators have platform-governance authority, not implicit tenant-workspace access.
 -- Tenant access must always come from an active membership or explicit agency assignment.
 
+CREATE OR REPLACE FUNCTION public.is_platform_admin_workspace_member(target_org_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.organizations o
+    JOIN public.organization_members om
+      ON om.organization_id = o.id
+     AND om.user_id = auth.uid()
+     AND om.membership_status = 'active'
+    WHERE o.id = target_org_id
+      AND o.owner_user_id = auth.uid()
+      AND o.deleted_at IS NULL
+      AND (
+        (o.organization_type = 'internal' AND o.status = 'active')
+        OR (
+          o.settings ->> 'additional_workspace' = 'true'
+          AND o.status = 'active'
+        )
+      )
+  );
+$function$;
+
 CREATE OR REPLACE FUNCTION public.can_access_org(target_org_id uuid)
 RETURNS boolean
 LANGUAGE sql
@@ -8,8 +35,12 @@ STABLE
 SECURITY DEFINER
 SET search_path TO 'public'
 AS $function$
-  SELECT public.is_org_member(target_org_id)
-      OR public.is_assigned_agency_staff(target_org_id);
+  SELECT CASE
+    WHEN public.is_platform_admin()
+      THEN public.is_platform_admin_workspace_member(target_org_id)
+    ELSE public.is_org_member(target_org_id)
+      OR public.is_assigned_agency_staff(target_org_id)
+  END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.is_org_owner_or_admin(target_org_id uuid)
@@ -19,15 +50,28 @@ STABLE
 SECURITY DEFINER
 SET search_path TO 'public'
 AS $function$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.organization_members om
-    JOIN public.organization_roles r ON r.id = om.role_id
-    WHERE om.organization_id = target_org_id
-      AND om.user_id = auth.uid()
-      AND om.membership_status = 'active'
-      AND r.role_key IN ('org_owner', 'org_admin', 'client_owner', 'client_admin', 'agency_owner', 'agency_admin')
-  );
+  SELECT CASE
+    WHEN public.is_platform_admin()
+      THEN public.is_platform_admin_workspace_member(target_org_id)
+        AND EXISTS (
+          SELECT 1
+          FROM public.organization_members om
+          JOIN public.organization_roles r ON r.id = om.role_id
+          WHERE om.organization_id = target_org_id
+            AND om.user_id = auth.uid()
+            AND om.membership_status = 'active'
+            AND r.role_key IN ('org_owner', 'org_admin', 'client_owner', 'client_admin', 'agency_owner', 'agency_admin')
+        )
+    ELSE EXISTS (
+      SELECT 1
+      FROM public.organization_members om
+      JOIN public.organization_roles r ON r.id = om.role_id
+      WHERE om.organization_id = target_org_id
+        AND om.user_id = auth.uid()
+        AND om.membership_status = 'active'
+        AND r.role_key IN ('org_owner', 'org_admin', 'client_owner', 'client_admin', 'agency_owner', 'agency_admin')
+    )
+  END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.has_org_permission(target_org_id uuid, perm_key text)
@@ -37,22 +81,63 @@ STABLE
 SECURITY DEFINER
 SET search_path TO 'public'
 AS $function$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.organization_members om
-    JOIN public.organization_permissions op ON op.role_id = om.role_id
-    WHERE om.organization_id = target_org_id
-      AND om.user_id = auth.uid()
-      AND om.membership_status = 'active'
-      AND (op.permission_key = perm_key OR op.permission_key = '*')
+  SELECT (
+    public.is_platform_admin()
+    AND public.is_platform_admin_workspace_member(target_org_id)
+    AND EXISTS (
+      SELECT 1
+      FROM public.organization_members om
+      JOIN public.organization_permissions op ON op.role_id = om.role_id
+      WHERE om.organization_id = target_org_id
+        AND om.user_id = auth.uid()
+        AND om.membership_status = 'active'
+        AND (op.permission_key = perm_key OR op.permission_key = '*')
+    )
   )
   OR (
-    perm_key NOT IN ('org.manage', 'team.manage', 'billing.manage')
+    NOT public.is_platform_admin()
+    AND EXISTS (
+      SELECT 1
+      FROM public.organization_members om
+      JOIN public.organization_permissions op ON op.role_id = om.role_id
+      WHERE om.organization_id = target_org_id
+        AND om.user_id = auth.uid()
+        AND om.membership_status = 'active'
+        AND (op.permission_key = perm_key OR op.permission_key = '*')
+    )
+  )
+  OR (
+    NOT public.is_platform_admin()
+    AND perm_key NOT IN ('org.manage', 'team.manage', 'billing.manage')
     AND public.is_assigned_agency_staff(target_org_id)
   );
 $function$;
 
 -- The platform admin may read only their own/shared profile records through the client API.
+DROP POLICY IF EXISTS "Users read own profile or shared org members" ON public.user_profiles;
+CREATE OR REPLACE FUNCTION public.shares_active_organization(other_user_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.organization_members om_self
+    JOIN public.organization_members om_other
+      ON om_other.organization_id = om_self.organization_id
+    WHERE om_self.user_id = auth.uid()
+      AND om_self.membership_status = 'active'
+      AND om_other.user_id = other_user_id
+      AND om_other.membership_status = 'active'
+      AND (
+        NOT public.is_platform_admin()
+        OR public.is_platform_admin_workspace_member(om_self.organization_id)
+      )
+  );
+$function$;
+
 DROP POLICY IF EXISTS "Users read own profile or shared org members" ON public.user_profiles;
 CREATE POLICY "Users read own profile or shared org members"
 ON public.user_profiles FOR SELECT TO authenticated
@@ -69,7 +154,10 @@ DROP POLICY IF EXISTS "Users read accessible organizations" ON public.organizati
 CREATE POLICY "Users read accessible organizations"
 ON public.organizations FOR SELECT TO authenticated
 USING (
-  (organization_type = 'internal' AND public.is_org_member(id))
+  (organization_type = 'internal' AND (
+    (public.is_platform_admin() AND public.is_platform_admin_workspace_member(id))
+    OR (NOT public.is_platform_admin() AND public.is_org_member(id))
+  ))
   OR (organization_type <> 'internal' AND public.can_access_org(id))
 );
 
