@@ -1139,6 +1139,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         created_by: req.user!.id,
       }).select('*').single();
       if (error || !data) return res.status(400).json({ error: error?.message || 'Could not create the action.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_ACTION_CREATED', entityType: 'business_goal_actions', entityId: data.id, details: title,
+      });
       res.status(201).json(data);
     } catch (err) { next(err); }
   });
@@ -1161,6 +1165,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         .select('*').maybeSingle();
       if (error) return res.status(400).json({ error: error.message });
       if (!data) return res.status(404).json({ error: 'Goal action not found.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_ACTION_UPDATED', entityType: 'business_goal_actions', entityId: data.id,
+        details: 'Updated action status or actual result.',
+      });
       res.json(data);
     } catch (err) { next(err); }
   });
