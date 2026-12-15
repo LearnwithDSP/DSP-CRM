@@ -1081,6 +1081,35 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     } catch (err) { next(err); }
   });
 
+  app.patch('/api/business-intelligence/goals/:goalId', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.goalId)) return res.status(400).json({ error: 'Select a valid workspace and goal.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (req.body?.currentValue !== undefined) {
+        const current = Number(req.body.currentValue);
+        if (!Number.isFinite(current)) return res.status(400).json({ error: 'Current progress must be a valid number.' });
+        patch.current_value = current;
+      }
+      if (typeof req.body?.status === 'string' && ['draft','active','at_risk','completed','paused','cancelled'].includes(req.body.status)) {
+        patch.status = req.body.status;
+      }
+      const { data, error } = await db.from('business_goals').update(patch)
+        .eq('id', req.params.goalId).eq('organization_id', orgId).select('*, business_goal_actions(*)').maybeSingle();
+      if (error) return res.status(400).json({ error: error.message });
+      if (!data) return res.status(404).json({ error: 'Business goal not found.' });
+      await recordAuditLogDb(db, {
+        organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName,
+        action: 'BUSINESS_GOAL_UPDATED', entityType: 'business_goals', entityId: data.id,
+        details: 'Updated goal progress or status.',
+      });
+      res.json(data);
+    } catch (err) { next(err); }
+  });
+
   app.post('/api/business-intelligence/goals/:goalId/actions', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
