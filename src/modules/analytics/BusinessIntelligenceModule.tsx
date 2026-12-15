@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Target, Users, TrendingUp, Wallet, CheckCircle2, Clock3, Sparkles, ArrowUpRight, CircleAlert } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
+import type { AiExecutionLog } from '../../types/dspSmart';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { formatMoneyMinor } from '../../services/apiClient';
@@ -31,6 +32,9 @@ export const BusinessIntelligenceModule: React.FC = () => {
   const [savingGoal, setSavingGoal] = useState(false);
   const [actionDrafts, setActionDrafts] = useState<Record<string, string>>({});
   const [progressDrafts, setProgressDrafts] = useState<Record<string, string>>({});
+  const [aiAnalysis, setAiAnalysis] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const canManageGoals = hasPermission('org.manage');
 
   useEffect(() => {
@@ -113,9 +117,45 @@ export const BusinessIntelligenceModule: React.FC = () => {
   const sourceStats = opportunities.reduce<Record<string,number>>((acc,item)=>{acc[item.leadSource]=(acc[item.leadSource]||0)+1;return acc;},{});
   const bestSource = Object.entries(sourceStats).sort((a,b)=>b[1]-a[1])[0];
 
+  const runPaddyAnalysis = async () => {
+    if (!activeOrgId || activeOrgId === 'all') { setAiError('Select one project to analyze its performance.'); return; }
+    if (!hasPermission('ai.use')) { setAiError('You do not have permission to use Paddy AI in this project.'); return; }
+    setAiLoading(true); setAiError(null);
+    try {
+      const evidence = {
+        opportunities: opportunities.length,
+        openOpportunities: open.length,
+        wonOpportunities: won.length,
+        leadToWonRatePercent: Number(conversion),
+        openPipelineValueMinor: open.reduce((sum,item)=>sum+item.estimatedValueMinor,0),
+        verifiedRevenueMinor: revenue,
+        currency: activeOrganization?.currency || 'NGN',
+        trackedAdSpendMinor: spend,
+        campaignCount: campaigns.length,
+        completedDeliverables: completedTasks,
+        pendingOrInProgressItems: pendingTasks,
+        opportunityCountsByLeadSource: sourceStats,
+        goalCount: goals.length,
+        goals: goals.map(goal=>({title:goal.title,current:goal.current_value,target:goal.target_value,unit:goal.unit,dueOn:goal.due_on,status:goal.status})),
+      };
+      const result = await apiRequest<AiExecutionLog>('/api/ai/orchestrate', {
+        method: 'POST', headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({
+          organizationId: activeOrgId,
+          agentKey: 'analytics_ops',
+          prompt: 'Analyze this project using only the evidence supplied below and the verified project context available to you. Separate observed facts from hypotheses. Identify what is working, what needs attention, likely bottlenecks, and up to five prioritized next actions. Cite the exact supplied metric behind each observation. Do not invent targets, attribution, revenue, or missing integration data. If evidence is insufficient, say so. Return concise Markdown with headings. Evidence: ' + JSON.stringify(evidence),
+        }),
+      });
+      if (!result.responseText?.trim()) throw new Error('Paddy AI returned no analysis.');
+      setAiAnalysis(result.responseText.trim());
+      showToast('Paddy AI completed the project analysis.');
+    } catch (error: any) { setAiError(error?.message || 'Paddy AI could not analyze this project.'); }
+    finally { setAiLoading(false); }
+  };
+
   return <div>
     <PageHeader eyebrow={`Business performance · ${activeOrgId==='all'?'Agency overview':activeOrganization?.name||'Project'}`} title="Business intelligence" subtitle="Understand performance, execution and the next decisions that move your business forward."
-      actions={<button onClick={()=>setCurrentSection('reports')} className="rounded-lg border border-[#e2e9e4] bg-white px-3 py-2 text-xs font-semibold text-[#33453a]">Detailed reports <ArrowUpRight className="inline w-3.5 h-3.5 ml-1"/></button>}/>
+      actions={<><button onClick={runPaddyAnalysis} disabled={aiLoading} className="rounded-lg bg-[#16834b] disabled:opacity-50 px-3 py-2 text-xs font-bold text-white"><Sparkles className="inline w-3.5 h-3.5 mr-1"/>{aiLoading ? 'Analyzing…' : 'Analyze with Paddy AI'}</button><button onClick={()=>setCurrentSection('reports')} className="rounded-lg border border-[#e2e9e4] bg-white px-3 py-2 text-xs font-semibold text-[#33453a]">Detailed reports <ArrowUpRight className="inline w-3.5 h-3.5 ml-1"/></button></>}/>
     <section className="bg-white border border-[#e6ece8] rounded-xl p-5 mb-4">
       <div className="flex items-start justify-between gap-3 mb-4">
         <div><div className="flex items-center gap-2"><h2 className="text-sm font-bold text-[#15221b]">Business goals & execution</h2><HelpTip title="Goals and execution">Set measurable targets for this project, break them into accountable actions and track progress against actual results. Goal management is restricted to workspace administrators.</HelpTip></div><p className="text-[11px] text-[#718078] mt-1">Track the outcomes that matter, then turn strategy into assigned work.</p></div>
@@ -168,8 +208,9 @@ export const BusinessIntelligenceModule: React.FC = () => {
       </section>
       <section className="xl:col-span-2 rounded-xl border border-[#dcebe1] bg-[#f5faf6] p-5">
         <div className="flex items-center gap-2 mb-2"><Sparkles className="w-4 h-4 text-[#16834b]"/><h2 className="text-sm font-bold text-[#15221b]">Paddy AI · Decision support</h2><HelpTip title="AI decision support">Recommendations should be generated from project data, cite the metrics behind each observation and clearly separate measured facts from hypotheses.</HelpTip></div>
-        <p className="text-xs leading-relaxed text-[#52635a]">The workspace data layer is connected to this view. The next intelligence layer will combine CRM, campaigns, content, messaging, advertising, finance and task outcomes into evidence-backed recommendations and goal tracking.</p>
-        <div className="mt-3 flex flex-wrap gap-2"><StatusLabel label="CRM data available" tone="success"/><StatusLabel label="Finance data available" tone="success"/><StatusLabel label="Cross-module AI synthesis pending" tone="warning"/></div>
+        {aiError && <p role="alert" className="text-xs text-[#b34848] mb-2">{aiError}</p>}
+        {aiAnalysis ? <div className="prose prose-sm max-w-none text-xs leading-relaxed text-[#52635a] whitespace-pre-wrap">{aiAnalysis}</div> : <p className="text-xs leading-relaxed text-[#52635a]">Run Paddy AI to interpret the selected project's CRM, finance, advertising, campaign and delivery evidence. Recommendations are generated on request, not assumed from empty metrics.</p>}
+        <div className="mt-3 flex flex-wrap gap-2"><StatusLabel label="CRM snapshot" tone="success"/><StatusLabel label="Finance snapshot" tone="success"/><StatusLabel label={aiAnalysis ? "AI analysis generated" : "AI analysis not yet run"} tone={aiAnalysis ? "success" : "neutral"}/></div>
       </section>
     </div>
   </div>;
