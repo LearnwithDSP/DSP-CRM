@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Mail, MessageCircle, Users, ShieldCheck, Sparkles, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
+import type { AiExecutionLog } from '../../types/dspSmart';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { HelpTip } from '../../components/ui/HelpTip';
 
@@ -14,6 +15,7 @@ export const LeadEngagementModule: React.FC = () => {
   const [draft, setDraft] = useState('');
   const [savedForApproval, setSavedForApproval] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [draftingAi, setDraftingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tone, setTone] = useState('Helpful and professional');
 
@@ -89,7 +91,7 @@ export const LeadEngagementModule: React.FC = () => {
         <textarea value={objective} onChange={e=>setObjective(e.target.value)} rows={3} placeholder="e.g. Follow up with people who asked about our services and invite them to book a consultation." className="w-full border border-[#dfe7e1] rounded-lg p-3 text-sm mb-4 resize-y"/>
         <label className="block text-xs font-semibold text-[#52635a] mb-1.5">Writing style</label>
         <select value={tone} onChange={e=>setTone(e.target.value)} className="w-full border border-[#dfe7e1] rounded-lg p-2.5 text-sm mb-4 bg-white"><option>Helpful and professional</option><option>Warm and conversational</option><option>Direct and concise</option><option>Educational and reassuring</option></select>
-        <button onClick={prepareDraft} className="w-full rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white py-2.5 text-sm font-bold flex items-center justify-center gap-2"><Sparkles className="w-4 h-4"/> Prepare message draft</button>
+        <button onClick={prepareDraft} disabled={draftingAi} className="w-full rounded-lg bg-[#16834b] hover:bg-[#116d3e] disabled:opacity-50 text-white py-2.5 text-sm font-bold flex items-center justify-center gap-2"><Sparkles className="w-4 h-4"/> {draftingAi ? "Paddy AI is drafting…" : "Draft with Paddy AI"}</button>
         <p className="text-[11px] text-[#829087] mt-2">This first pass creates an editable draft. AI-assisted generation will be connected through Paddy AI in the next step.</p>
       </section>
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
@@ -99,7 +101,7 @@ export const LeadEngagementModule: React.FC = () => {
         <textarea value={draft} onChange={e=>{setDraft(e.target.value);setSavedForApproval(false)}} rows={12} placeholder="Your message draft will appear here. Review and edit it before approval." className="w-full border border-[#dfe7e1] rounded-lg p-3 text-sm resize-y"/>
         {error && <p role="alert" className="text-xs text-[#b34848] mt-3">{error}</p>}
         {draft && <div className="mt-3 flex items-center gap-2"><button disabled={saving || savedForApproval || !canCreateCampaign} onClick={saveForApproval} className="flex-1 rounded-lg bg-[#16834b] disabled:opacity-50 text-white py-2.5 text-xs font-bold flex items-center justify-center gap-2"><CheckCircle2 className="w-4 h-4"/>{saving ? 'Saving…' : savedForApproval ? 'Submitted for approval' : 'Submit for approval'}</button><button disabled={saving} onClick={()=>{setDraft('');setSavedForApproval(false)}} className="rounded-lg border border-[#e6ece8] px-3 py-2.5 text-xs font-semibold">Clear</button></div>}
-        {savedForApproval && <div className="mt-3"><StatusLabel label="Persisted · awaiting human approval" tone="success"/></div>}
+        {savedForApproval && <div className="mt-3"><StatusLabel label="Persisted · awaiting human approval" tone="warning"/></div>}
         <div className="mt-4 p-3 rounded-lg bg-[#f7f9f7] border border-[#e8eee9] flex gap-2"><AlertCircle className="w-4 h-4 text-[#718078] shrink-0 mt-0.5"/><p className="text-[11px] leading-relaxed text-[#647168]">Sending is not enabled from this screen yet. Provider compliance, opt-out enforcement, rate limits, scheduling and durable approval records must be connected before campaigns can be dispatched.</p></div>
       </section>
     </div>
