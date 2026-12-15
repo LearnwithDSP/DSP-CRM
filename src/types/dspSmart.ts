@@ -585,8 +585,10 @@ export interface InvoiceRecord {
   organizationId: string;
   organizationName: string;
   subscriptionId?: string;
+  contractId?: string;
+  projectId?: string;
   invoiceNumber: string;
-  billingCycle: 'trial' | 'monthly' | 'annual' | 'custom' | 'one_time';
+  billingCycle: 'trial' | 'monthly' | 'quarterly' | 'annual' | 'custom' | 'one_time';
   status: 'draft' | 'open' | 'paid' | 'void' | 'uncollectible' | 'refunded';
   currency: CurrencyCode;
   subtotalMinor: number;
