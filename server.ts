@@ -25,11 +25,10 @@ import { registerMetaReportingRoutes, type MetaReportingOptions } from './server
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature, chargePaystackAuthorization } from './server/paystack.ts';
-import { encryptPaystackAuthorization } from './server/paystackAuthorizationVault.ts';
+import { encryptPaystackAuthorization, decryptPaystackAuthorization } from './server/paystackAuthorizationVault.ts';
 import { calculateProjectBillingQuote, isValidDateOnly } from './server/projectBilling.ts';
 import { quoteAdditionalWorkspace } from './server/workspaceCheckout.ts';
 import { addOneCalendarMonth, makeWorkspaceRenewalReference } from './server/additionalWorkspaceRenewals.ts';
-import { decryptPaystackAuthorization } from './server/paystackAuthorizationVault.ts';
 import {
   isPlatformAdminUser,
   isDspInternalTeamMember,
@@ -3392,24 +3391,32 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
               provider_reference: reference,
               status: 'pending',
             }).select('*').single();
-            if (createError || !created) throw createError || new Error('Could not create renewal attempt.');
-            attempt = created;
-            renewalAttemptId = String(created.id);
-            const authorizationCode = decryptPaystackAuthorization({
-              ciphertext: method.authorization_ciphertext,
-              iv: method.authorization_iv,
-              tag: method.authorization_tag,
-            });
-            await chargePaystackAuthorization({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, {
-              email: method.customer_email,
-              amount: Number(addon.net_unit_price_minor),
-              currency: addon.currency,
-              authorization_code: authorizationCode,
-              reference,
-              queue: true,
-              metadata: { purchaseType: 'additional_workspace_renewal', additionalWorkspaceSubscriptionId: addon.id,
-                workspaceOrganizationId: addon.workspace_organization_id, renewalAttemptId: created.id },
-            });
+            if (createError || !created) {
+              // Another worker may have claimed this same billing period first.
+              const { data: claimed } = await adminDb.from('additional_workspace_renewal_attempts')
+                .select('*').eq('additional_workspace_subscription_id', addon.id).eq('period_start', periodStart).maybeSingle();
+              if (!claimed) throw createError || new Error('Could not create renewal attempt.');
+              attempt = claimed;
+              renewalAttemptId = String(claimed.id);
+            } else {
+              attempt = created;
+              renewalAttemptId = String(created.id);
+              const authorizationCode = decryptPaystackAuthorization({
+                ciphertext: method.authorization_ciphertext,
+                iv: method.authorization_iv,
+                tag: method.authorization_tag,
+              });
+              await chargePaystackAuthorization({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, {
+                email: method.customer_email,
+                amount: Number(addon.net_unit_price_minor),
+                currency: addon.currency,
+                authorization_code: authorizationCode,
+                reference,
+                queue: true,
+                metadata: { purchaseType: 'additional_workspace_renewal', additionalWorkspaceSubscriptionId: addon.id,
+                  workspaceOrganizationId: addon.workspace_organization_id, renewalAttemptId: created.id },
+              });
+            }
           }
           const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, attempt.provider_reference);
           if (verified.status === 'success' && Number(verified.amount) === Number(attempt.amount_minor) &&
