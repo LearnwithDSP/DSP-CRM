@@ -21,7 +21,7 @@ export const LeadEngagementModule: React.FC = () => {
 
   const segments = useMemo(() => Array.from(new Set(contacts.flatMap((contact) => contact.tags || []))).sort(), [contacts]);
   const audience = contacts.filter((contact) => segment === 'all' || (contact.tags || []).includes(segment));
-  const eligible = audience.filter((contact) => contact.consentStatus === 'opted_in' && (channel === 'email' ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email?.trim() || '') : /^\+?[1-9]\d{7,14}$/.test((contact.whatsapp || contact.phone || '').replace(/[\s()-]/g, ''))));
+  const eligible = audience.filter((contact) => contact.consentStatus === 'opted_in' && channel === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email?.trim() || ''));
   const missing = audience.length - eligible.length;
 
   const prepareDraft = async () => {
@@ -99,8 +99,8 @@ export const LeadEngagementModule: React.FC = () => {
       actions={<div className="flex items-center gap-2 text-xs text-[#718078]">Approval required <HelpTip title="Human approval">Paddy AI can help prepare communication. A team member must review and approve every campaign before any sending workflow can begin.</HelpTip></div>} />
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
       <StatCard label="Segment audience" value={audience.length} detail="Contacts in the selected audience" icon={<Users className="w-4 h-4"/>}/>
-      <StatCard label="Eligible recipients" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with email' : 'Opted-in contacts with phone'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4"/>}/>
-      <StatCard label="Excluded" value={missing} detail="Missing channel details or no recorded opt-in" icon={<ShieldCheck className="w-4 h-4"/>}/>
+      <StatCard label="Preliminary matches" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with a valid email' : 'WhatsApp-specific opt-in is not yet recorded'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4"/>}/>
+      <StatCard label="Excluded" value={missing} detail={channel === 'whatsapp' ? 'Excluded until explicit WhatsApp opt-in is recorded' : 'Missing email or no recorded opt-in'} icon={<ShieldCheck className="w-4 h-4"/>}/>
     </div>
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,.9fr)] gap-4">
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
@@ -122,7 +122,7 @@ export const LeadEngagementModule: React.FC = () => {
         <p className="text-[11px] text-[#829087] mt-2">This first pass creates an editable draft. AI-assisted generation will be connected through Paddy AI in the next step.</p>
       </section>
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
-        <div className="flex items-center gap-2 mb-3"><h2 className="font-bold text-sm text-[#15221b]">Review & approval</h2><HelpTip title="Approval gate">Review the message and recipient count before approval. Approval must be recorded before scheduling or sending is enabled.</HelpTip></div>
+        <div className="flex items-center gap-2 mb-3"><h2 className="font-bold text-sm text-[#15221b]">Review & approval</h2><HelpTip title="Approval gate">Review the message and preliminary audience estimate before approval. Dispatch must re-check channel-specific consent, suppression lists and provider limits.</HelpTip></div>
         <div className="flex items-center justify-between mb-3"><span className="text-xs text-[#718078]">Estimated recipients</span><strong className="text-sm tabular-nums">{eligible.length}</strong></div>
         <div className="flex items-center justify-between mb-4"><span className="text-xs text-[#718078]">Writing style</span><span className="text-xs font-semibold text-[#52635a]">{tone}</span></div>
         <textarea value={draft} onChange={e=>{setDraft(e.target.value);setSavedForApproval(false)}} rows={12} placeholder="Your message draft will appear here. Review and edit it before approval." className="w-full border border-[#dfe7e1] rounded-lg p-3 text-sm resize-y"/>
