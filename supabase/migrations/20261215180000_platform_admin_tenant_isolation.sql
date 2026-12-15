@@ -87,11 +87,27 @@ AS $function$
     AND EXISTS (
       SELECT 1
       FROM public.organization_members om
-      JOIN public.organization_permissions op ON op.role_id = om.role_id
+      JOIN public.organization_roles r ON r.id = om.role_id
       WHERE om.organization_id = target_org_id
         AND om.user_id = auth.uid()
         AND om.membership_status = 'active'
-        AND (op.permission_key = perm_key OR op.permission_key = '*')
+        AND (
+          EXISTS (
+            SELECT 1 FROM public.organization_permissions op
+            WHERE op.role_id = om.role_id
+              AND (op.permission_key = perm_key OR op.permission_key = '*')
+          )
+          OR (
+            r.role_key IN ('org_owner', 'org_admin', 'client_owner')
+            AND perm_key = ANY (ARRAY[
+              'crm.read','crm.write','marketing.read','marketing.write',
+              'content.read','content.write','ads.read','ads.write',
+              'inbox.read','inbox.write','ai.use','automation.read',
+              'finance.read','team.read','team.manage','approvals.review',
+              'org.manage','reports.read','billing.read'
+            ]::text[])
+          )
+        )
     )
   )
   OR (
@@ -99,11 +115,27 @@ AS $function$
     AND EXISTS (
       SELECT 1
       FROM public.organization_members om
-      JOIN public.organization_permissions op ON op.role_id = om.role_id
+      JOIN public.organization_roles r ON r.id = om.role_id
       WHERE om.organization_id = target_org_id
         AND om.user_id = auth.uid()
         AND om.membership_status = 'active'
-        AND (op.permission_key = perm_key OR op.permission_key = '*')
+        AND (
+          EXISTS (
+            SELECT 1 FROM public.organization_permissions op
+            WHERE op.role_id = om.role_id
+              AND (op.permission_key = perm_key OR op.permission_key = '*')
+          )
+          OR (
+            r.role_key IN ('org_owner', 'org_admin', 'client_owner')
+            AND perm_key = ANY (ARRAY[
+              'crm.read','crm.write','marketing.read','marketing.write',
+              'content.read','content.write','ads.read','ads.write',
+              'inbox.read','inbox.write','ai.use','automation.read',
+              'finance.read','team.read','team.manage','approvals.review',
+              'org.manage','reports.read','billing.read'
+            ]::text[])
+          )
+        )
     )
   )
   OR (
