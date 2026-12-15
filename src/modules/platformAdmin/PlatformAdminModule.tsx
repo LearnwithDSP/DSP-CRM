@@ -4,6 +4,7 @@ import {
   ShieldAlert,
   LayoutDashboard,
   Building2,
+  Briefcase,
   CreditCard,
   Receipt,
   UserCog,

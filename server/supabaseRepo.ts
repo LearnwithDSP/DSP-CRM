@@ -320,41 +320,26 @@ export async function getAccessibleOrganizationsDb(
   user: UserProfile,
   isPlatformAdmin: boolean
 ): Promise<Organization[]> {
-  if (isPlatformAdmin) {
-    const { data } = await supabase
-      .from('organizations')
-      .select('*')
-      .is('deleted_at', null)
-      .order('created_at', { ascending: true });
-    return (data || []).map(mapOrgRow);
-  }
-
-  const [memRes, asgRes] = await Promise.all([
-    supabase
-      .from('organization_members')
-      .select('organization_id')
-      .eq('user_id', user.id)
-      .eq('membership_status', 'active'),
-    supabase
-      .from('agency_client_relationships')
-      .select('client_organization_id')
-      .eq('status', 'active'),
-  ]);
+  // Platform-admin privileges apply to platform governance only. Tenant workspaces
+  // are listed only when the user has an active membership or explicit assignment.
+  void isPlatformAdmin;
+  const memRes = await supabase
+    .from('organization_members')
+    .select('organization_id')
+    .eq('user_id', user.id)
+    .eq('membership_status', 'active');
 
   const orgIds = new Set<string>();
   for (const m of memRes.data || []) orgIds.add(m.organization_id);
 
-  // Also check explicit agency staff assignments
   const staffRes = await supabase
     .from('agency_staff_assignments')
     .select('client_organization_id')
     .eq('staff_user_id', user.id)
     .eq('status', 'active');
-  for (const s of staffRes.data || []) orgIds.add(s.client_organization_id);
-  void asgRes;
+  for (const assignment of staffRes.data || []) orgIds.add(assignment.client_organization_id);
 
   if (orgIds.size === 0) return [];
-
   const { data } = await supabase
     .from('organizations')
     .select('*')
@@ -362,7 +347,6 @@ export async function getAccessibleOrganizationsDb(
     .is('deleted_at', null)
     .neq('status', 'archived')
     .order('created_at', { ascending: true });
-
   return (data || []).map(mapOrgRow);
 }
 
@@ -372,30 +356,27 @@ export async function canUserAccessOrganizationDb(
   orgId: string,
   isPlatformAdmin: boolean
 ): Promise<boolean> {
-  if (isPlatformAdmin) return true;
+  void isPlatformAdmin;
   if (!isUuid(orgId)) return false;
-  const { data: targetOrg } = await supabase.from('organizations').select('status,settings').eq('id', orgId).maybeSingle();
-  const orgSettings = targetOrg?.settings && typeof targetOrg.settings === 'object' ? targetOrg.settings as Record<string, unknown> : {};
+  const { data: targetOrg } = await supabase
+    .from('organizations')
+    .select('status,settings')
+    .eq('id', orgId)
+    .maybeSingle();
+  const orgSettings = targetOrg?.settings && typeof targetOrg.settings === 'object'
+    ? targetOrg.settings as Record<string, unknown>
+    : {};
   if (orgSettings.additional_workspace === true && targetOrg?.status !== 'active') return false;
 
-  const [memRes, staffRes, accessRes] = await Promise.all([
-    supabase
-      .from('organization_members')
-      .select('id')
-      .eq('organization_id', orgId)
-      .eq('user_id', user.id)
-      .eq('membership_status', 'active')
-      .maybeSingle(),
-    supabase
-      .from('agency_staff_assignments')
-      .select('id')
-      .eq('client_organization_id', orgId)
-      .eq('staff_user_id', user.id)
-      .eq('status', 'active')
-      .maybeSingle(),
+  const [memRes, staffRes] = await Promise.all([
+    supabase.from('organization_members').select('id')
+      .eq('organization_id', orgId).eq('user_id', user.id)
+      .eq('membership_status', 'active').maybeSingle(),
+    supabase.from('agency_staff_assignments').select('id')
+      .eq('client_organization_id', orgId).eq('staff_user_id', user.id)
+      .eq('status', 'active').maybeSingle(),
   ]);
-
-  return Boolean(memRes.data || staffRes.data || accessRes.data);
+  return Boolean(memRes.data || staffRes.data);
 }
 
 export async function getUserPermissionsForOrgDb(
@@ -404,7 +385,7 @@ export async function getUserPermissionsForOrgDb(
   orgId: string,
   isPlatformAdmin: boolean
 ): Promise<string[]> {
-  if (isPlatformAdmin) return ['*'];
+  void isPlatformAdmin;
   if (!isUuid(orgId)) return [];
 
   const { data: mem } = await supabase
@@ -422,16 +403,9 @@ export async function getUserPermissionsForOrgDb(
       .from('organization_permissions')
       .select('permission_key')
       .eq('role_id', roleId);
-
-    if (permRows && permRows.length > 0) {
-      return permRows.map((p) => p.permission_key);
-    }
-    if (roleKeyRaw === 'org_owner' || roleKeyRaw === 'org_admin') {
-      return ROLE_PERMISSIONS.client_owner;
-    }
-    if (roleKeyRaw && roleKeyRaw in ROLE_PERMISSIONS) {
-      return ROLE_PERMISSIONS[roleKeyRaw as PlatformRoleKey];
-    }
+    if (permRows && permRows.length > 0) return permRows.map((p) => p.permission_key);
+    if (roleKeyRaw === 'org_owner' || roleKeyRaw === 'org_admin') return ROLE_PERMISSIONS.client_owner;
+    if (roleKeyRaw && roleKeyRaw in ROLE_PERMISSIONS) return ROLE_PERMISSIONS[roleKeyRaw as PlatformRoleKey];
     return ROLE_PERMISSIONS.client_owner;
   }
 
@@ -443,17 +417,6 @@ export async function getUserPermissionsForOrgDb(
     .eq('status', 'active')
     .maybeSingle();
   if (staff) return ROLE_PERMISSIONS.agency_account_manager;
-
-  const { data: access } = await supabase
-    .from('admin_workspace_access_logs')
-    .select('id')
-    .eq('admin_user_id', user.id)
-    .eq('target_organization_id', orgId)
-    .is('revoked_at', null)
-    .gt('expires_at', new Date().toISOString())
-    .maybeSingle();
-  if (access) return ROLE_PERMISSIONS.agency_account_manager;
-
   return [];
 }
 
