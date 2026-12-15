@@ -265,7 +265,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
           </label>
           <select
             value={activeOrgId}
-            onChange={(e) => switchOrganization(e.target.value)}
+            onChange={(e) => {
+              const nextOrg = organizations.find((org) => org.id === e.target.value);
+              switchOrganization(e.target.value);
+              if (currentSection === 'platform_admin' && nextOrg?.organizationType !== 'internal') {
+                setCurrentSection('dashboard');
+              }
+            }}
             className="w-full bg-[#10251a] text-white border border-[#3b5b46] p-[8px_9px] rounded-[8px] text-[12px] outline-none cursor-pointer"
           >
             {organizations.map((org) => (

@@ -430,19 +430,23 @@ async function requirePlatformAdmin(req: AuthedRequest, res: Response, next: Nex
       error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
     });
   }
-  const db = req.dbClient;
-  if (db) {
-    const activeOrgId = String(req.headers['x-organization-id'] || '');
-    if (!isUuid(activeOrgId)) {
-      return res.status(403).json({ error: 'Switch to your internal DSP CRM workspace to access platform controls.' });
+  try {
+    const db = req.dbClient;
+    if (db) {
+      const activeOrgId = String(req.headers['x-organization-id'] || '');
+      if (!isUuid(activeOrgId)) {
+        return res.status(403).json({ error: 'Switch to your internal DSP CRM workspace to access platform controls.' });
+      }
+      const ownOrganizations = await getAccessibleOrganizationsDb(db, req.user, false);
+      const activeOrganization = ownOrganizations.find((org) => org.id === activeOrgId);
+      if (!activeOrganization || activeOrganization.organizationType !== 'internal') {
+        return res.status(403).json({ error: 'Platform controls are available only from your internal DSP CRM workspace.' });
+      }
     }
-    const ownOrganizations = await getAccessibleOrganizationsDb(db, req.user, false);
-    const activeOrganization = ownOrganizations.find((org) => org.id === activeOrgId);
-    if (!activeOrganization || activeOrganization.organizationType !== 'internal') {
-      return res.status(403).json({ error: 'Platform controls are available only from your internal DSP CRM workspace.' });
-    }
+    next();
+  } catch (error) {
+    next(error);
   }
-  next();
 }
 
 function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFunction) {

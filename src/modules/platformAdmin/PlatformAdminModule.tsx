@@ -437,7 +437,7 @@ export const PlatformAdminModule: React.FC = () => {
                   return (
                     <tr key={org.id} className="hover:bg-[#fbfdfb]">
                       <td className="px-4 py-3">
-                        <strong className="text-[#15221b] block">{org.ownerName}</strong>
+                        <strong className="text-[#15221b] block">{org.ownerName} ({org.managedWorkspaceCount} projects)</strong>
                         <span className="text-[11px] text-[#718078]">{org.ownerEmail}</span>
                       </td>
                       <td className="px-4 py-3">
