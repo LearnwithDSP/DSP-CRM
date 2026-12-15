@@ -33,7 +33,7 @@ export const LeadEngagementModule: React.FC = () => {
       actions={<div className="flex items-center gap-2 text-xs text-[#718078]">Approval required <HelpTip title="Human approval">Paddy AI can help prepare communication. A team member must review and approve every campaign before any sending workflow can begin.</HelpTip></div>} />
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
       <StatCard label="Segment audience" value={audience.length} detail="Contacts in the selected audience" icon={<Users className="w-4 h-4"/>}/>
-      <StatCard label="Eligible recipients" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with email' : 'Opted-in contacts with phone'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4'/>}/>
+      <StatCard label="Eligible recipients" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with email' : 'Opted-in contacts with phone'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4"/>}/>
       <StatCard label="Excluded" value={missing} detail="Missing channel details or no recorded opt-in" icon={<ShieldCheck className="w-4 h-4"/>}/>
     </div>
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,.9fr)] gap-4">
