@@ -1201,6 +1201,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(contactId)) return res.status(400).json({ error: 'Select a valid workspace and contact.' });
       if (!(await assertOrgAccess(req, res, orgId, 'marketing.write'))) return;
       if (!['email','whatsapp'].includes(channel) || !['opted_in','opted_out','pending'].includes(consentStatus)) return res.status(400).json({ error: 'Invalid channel or consent status.' });
+      if (consentStatus === 'opted_in' && (!evidenceReference || !String(evidenceReference).trim())) return res.status(400).json({ error: 'An evidence reference is required to record channel opt-in.' });
       const { data: contact } = await db.from('contacts').select('id').eq('id', contactId).eq('organization_id', orgId).maybeSingle();
       if (!contact) return res.status(404).json({ error: 'Contact not found in this workspace.' });
       const now = new Date().toISOString();
@@ -1254,6 +1255,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         .select('*')
         .single();
       if (error || !campaign) return res.status(400).json({ error: error?.message || 'Failed to save campaign.' });
+      let recipientSnapshotSummary = { total: 0, eligible: 0, excluded: 0 };
       const requestedIds = Array.isArray(contactIds) ? Array.from(new Set(contactIds.filter((id: unknown) => typeof id === 'string' && isUuid(id)))) : [];
       if (requestedIds.length) {
         const { data: contacts, error: contactsError } = await db.from('contacts')
@@ -1293,6 +1295,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         if (snapshots.length) {
           const { error: snapshotError } = await db.from('marketing_campaign_recipient_snapshots').insert(snapshots);
           if (snapshotError) return res.status(400).json({ error: snapshotError.message });
+          recipientSnapshotSummary = {
+            total: snapshots.length,
+            eligible: snapshots.filter((row: any) => row.eligibility_status === 'eligible').length,
+            excluded: snapshots.filter((row: any) => row.eligibility_status !== 'eligible').length,
+          };
         }
       }
 
@@ -1321,10 +1328,37 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         details: campaign.name,
       });
 
-      res.status(201).json(campaign);
+      res.status(201).json({ ...campaign, recipientSnapshot: recipientSnapshotSummary });
     } catch (err) {
       next(err);
     }
+  });
+
+  app.get('/api/marketing/campaigns/:id/recipients', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId) || !isUuid(req.params.id)) return res.status(400).json({ error: 'Select a valid workspace and campaign.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'marketing.write'))) return;
+      const { data, error } = await db.from('marketing_campaign_recipient_snapshots')
+        .select('id,contact_id,channel,recipient_value,eligibility_status,exclusion_reason,created_at')
+        .eq('organization_id', orgId).eq('campaign_id', req.params.id)
+        .order('created_at', { ascending: true });
+      if (error) return res.status(400).json({ error: error.message });
+      const rows = data || [];
+      res.json({
+        total: rows.length,
+        eligible: rows.filter((row: any) => row.eligibility_status === 'eligible').length,
+        excluded: rows.filter((row: any) => row.eligibility_status !== 'eligible').length,
+        reasons: rows.reduce((counts: Record<string, number>, row: any) => {
+          const key = row.exclusion_reason || 'eligible';
+          counts[key] = (counts[key] || 0) + 1;
+          return counts;
+        }, {}),
+        recipients: rows,
+      });
+    } catch (err) { next(err); }
   });
 
   app.post('/api/marketing/campaigns/:id/schedule', requireAuth, async (req: AuthedRequest, res, next) => {
