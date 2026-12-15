@@ -3520,7 +3520,21 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           }
         }
       }
-      return res.json({ ok: true, processed: (dueRows || []).length, succeeded, failed, pending, outcomes });
+      const { data: expiredCancellations, error: cancellationError } = await adminDb.from('additional_workspace_subscriptions')
+        .select('id,workspace_organization_id')
+        .eq('status', 'cancel_at_period_end').eq('cancel_at_period_end', true)
+        .lte('current_period_end', now.toISOString()).limit(50);
+      if (cancellationError) throw cancellationError;
+      for (const cancelled of expiredCancellations || []) {
+        const { error: archiveError } = await adminDb.from('organizations').update({ status: 'archived' }).eq('id', cancelled.workspace_organization_id);
+        if (archiveError) throw archiveError;
+        const { error: finishError } = await adminDb.from('additional_workspace_subscriptions').update({
+          status: 'cancelled', auto_renew: false, cancel_at_period_end: false, updated_at: new Date().toISOString(),
+        }).eq('id', cancelled.id).eq('status', 'cancel_at_period_end');
+        if (finishError) throw finishError;
+      }
+      return res.json({ ok: true, processed: (dueRows || []).length, succeeded, failed, pending,
+        cancellationsCompleted: (expiredCancellations || []).length, outcomes });
     } catch (error) { next(error); }
   });
 
