@@ -150,6 +150,27 @@ export const ROLE_PERMISSIONS: Record<PlatformRoleKey, string[]> = {
   publisher_manager: ['publisher.read', 'publisher.write', 'inventory.write', 'reports.read'],
 };
 
+const TEMPLATE_ROLE_FALLBACKS: Record<string, PlatformRoleKey> = {
+  org_owner: 'client_owner',
+  org_admin: 'client_admin',
+  marketing_manager: 'client_marketing_manager',
+  campaign_manager: 'agency_account_manager',
+  analyst: 'client_viewer',
+  viewer: 'client_viewer',
+};
+
+export function resolveRolePermissions(roleKey?: string | null): string[] {
+  if (!roleKey) return [...ROLE_PERMISSIONS.client_viewer];
+  if (roleKey in ROLE_PERMISSIONS) {
+    return [...ROLE_PERMISSIONS[roleKey as PlatformRoleKey]];
+  }
+  const mappedKey = TEMPLATE_ROLE_FALLBACKS[roleKey];
+  if (mappedKey) {
+    return [...ROLE_PERMISSIONS[mappedKey]];
+  }
+  return [...ROLE_PERMISSIONS.client_viewer];
+}
+
 export const DEFAULT_PLATFORM_SETTINGS: PlatformAdminSettings = {
   defaultTrialDays: 7,
   defaultTrialPlanKey: 'growth',

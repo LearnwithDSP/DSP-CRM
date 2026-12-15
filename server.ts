@@ -15,6 +15,7 @@ import {
   canUserAccessOrganization,
   getUserPermissionsForOrganization,
   ROLE_PERMISSIONS,
+  resolveRolePermissions,
   CLIENT_MODULES,
 } from './server/dataStore.ts';
 import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
@@ -623,14 +624,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         ]);
 
         const memberships = (memsRes.data || []).map((m: any) => {
-          const rk = m.organization_roles?.role_key || 'client_owner';
+          const rk = m.organization_roles?.role_key || 'client_viewer';
           return {
             id: m.id,
             organizationId: m.organization_id,
             userId: m.user_id,
             roleKey: rk,
             roleLabel: m.organization_roles?.name || rk.replace(/_/g, ' '),
-            permissions: ROLE_PERMISSIONS[rk as keyof typeof ROLE_PERMISSIONS] || ROLE_PERMISSIONS.client_owner,
+            permissions: resolveRolePermissions(rk),
             status: m.membership_status,
           };
         });
