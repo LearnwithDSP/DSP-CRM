@@ -25,6 +25,7 @@ import { registerMetaReportingRoutes, type MetaReportingOptions } from './server
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
 import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature } from './server/paystack.ts';
+import { encryptPaystackAuthorization } from './server/paystackAuthorizationVault.ts';
 import { calculateProjectBillingQuote, isValidDateOnly } from './server/projectBilling.ts';
 import { quoteAdditionalWorkspace } from './server/workspaceCheckout.ts';
 import {
@@ -3181,6 +3182,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const adminDb = createVaultServiceRoleClient();
       if (!userDb || !adminDb) return res.status(503).json({ error: 'Secure database access is required.' });
       if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured.' });
+      if (!/^[a-f0-9]{64}$/i.test(process.env.PAYSTACK_AUTH_ENCRYPTION_KEY?.trim() || '')) {
+        return res.status(503).json({ error: 'Secure recurring payment storage is not configured yet.' });
+      }
+      if (req.body?.autoRenewConsent !== true) return res.status(400).json({ error: 'Explicit monthly renewal consent is required.' });
       const billingOrgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
       const workspaceName = String(req.body?.workspaceName || '').trim();
       if (!isUuid(billingOrgId)) return res.status(400).json({ error: 'Select your billing workspace.' });
@@ -3245,8 +3250,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         const checkout = await initializePaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, {
           email: req.user!.email, amount: quote.totalMinor, currency: quote.currency, reference,
           callback_url: `${baseUrl}/billing?workspace_payment=paystack`,
+          channels: ['card'],
           metadata: { organizationId: billingOrgId, organizationName: ownerOrg.name, purchaseType: 'additional_workspace',
-            additionalWorkspaceSubscriptionId: addon.id, workspaceOrganizationId: workspaceOrg.id, paymentRecordId: payment.id },
+            additionalWorkspaceSubscriptionId: addon.id, workspaceOrganizationId: workspaceOrg.id, paymentRecordId: payment.id,
+            autoRenewConsent: true, autoRenewConsentVersion: '2026-12-15' },
         });
         return res.status(201).json({ authorizationUrl: checkout.authorization_url, reference, amountMinor: quote.totalMinor,
           currency: quote.currency, workspaceName, status: 'pending_payment' });
@@ -3293,7 +3300,40 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         p_verified_currency: String(verified.currency), p_provider_transaction_id: providerTransactionId,
       });
       if (result.error) throw new Error(result.error.message || 'Unable to finalize workspace payment.');
-      return res.json({ ok: true, finalized: result.data, workspaceOrganizationId: result.data?.workspaceOrganizationId || payment.raw_metadata.workspaceOrganizationId });
+      const addonId = String(payment.raw_metadata.additionalWorkspaceSubscriptionId || '');
+      const authorization = verified.authorization;
+      let autoRenewalEnabled = false;
+      if (authorization?.reusable === true && authorization.authorization_code && addonId) {
+        const customerEmail = String(verified.customer?.email || req.user!.email || '').trim().toLowerCase();
+        if (customerEmail && customerEmail === String(req.user!.email || '').trim().toLowerCase()) {
+          const encrypted = encryptPaystackAuthorization(authorization.authorization_code);
+          const { error: methodError } = await adminDb.from('additional_workspace_payment_methods').upsert({
+            additional_workspace_subscription_id: addonId,
+            billing_organization_id: payment.organization_id,
+            authorization_ciphertext: encrypted.ciphertext,
+            authorization_iv: encrypted.iv,
+            authorization_tag: encrypted.tag,
+            customer_email: customerEmail,
+            card_last4: authorization.last4 || null,
+            card_brand: authorization.card_type || null,
+            reusable: true,
+            consented_at: new Date().toISOString(),
+            consent_version: '2026-12-15',
+            status: 'active',
+          }, { onConflict: 'additional_workspace_subscription_id' });
+          if (!methodError) {
+            const { error: renewalError } = await adminDb.from('additional_workspace_subscriptions')
+              .update({ auto_renew: true }).eq('id', addonId).eq('status', 'active');
+            autoRenewalEnabled = !renewalError;
+          }
+        }
+      }
+      if (!autoRenewalEnabled) {
+        await adminDb.from('additional_workspace_subscriptions').update({ auto_renew: false }).eq('id', addonId);
+      }
+      return res.json({ ok: true, finalized: result.data, autoRenewalEnabled,
+        renewalMessage: autoRenewalEnabled ? 'Monthly automatic renewal is enabled.' : 'Payment succeeded, but this card authorization is not reusable. Renewals will require manual payment.',
+        workspaceOrganizationId: result.data?.workspaceOrganizationId || payment.raw_metadata.workspaceOrganizationId });
     } catch (error) { next(error); }
   });
 
