@@ -87,7 +87,13 @@ create policy business_goal_actions_org_insert on public.business_goal_actions
 drop policy if exists business_goal_actions_org_update on public.business_goal_actions;
 create policy business_goal_actions_org_update on public.business_goal_actions
   for update using (public.has_org_permission(organization_id, 'org.manage'))
-  with check (public.has_org_permission(organization_id, 'org.manage'));
+  with check (
+    public.has_org_permission(organization_id, 'org.manage')
+    and exists (
+      select 1 from public.business_goals g
+      where g.id = goal_id and g.organization_id = business_goal_actions.organization_id
+    )
+  );
 
 drop policy if exists business_goal_actions_org_delete on public.business_goal_actions;
 create policy business_goal_actions_org_delete on public.business_goal_actions
