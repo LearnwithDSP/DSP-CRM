@@ -3209,16 +3209,22 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (workspaceName.length < 2 || workspaceName.length > 80) return res.status(400).json({ error: 'Workspace name must be between 2 and 80 characters.' });
       if (!(await assertOrgAccess(req, res, billingOrgId, 'org.manage'))) return;
       const { data: ownerOrg } = await adminDb.from('organizations')
-        .select('id,name,owner_user_id,billing_email,country,timezone')
+        .select('id,name,owner_user_id,organization_type,billing_email,country,timezone')
         .eq('id', billingOrgId).maybeSingle();
       if (!ownerOrg || ownerOrg.owner_user_id !== req.user!.id) {
         return res.status(403).json({ error: 'Only the primary account owner can purchase additional workspaces.' });
       }
-      const { data: baseSub } = await adminDb.from('organization_subscriptions')
-        .select('id,status,current_period_end').eq('organization_id', billingOrgId)
-        .eq('status', 'active').order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (!baseSub || (baseSub.current_period_end && new Date(baseSub.current_period_end).getTime() <= Date.now())) {
-        return res.status(409).json({ error: 'An active paid main SaaS subscription is required before adding workspaces.' });
+      const adminInternalBilling = Boolean(req.isPlatformAdmin && ownerOrg.organization_type === 'internal');
+      if (req.isPlatformAdmin && !adminInternalBilling) {
+        return res.status(403).json({ error: 'Platform administrators must purchase additional workspaces from their internal DSP CRM account.' });
+      }
+      if (!adminInternalBilling) {
+        const { data: baseSub } = await adminDb.from('organization_subscriptions')
+          .select('id,status,current_period_end').eq('organization_id', billingOrgId)
+          .eq('status', 'active').order('created_at', { ascending: false }).limit(1).maybeSingle();
+        if (!baseSub || (baseSub.current_period_end && new Date(baseSub.current_period_end).getTime() <= Date.now())) {
+          return res.status(409).json({ error: 'An active paid main SaaS subscription is required before adding workspaces.' });
+        }
       }
       const { data: settings } = await adminDb.from('platform_settings')
         .select('additional_workspace_pricing').limit(1).maybeSingle();
