@@ -1377,10 +1377,37 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (loadError || !campaign) return res.status(404).json({ error: 'Campaign not found in this workspace.' });
       if (campaign.status !== 'approved') return res.status(409).json({ error: 'Only human-approved campaigns can be scheduled.' });
       const { data: snapshots, error: snapshotError } = await db.from('marketing_campaign_recipient_snapshots')
-        .select('id,eligibility_status').eq('campaign_id', campaign.id).eq('organization_id', orgId);
+        .select('id,contact_id,recipient_value,eligibility_status').eq('campaign_id', campaign.id).eq('organization_id', orgId);
       if (snapshotError) return res.status(400).json({ error: snapshotError.message });
-      const eligibleCount = (snapshots || []).filter((row: any) => row.eligibility_status === 'eligible').length;
-      if (!eligibleCount) return res.status(409).json({ error: 'No eligible recipients in the approved audience snapshot.' });
+      const previouslyEligible = (snapshots || []).filter((row: any) => row.eligibility_status === 'eligible');
+      const contactIds = previouslyEligible.map((row: any) => row.contact_id).filter(Boolean);
+      const { data: activeConsents, error: activeConsentError } = contactIds.length
+        ? await db.from('contact_channel_consents').select('contact_id').eq('organization_id', orgId)
+            .eq('channel', campaign.channel).eq('consent_status', 'opted_in').in('contact_id', contactIds)
+        : { data: [], error: null };
+      if (activeConsentError) return res.status(400).json({ error: activeConsentError.message });
+      const activeConsentIds = new Set((activeConsents || []).map((row: any) => row.contact_id));
+      const emailValues = campaign.channel === 'email' ? previouslyEligible.map((row: any) => row.recipient_value).filter(Boolean) : [];
+      const { data: currentSuppressions, error: currentSuppressionError } = emailValues.length
+        ? await db.from('email_suppressions').select('email').eq('organization_id', orgId).in('email', emailValues)
+        : { data: [], error: null };
+      if (currentSuppressionError) return res.status(400).json({ error: currentSuppressionError.message });
+      const suppressedValues = new Set((currentSuppressions || []).map((row: any) => String(row.email).toLowerCase()));
+      const invalidated = previouslyEligible.filter((row: any) =>
+        !activeConsentIds.has(row.contact_id) ||
+        (campaign.channel === 'email' && suppressedValues.has(String(row.recipient_value || '').toLowerCase()))
+      );
+      for (const row of invalidated) {
+        const isSuppressed = campaign.channel === 'email' && suppressedValues.has(String(row.recipient_value || '').toLowerCase());
+        const { error: updateSnapshotError } = await db.from('marketing_campaign_recipient_snapshots')
+          .update({
+            eligibility_status: isSuppressed ? 'suppressed' : 'no_channel_consent',
+            exclusion_reason: isSuppressed ? 'Added to suppression list after audience snapshot.' : 'Channel consent is no longer active.',
+          }).eq('id', row.id).eq('organization_id', orgId);
+        if (updateSnapshotError) return res.status(400).json({ error: updateSnapshotError.message });
+      }
+      const eligibleCount = previouslyEligible.length - invalidated.length;
+      if (!eligibleCount) return res.status(409).json({ error: 'No eligible recipients remain after the latest consent and suppression checks.' });
       const { data, error } = await db.from('marketing_campaigns').update({
         status: 'scheduled', scheduled_at: scheduledAt.toISOString(),
       }).eq('id', campaign.id).eq('organization_id', orgId).select('*').single();
