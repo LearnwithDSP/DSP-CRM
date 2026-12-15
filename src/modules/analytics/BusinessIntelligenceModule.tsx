@@ -116,6 +116,8 @@ export const BusinessIntelligenceModule: React.FC = () => {
   const pendingTasks = tasks.filter(item=>item.status==='pending' || item.status==='in_progress').length;
   const sourceStats = opportunities.reduce<Record<string,number>>((acc,item)=>{acc[item.leadSource]=(acc[item.leadSource]||0)+1;return acc;},{});
   const bestSource = Object.entries(sourceStats).sort((a,b)=>b[1]-a[1])[0];
+  const moneyAvailable = Boolean(activeOrganization && activeOrgId !== 'all');
+  const projectCurrency = activeOrganization?.currency || 'NGN';
 
   const runPaddyAnalysis = async () => {
     if (!activeOrgId || activeOrgId === 'all') { setAiError('Select one project to analyze its performance.'); return; }
@@ -127,10 +129,10 @@ export const BusinessIntelligenceModule: React.FC = () => {
         openOpportunities: open.length,
         wonOpportunities: won.length,
         leadToWonRatePercent: Number(conversion),
-        openPipelineValueMinor: open.reduce((sum,item)=>sum+item.estimatedValueMinor,0),
-        verifiedRevenueMinor: revenue,
-        currency: activeOrganization?.currency || 'NGN',
-        trackedAdSpendMinor: spend,
+        openPipelineValueMinor: moneyAvailable ? open.reduce((sum,item)=>sum+item.estimatedValueMinor,0) : null,
+        verifiedRevenueMinor: moneyAvailable ? revenue : null,
+        currency: moneyAvailable ? projectCurrency : null,
+        trackedAdSpendMinor: moneyAvailable ? spend : null,
         campaignCount: campaigns.length,
         completedDeliverables: completedTasks,
         pendingOrInProgressItems: pendingTasks,
@@ -185,17 +187,17 @@ export const BusinessIntelligenceModule: React.FC = () => {
     </section>
     <div className="flex items-center gap-2 text-xs text-[#718078] mb-4">Live workspace snapshot <HelpTip title="Live workspace snapshot">These measures are calculated from data currently loaded for the selected workspace. Missing integrations are not treated as zero-performance evidence.</HelpTip><StatusLabel label="Connected data" tone="success"/></div>
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5">
-      <StatCard label="Total leads & opportunities" value={opportunities.length} detail={`${open.length} currently open`} icon={<Users className="w-4 h-4"/>}/>
+      <StatCard label="Opportunities" value={opportunities.length} detail={`${open.length} currently open`} icon={<Users className="w-4 h-4"/>}/>
       <StatCard label="Won opportunities" value={won.length} detail={`${conversion}% lead-to-won rate`} icon={<Target className="w-4 h-4"/>}/>
-      <StatCard label="Verified revenue" value={formatMoneyMinor(revenue)} detail="Verified finance transactions only" icon={<Wallet className="w-4 h-4"/>}/>
+      <StatCard label="Verified revenue" value={moneyAvailable ? formatMoneyMinor(revenue, projectCurrency) : "Multiple currencies"} detail="Verified finance transactions only" icon={<Wallet className="w-4 h-4"/>}/>
       <StatCard label="Completed deliverables" value={completedTasks} detail={`${pendingTasks} pending or in progress`} icon={<CheckCircle2 className="w-4 h-4"/>}/>
     </div>
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
         <div className="flex items-center gap-2 mb-4"><h2 className="text-sm font-bold text-[#15221b]">Business performance</h2><HelpTip title="Performance overview">A concise view of sales pipeline, acquisition spending and campaign activity recorded in this workspace.</HelpTip></div>
         <div className="divide-y divide-[#eef2ef]">
-          <div className="py-3 flex items-center justify-between"><span className="text-xs text-[#647168]">Open pipeline value</span><strong className="text-sm">{formatMoneyMinor(open.reduce((sum,item)=>sum+item.estimatedValueMinor,0))}</strong></div>
-          <div className="py-3 flex items-center justify-between"><span className="text-xs text-[#647168]">Tracked advertising spend</span><strong className="text-sm">{formatMoneyMinor(spend)}</strong></div>
+          <div className="py-3 flex items-center justify-between"><span className="text-xs text-[#647168]">Open pipeline value</span><strong className="text-sm">{moneyAvailable ? formatMoneyMinor(open.reduce((sum,item)=>sum+item.estimatedValueMinor,0), projectCurrency) : 'Multiple currencies'}</strong></div>
+          <div className="py-3 flex items-center justify-between"><span className="text-xs text-[#647168]">Tracked advertising spend</span><strong className="text-sm">{moneyAvailable ? formatMoneyMinor(spend, projectCurrency) : 'Multiple currencies'}</strong></div>
           <div className="py-3 flex items-center justify-between"><span className="text-xs text-[#647168]">Marketing campaigns</span><strong className="text-sm">{campaigns.length}</strong></div>
           <div className="py-3 flex items-center justify-between"><span className="text-xs text-[#647168]">Lead-to-won conversion</span><strong className="text-sm">{conversion}%</strong></div>
         </div>
