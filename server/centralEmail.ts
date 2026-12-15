@@ -111,7 +111,7 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     if(!emailPattern.test(to)||!subject||!html)return res.status(400).json({error:'A valid recipient, subject and email body are required.'});
     const [{data:profile},{data:settings}]=await Promise.all([
       serviceDb.from('email_sender_profiles').select('*').eq('organization_id',orgId).maybeSingle(),
-      serviceDb.from('platform_email_settings').select('sending_domain,daily_limit,default_org_daily_limit,verified_at').eq('id',true).maybeSingle()
+      serviceDb.from('platform_email_settings').select('sending_domain,daily_limit,default_org_daily_limit,monthly_limit,default_org_monthly_limit,verified_at').eq('id',true).maybeSingle()
     ]);
     if(!profile||!settings?.verified_at)return res.status(409).json({error:'Configure the organisation sender profile before sending.'});
     if(contactId&&(!process.env.PUBLIC_APP_URL||String(process.env.EMAIL_UNSUBSCRIBE_SECRET||'').length<32))return res.status(503).json({error:'Marketing email unsubscribe configuration is incomplete. Contact the platform administrator.'});
