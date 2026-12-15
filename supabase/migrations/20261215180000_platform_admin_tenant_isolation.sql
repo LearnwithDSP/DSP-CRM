@@ -293,7 +293,7 @@ DROP POLICY IF EXISTS "Platform admin manage dsp_project_assignments" ON public.
 CREATE POLICY "Tenant members read dsp_project_assignments"
 ON public.dsp_project_assignments FOR SELECT TO authenticated
 USING (
-  user_id = auth.uid()
+  (user_id = auth.uid() AND NOT public.is_platform_admin())
   OR EXISTS (
     SELECT 1 FROM public.dsp_projects p
     WHERE p.id = dsp_project_assignments.project_id
