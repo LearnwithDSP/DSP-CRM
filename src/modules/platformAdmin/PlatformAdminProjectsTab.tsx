@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Briefcase, Plus, CheckCircle2, Clock, ArrowUpRight, Wallet } from 'lucide-react';
+import { Briefcase, Plus, CheckCircle2, Clock, Wallet } from 'lucide-react';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { ModalShell, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import type { DspProject } from '../../types/dspSmart';
@@ -8,14 +8,12 @@ import type { PlatformAdminBootstrap } from './platformAdminTypes';
 interface ProjectsTabProps {
   data: PlatformAdminBootstrap;
   onRefresh: () => Promise<void>;
-  onOpenAuditedAccess: (orgId: string, orgName: string, projectId?: string) => void;
   showToast: (msg: string) => void;
 }
 
 export const PlatformAdminProjectsTab: React.FC<ProjectsTabProps> = ({
   data,
   onRefresh,
-  onOpenAuditedAccess,
   showToast,
 }) => {
   const [filterType, setFilterType] = useState<string>('all');
@@ -242,17 +240,7 @@ export const PlatformAdminProjectsTab: React.FC<ProjectsTabProps> = ({
                     >
                       Tasks ({p.tasks.length})
                     </button>
-                    {p.organizationId && (
-                      <button
-                        onClick={() =>
-                          onOpenAuditedAccess(p.organizationId!, p.organizationName, p.id)
-                        }
-                        className="px-2.5 py-1.5 rounded-md bg-[#eaf5ee] hover:bg-[#d8eee0] text-[#17683c] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        Workspace
-                        <ArrowUpRight className="w-3 h-3" />
-                      </button>
-                    )}
+
                   </div>
                 </td>
               </tr>

@@ -2868,67 +2868,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
-  app.post('/api/platform-admin/organizations/:orgId/workspace-access', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {
-    try {
-      const db = req.dbClient;
-      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
 
-      const { data: org } = await db.from('organizations').select('id, name').eq('id', req.params.orgId).maybeSingle();
-      if (!org) return res.status(404).json({ error: 'Target organization not found.' });
-
-      const { reason, accessMode, projectId } = req.body || {};
-      if (typeof reason !== 'string' || reason.trim().length < 5) {
-        return res.status(400).json({
-          error: 'Provide an explicit audit reason (at least 5 characters) before opening a client workspace.',
-        });
-      }
-      const mode = ['support_review', 'project_delivery', 'compliance_audit'].includes(accessMode)
-        ? accessMode
-        : 'support_review';
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + 2 * 3600000).toISOString();
-
-      const { data: session, error } = await db
-        .from('admin_workspace_access_logs')
-        .insert({
-          admin_user_id: req.user!.id,
-          target_organization_id: org.id,
-          project_id: isUuid(projectId) ? projectId : null,
-          access_mode: mode,
-          reason: reason.trim(),
-          started_at: now.toISOString(),
-          expires_at: expiresAt,
-        })
-        .select('*')
-        .single();
-      if (error || !session) return res.status(400).json({ error: error?.message || 'Failed to log workspace access.' });
-
-      await recordAuditLogDb(db, {
-        organizationId: org.id,
-        actorUserId: req.user!.id,
-        actorName: req.user!.fullName,
-        action: 'AUDITED_WORKSPACE_ACCESS_STARTED',
-        entityType: 'admin_workspace_access_logs',
-        entityId: session.id,
-        details: `Opened audited ${mode} session on ${org.name}: "${reason.trim()}"`,
-      });
-      res.status(201).json({
-        id: session.id,
-        adminUserId: session.admin_user_id,
-        adminName: req.user!.fullName,
-        targetOrganizationId: session.target_organization_id,
-        targetOrganizationName: org.name,
-        projectId: session.project_id,
-        accessMode: session.access_mode,
-        reason: session.reason,
-        startedAt: session.started_at,
-        expiresAt: session.expires_at,
-        revokedAt: session.revoked_at,
-      });
-    } catch (err) {
-      next(err);
-    }
-  });
 
   // DSP Projects & Tasks
   app.post('/api/platform-admin/projects', requireAuth, requireDspInternalTeam, async (req: AuthedRequest, res, next) => {

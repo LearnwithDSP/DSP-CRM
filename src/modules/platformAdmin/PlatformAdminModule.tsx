@@ -51,7 +51,6 @@ export const PlatformAdminModule: React.FC = () => {
     platformRole,
     isPlatformAdmin,
     setCurrentSection,
-    switchOrganization,
     showToast,
   } = useApp();
 
@@ -68,16 +67,7 @@ export const PlatformAdminModule: React.FC = () => {
   const [userSearch, setUserSearch] = useState('');
   const [campaignKindFilter, setCampaignKindFilter] = useState<'all' | 'paid_ad' | 'programmatic' | 'lifecycle'>('all');
 
-  // Audited Workspace Access Modal
-  const [accessModal, setAccessModal] = useState<{
-    orgId: string;
-    orgName: string;
-    projectId?: string;
-  } | null>(null);
-  const [accessMode, setAccessMode] = useState<'support_review' | 'project_delivery' | 'compliance_audit'>('support_review');
-  const [accessReason, setAccessReason] = useState('');
-  const [openingAccess, setOpeningAccess] = useState(false);
-
+  // Organisation status management (no tenant workspace switching)
   // Suspend / Reactivate Org Modal
   const [statusModal, setStatusModal] = useState<{
     orgId: string;
@@ -137,31 +127,6 @@ export const PlatformAdminModule: React.FC = () => {
       </div>
     );
   }
-
-  const handleOpenAuditedAccess = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!accessModal) return;
-    setOpeningAccess(true);
-    try {
-      await apiRequest(`/api/platform-admin/organizations/${accessModal.orgId}/workspace-access`, {
-        method: 'POST',
-        body: JSON.stringify({
-          reason: accessReason.trim(),
-          accessMode,
-          projectId: accessModal.projectId,
-        }),
-      });
-      await switchOrganization(accessModal.orgId);
-      setAccessModal(null);
-      setAccessReason('');
-      setCurrentSection('dashboard');
-      showToast(`Audited ${accessMode.replace(/_/g, ' ')} session started for ${accessModal.orgName}.`);
-    } catch (err: any) {
-      showToast(err?.message || 'Unable to start audited workspace session.');
-    } finally {
-      setOpeningAccess(false);
-    }
-  };
 
   const handleConfirmStatusChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -277,7 +242,7 @@ export const PlatformAdminModule: React.FC = () => {
       <PageHeader
         eyebrow={`DSP Academy Platform Governance · ${data.isPlatformAdmin ? 'Super Admin' : 'DSP Operations'}`}
         title="Platform Control Centre"
-        subtitle="Isolated administrative interface for tenant management, DSP Academy project delivery, configurable trials, revenue ledgers, AI quotas, and audited access."
+        subtitle="Platform governance for organisations, subscriptions, entitlements, usage, revenue and account security. Customer workspaces remain private."
         actions={
           <>
             <button
@@ -436,9 +401,6 @@ export const PlatformAdminModule: React.FC = () => {
         <PlatformAdminProjectsTab
           data={data}
           onRefresh={fetchBootstrap}
-          onOpenAuditedAccess={(orgId, orgName, projectId) =>
-            setAccessModal({ orgId, orgName, projectId })
-          }
           showToast={showToast}
         />
       )}
@@ -534,15 +496,7 @@ export const PlatformAdminModule: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            onClick={() =>
-                              setAccessModal({ orgId: org.id, orgName: org.name })
-                            }
-                            className="px-2.5 py-1.5 rounded-md bg-[#eaf5ee] hover:bg-[#d8eee0] text-[#17683c] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            Audited View
-                            <ArrowUpRight className="w-3 h-3" />
-                          </button>
+                          
                           {data.isPlatformAdmin && org.organizationType !== 'internal' && (
                             <button
                               onClick={() =>
@@ -1118,60 +1072,6 @@ export const PlatformAdminModule: React.FC = () => {
           showToast={showToast}
         />
       )}
-
-      {/* Audited Workspace Access Modal */}
-      <ModalShell
-        isOpen={Boolean(accessModal)}
-        title={`Open audited workspace: ${accessModal?.orgName || ''}`}
-        subtitle="Administrative workspace access requires a declared reason and is permanently recorded in security audit logs."
-        onClose={() => setAccessModal(null)}
-      >
-        <form onSubmit={handleOpenAuditedAccess} className="space-y-3">
-          <div>
-            <label className="block text-[11px] font-bold text-[#69776e] mb-1">Access mode</label>
-            <select
-              value={accessMode}
-              onChange={(e) => setAccessMode(e.target.value as any)}
-              className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs"
-            >
-              <option value="support_review">Support review</option>
-              <option value="project_delivery">DSP Project delivery</option>
-              <option value="compliance_audit">Compliance & security audit</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-[#69776e] mb-1">
-              Explicit audit reason (required)
-            </label>
-            <textarea
-              required
-              minLength={5}
-              rows={3}
-              value={accessReason}
-              onChange={(e) => setAccessReason(e.target.value)}
-              placeholder="e.g. Reviewing CRM conversion funnel and onboarding deliverables for Q1 retainer"
-              className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs outline-none focus:border-[#16834b]"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-[#e6ece8]">
-            <button
-              type="button"
-              onClick={() => setAccessModal(null)}
-              className="px-4 py-2 rounded-lg border border-[#e6ece8] text-xs font-semibold cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={openingAccess || accessReason.trim().length < 5}
-              className="px-4 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {openingAccess ? 'Logging & opening...' : 'Start audited session'}
-            </button>
-          </div>
-        </form>
-      </ModalShell>
 
       {/* Organization Suspend / Reactivate Modal */}
       <ModalShell

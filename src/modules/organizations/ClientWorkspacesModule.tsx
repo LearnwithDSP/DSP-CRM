@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Building2, Layers, UserCheck, ArrowRight, Plus, Search } from 'lucide-react';
+import { Building2, Layers, UserCheck, Plus, Search } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel, ModalShell, EmptyState } from '../../components/ui/DataPrimitives';
 import type { CommercialModel, Organization } from '../../types/dspSmart';
 
 export const ClientWorkspacesModule: React.FC = () => {
-  const { user, organizations, switchOrganization, setCurrentSection, refreshWorkspace, showToast } =
+  const { user, organizations, refreshWorkspace, showToast } =
     useApp();
 
   const [query, setQuery] = useState('');
@@ -34,11 +34,6 @@ export const ClientWorkspacesModule: React.FC = () => {
   const agencyCount = organizations.filter((o) => o.commercialModel === 'agency_managed').length;
   const hybridCount = organizations.filter((o) => o.commercialModel === 'hybrid').length;
   const selfCount = organizations.filter((o) => o.commercialModel === 'self_service').length;
-
-  const handleOpenWorkspace = async (orgId: string) => {
-    await switchOrganization(orgId);
-    setCurrentSection('dashboard');
-  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +66,7 @@ export const ClientWorkspacesModule: React.FC = () => {
       <PageHeader
         eyebrow="Multi-Tenant Directory"
         title="Client workspaces"
-        subtitle="Manage client organizations, hybrid agency-client service models, and isolated workspace access."
+        subtitle="Manage client relationships and account records. Customer workspaces remain private and are never opened from this agency directory."
         actions={
           user?.isPlatformSuperAdmin ? (
             <button
@@ -161,7 +156,7 @@ export const ClientWorkspacesModule: React.FC = () => {
                 <th className="text-left px-4 py-3 font-extrabold">Status</th>
                 <th className="text-left px-4 py-3 font-extrabold">Monthly value</th>
                 <th className="text-left px-4 py-3 font-extrabold">Autonomy mode</th>
-                <th className="text-right px-4 py-3 font-extrabold">Workspace</th>
+                <th className="text-right px-4 py-3 font-extrabold">Account</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#edf1ee] text-xs">
@@ -201,15 +196,7 @@ export const ClientWorkspacesModule: React.FC = () => {
                   <td className="px-4 py-3 text-[#718078] capitalize">
                     {org.autonomyMode.replace(/_/g, ' ')}
                   </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => handleOpenWorkspace(org.id)}
-                      className="px-3 py-1.5 rounded-lg border border-[#e6ece8] bg-white hover:bg-[#eaf5ee] hover:text-[#16834b] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      Open workspace
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
+                  <td className="px-4 py-3 text-right"><span className="text-[11px] font-semibold text-[#52635a]">Managed separately</span></td>
                 </tr>
               ))}
             </tbody>
@@ -218,7 +205,7 @@ export const ClientWorkspacesModule: React.FC = () => {
       )}
 
       <div className="mt-4 p-3.5 rounded-[10px] bg-[#f5f9f6] border border-dashed border-[#cddbd1] text-xs text-[#63736a]">
-        Every workspace has isolated contacts, integrations, campaigns, AI knowledge, team permissions, and usage. Agency access requires an active client relationship and explicit staff assignment.
+        This directory shows relationship and account metadata only. Customer workspaces, contacts, campaigns, messages and integrations remain private to each organisation.
       </div>
 
       <ModalShell
