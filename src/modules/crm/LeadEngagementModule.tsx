@@ -21,6 +21,7 @@ export const LeadEngagementModule: React.FC = () => {
   const [channelConsents, setChannelConsents] = useState<Record<string, 'opted_in' | 'opted_out' | 'pending'>>({});
   const [consentLoading, setConsentLoading] = useState(false);
   const [savingConsent, setSavingConsent] = useState<string | null>(null);
+  const [consentEvidence, setConsentEvidence] = useState<Record<string, string>>({});
 
   const segments = useMemo(() => Array.from(new Set(contacts.flatMap((contact) => contact.tags || []))).sort(), [contacts]);
   const audience = contacts.filter((contact) => segment === 'all' || (contact.tags || []).includes(segment));
@@ -45,6 +46,7 @@ export const LeadEngagementModule: React.FC = () => {
 
   const saveConsent = async (contactId: string, consentStatus: 'opted_in' | 'opted_out' | 'pending') => {
     if (!activeOrgId || activeOrgId === 'all') return;
+    if (consentStatus === 'opted_in' && !(consentEvidence[contactId] || '').trim()) { setError('Add an evidence reference before recording opt-in.'); return; }
     setSavingConsent(contactId); setError(null);
     try {
       await apiRequest('/api/engagement/channel-consent', {
@@ -52,6 +54,7 @@ export const LeadEngagementModule: React.FC = () => {
         body: JSON.stringify({
           organizationId: activeOrgId, contactId, channel, consentStatus,
           consentSource: 'manual_crm_record',
+          evidenceReference: consentEvidence[contactId] || null,
         }),
       });
       setChannelConsents((current) => ({ ...current, [contactId]: consentStatus }));
@@ -150,7 +153,7 @@ export const LeadEngagementModule: React.FC = () => {
           const detail = channel === 'email' ? contact.email : (contact.phone || contact.email);
           return <div key={contact.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
             <div className="min-w-0"><div className="text-xs font-semibold text-[#33453a] truncate">{contact.firstName} {contact.lastName}</div><div className="text-[10px] text-[#829087] truncate">{detail || 'No contact detail'}</div></div>
-            <div className="flex items-center gap-2"><select aria-label={'Consent for '+contact.firstName} value={status} onChange={e=>setChannelConsents(current=>({...current,[contact.id]:e.target.value as 'opted_in'|'opted_out'|'pending'}))} className="border border-[#dfe7e1] rounded-md p-1.5 text-[10px] bg-white"><option value="pending">Not recorded</option><option value="opted_in">Opted in</option><option value="opted_out">Opted out</option></select><button disabled={savingConsent===contact.id} onClick={()=>saveConsent(contact.id,status)} className="rounded-md border border-[#dfe7e1] px-2.5 py-1.5 text-[10px] font-semibold disabled:opacity-50">{savingConsent===contact.id?'Saving…':'Save'}</button></div>
+            <div className="flex flex-wrap items-center gap-2"><select aria-label={'Consent for '+contact.firstName} value={status} onChange={e=>setChannelConsents(current=>({...current,[contact.id]:e.target.value as 'opted_in'|'opted_out'|'pending'}))} className="border border-[#dfe7e1] rounded-md p-1.5 text-[10px] bg-white"><option value="pending">Not recorded</option><option value="opted_in">Opted in</option><option value="opted_out">Opted out</option></select>{status==='opted_in' && <input aria-label={'Evidence reference for '+contact.firstName} value={consentEvidence[contact.id]||''} onChange={e=>setConsentEvidence(current=>({...current,[contact.id]:e.target.value}))} placeholder="Evidence reference *" className="w-28 border border-[#dfe7e1] rounded-md p-1.5 text-[10px]"/>}<button disabled={savingConsent===contact.id} onClick={()=>saveConsent(contact.id,status)} className="rounded-md border border-[#dfe7e1] px-2.5 py-1.5 text-[10px] font-semibold disabled:opacity-50">{savingConsent===contact.id?'Saving…':'Save'}</button></div>
           </div>;
         })}</div>}
     </section>
