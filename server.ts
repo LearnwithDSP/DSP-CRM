@@ -377,11 +377,8 @@ async function assertOrgAccess(
   const db = req.dbClient;
 
   if (orgId === 'all') {
-    if (!req.isPlatformAdmin) {
-      res.status(403).json({ error: 'Agency-wide cross-tenant view requires platform administrator privileges.' });
-      return false;
-    }
-    return true;
+    res.status(403).json({ error: 'Cross-tenant workspace access is disabled. Select a workspace you belong to.' });
+    return false;
   }
 
   const requiredList = Array.isArray(requiredPerm)
@@ -397,7 +394,7 @@ async function assertOrgAccess(
       return false;
     }
     if (requiredList.length > 0) {
-      const perms = await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
+      const perms = await getUserPermissionsForOrgDb(db, user, orgId, false);
       if (!perms.includes('*') && !requiredList.some((p) => perms.includes(p))) {
         res.status(403).json({
           error: `Permission denied: missing "${requiredList.join(' or ')}" authorization.`,
@@ -586,7 +583,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const db = req.dbClient;
 
       if (db) {
-        let accessibleOrgs = await getAccessibleOrganizationsDb(db, user, Boolean(req.isPlatformAdmin));
+        let accessibleOrgs = await getAccessibleOrganizationsDb(db, user, false);
 
         // If newly registered client user has zero org memberships yet and has organization_name metadata, provision workspace
         if (!req.isPlatformAdmin && accessibleOrgs.length === 0 && req.authMetadata?.organization_name) {
@@ -678,7 +675,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         db,
         orgId,
         user,
-        Boolean(req.isPlatformAdmin),
+        false,
         canReadFinance
       );
 

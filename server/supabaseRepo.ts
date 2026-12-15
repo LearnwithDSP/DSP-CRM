@@ -319,26 +319,14 @@ export async function getAccessibleOrganizationsDb(
   user: UserProfile,
   isPlatformAdmin: boolean
 ): Promise<Organization[]> {
-  if (isPlatformAdmin) {
-    const { data } = await supabase
-      .from('organizations')
-      .select('*')
-      .is('deleted_at', null)
-      .order('created_at', { ascending: true });
-    return (data || []).map(mapOrgRow);
-  }
-
-  const [memRes, asgRes] = await Promise.all([
-    supabase
-      .from('organization_members')
-      .select('organization_id')
-      .eq('user_id', user.id)
-      .eq('membership_status', 'active'),
-    supabase
-      .from('agency_client_relationships')
-      .select('client_organization_id')
-      .eq('status', 'active'),
-  ]);
+  // Platform-admin authority is separate from tenant membership. Admins only see
+  // workspaces they explicitly own or have been assigned to, just like any user.
+  void isPlatformAdmin;
+  const memRes = await supabase
+    .from('organization_members')
+    .select('organization_id')
+    .eq('user_id', user.id)
+    .eq('membership_status', 'active');
 
   const orgIds = new Set<string>();
   for (const m of memRes.data || []) orgIds.add(m.organization_id);
@@ -350,7 +338,6 @@ export async function getAccessibleOrganizationsDb(
     .eq('staff_user_id', user.id)
     .eq('status', 'active');
   for (const s of staffRes.data || []) orgIds.add(s.client_organization_id);
-  void asgRes;
 
   if (orgIds.size === 0) return [];
 
@@ -371,13 +358,14 @@ export async function canUserAccessOrganizationDb(
   orgId: string,
   isPlatformAdmin: boolean
 ): Promise<boolean> {
-  if (isPlatformAdmin) return true;
+  // Never grant tenant workspace access merely because the caller is a platform admin.
+  void isPlatformAdmin;
   if (!isUuid(orgId)) return false;
   const { data: targetOrg } = await supabase.from('organizations').select('status,settings').eq('id', orgId).maybeSingle();
   const orgSettings = targetOrg?.settings && typeof targetOrg.settings === 'object' ? targetOrg.settings as Record<string, unknown> : {};
   if (orgSettings.additional_workspace === true && targetOrg?.status !== 'active') return false;
 
-  const [memRes, staffRes, accessRes] = await Promise.all([
+  const [memRes, staffRes] = await Promise.all([
     supabase
       .from('organization_members')
       .select('id')
@@ -402,7 +390,7 @@ export async function canUserAccessOrganizationDb(
       .maybeSingle(),
   ]);
 
-  return Boolean(memRes.data || staffRes.data || accessRes.data);
+  return Boolean(memRes.data || staffRes.data);
 }
 
 export async function getUserPermissionsForOrgDb(
@@ -411,7 +399,8 @@ export async function getUserPermissionsForOrgDb(
   orgId: string,
   isPlatformAdmin: boolean
 ): Promise<string[]> {
-  if (isPlatformAdmin) return ['*'];
+  // Platform role grants platform governance only, never tenant-level permissions.
+  void isPlatformAdmin;
   if (!isUuid(orgId)) return [];
 
   const { data: mem } = await supabase
@@ -450,16 +439,6 @@ export async function getUserPermissionsForOrgDb(
     .eq('status', 'active')
     .maybeSingle();
   if (staff) return ROLE_PERMISSIONS.agency_account_manager;
-
-  const { data: access } = await supabase
-    .from('admin_workspace_access_logs')
-    .select('id')
-    .eq('admin_user_id', user.id)
-    .eq('target_organization_id', orgId)
-    .is('revoked_at', null)
-    .gt('expires_at', new Date().toISOString())
-    .maybeSingle();
-  if (access) return ROLE_PERMISSIONS.agency_account_manager;
 
   return [];
 }
