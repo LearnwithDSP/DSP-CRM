@@ -21,6 +21,7 @@ import { AiBrainModule } from './modules/ai/AiBrainModule';
 import { AutomationModule } from './modules/automation/AutomationModule';
 import { StudentsModule } from './modules/students/StudentsModule';
 import { FinanceModule } from './modules/finance/FinanceModule';
+import { ContractsModule } from './modules/contracts/ContractsModule';
 import { IntegrationsModule } from './modules/integrations/IntegrationsModule';
 import { DataImportModule } from './modules/imports/DataImportModule';
 import { TeamApprovalsModule } from './modules/team/TeamApprovalsModule';
@@ -194,6 +195,8 @@ const DspSmartShell: React.FC = () => {
         return <StudentsModule />;
       case 'finance':
         return <FinanceModule />;
+      case 'contracts':
+        return <ContractsModule />;
       case 'integrations':
         return <IntegrationsModule />;
       case 'imports':

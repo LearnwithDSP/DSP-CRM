@@ -5,6 +5,7 @@ import {
   Target,
   Send,
   FileText,
+  FileSignature,
   TrendingUp,
   Mail,
   Sparkles,
@@ -36,6 +37,7 @@ interface SidebarProps {
 }
 
 export const SECTION_LABELS: Record<NavSectionKey, string> = {
+  contracts: 'Client contracts & invoices',
   dashboard: 'Command centre',
   clients: 'Client workspaces',
   crm: 'CRM & pipeline',
@@ -102,6 +104,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     ai: 'Work with Paddy AI across supported project workflows.',
     automation: 'Build and monitor rules that automate repeatable work.',
     finance: 'Review project financial activity, transactions and balances.',
+    contracts: 'Manage client service agreements, recurring retainers and invoices.',
     reports: 'Explore detailed performance and attribution reports.',
     integrations: 'Connect external platforms and manage their permissions.',
     settings: 'Configure workspace preferences, users and project settings.',
@@ -202,6 +205,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                   billingSummary.lifecycleState === 'grace_period')
             ),
         },
+        { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: isEntitled('finance') },
         { key: 'billing', label: 'Plans & billing', icon: <CreditCard className="w-4 h-4" /> },
         { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: isEntitled('finance') },
         { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: isEntitled('reports') },
