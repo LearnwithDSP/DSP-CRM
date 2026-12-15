@@ -32,6 +32,34 @@ export const BillingModule: React.FC = () => {
   const [upgradingKey, setUpgradingKey] = useState<string | null>(null);
   const [activatingTrial, setActivatingTrial] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('Corporate Card / Paystack Checkout');
+  const [additionalWorkspaceName, setAdditionalWorkspaceName] = useState('');
+  const [creatingAdditionalWorkspace, setCreatingAdditionalWorkspace] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('workspace_payment') !== 'paystack') return;
+    const reference = params.get('reference') || params.get('trxref');
+    let active = true;
+    (async () => {
+      try {
+        if (!reference) throw new Error('Paystack returned without a workspace payment reference.');
+        await apiRequest('/api/billing/additional-workspaces/verify', {
+          method: 'POST', body: JSON.stringify({ reference }),
+        });
+        if (!active) return;
+        await refreshWorkspace();
+        showToast('Additional workspace payment verified. Workspace access is now active.');
+      } catch (err: any) {
+        if (active) showToast(err?.message || 'Workspace payment is not yet verified. Your workspace remains pending until confirmation.');
+      } finally {
+        if (active) {
+          params.delete('workspace_payment'); params.delete('reference'); params.delete('trxref');
+          const query = params.toString();
+          window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [refreshWorkspace, showToast]);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('payment') !== 'paystack') return;
@@ -99,6 +127,25 @@ export const BillingModule: React.FC = () => {
       showToast(err?.message || 'Unable to process plan upgrade.');
     } finally {
       setUpgradingKey(null);
+    }
+  };
+
+  const handleAddWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!additionalWorkspaceName.trim()) return;
+    setCreatingAdditionalWorkspace(true);
+    try {
+      const checkout = await apiRequest<{ authorizationUrl: string; reference: string }>('/api/billing/additional-workspaces/initialize', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': targetOrgId },
+        body: JSON.stringify({ organizationId: targetOrgId, workspaceName: additionalWorkspaceName.trim() }),
+      });
+      if (!checkout.authorizationUrl?.startsWith('https://')) throw new Error('Paystack did not return a valid checkout URL.');
+      showToast('Opening secure Paystack checkout for your additional workspace…');
+      window.location.assign(checkout.authorizationUrl);
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to start additional workspace checkout.');
+      setCreatingAdditionalWorkspace(false);
     }
   };
 
@@ -262,6 +309,31 @@ export const BillingModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Additional independently billed workspaces */}
+      <section className="rounded-[13px] border border-[#e6ece8] bg-white p-5 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.08em] text-[#16834b]"><Layers className="h-4 w-4"/> Workspace add-ons</div>
+            <h3 className="mt-1 mb-1 text-[16px] font-bold text-[#15221b]">Add another business workspace</h3>
+            <p className="m-0 max-w-2xl text-xs leading-5 text-[#718078]">Each additional workspace is managed independently and billed separately from your main DSP CRM subscription. Volume discounts, when configured, apply only to additional workspaces.</p>
+          </div>
+          <span className="rounded-full bg-[#f1f5f2] px-3 py-1.5 text-[11px] font-bold text-[#52635a]">Separate recurring fee</span>
+        </div>
+        <form onSubmit={handleAddWorkspace} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="block flex-1 text-xs font-semibold text-[#52635a]">
+            New workspace name
+            <span className="ml-1 inline-flex align-middle text-[#8a9890]" title="This creates a separate workspace under your account. It stays inaccessible until Paystack confirms payment."><span aria-hidden="true">?</span></span>
+            <input required minLength={2} maxLength={80} value={additionalWorkspaceName} onChange={e=>setAdditionalWorkspaceName(e.target.value)}
+              placeholder="e.g. Vision Planet Eye Clinic" className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2.5 text-sm text-[#18251e] outline-none focus:border-[#16834b] focus:ring-2 focus:ring-[#16834b]/10"/>
+          </label>
+          <button type="submit" disabled={creatingAdditionalWorkspace || !additionalWorkspaceName.trim()}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#16834b] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#116d3e] disabled:cursor-not-allowed disabled:opacity-60">
+            <Layers className="h-4 w-4"/>{creatingAdditionalWorkspace ? 'Preparing checkout…' : 'Add workspace'}
+          </button>
+        </form>
+        <p className="mt-3 mb-0 text-[11px] leading-5 text-[#7b8980]">Payment is processed by DSP Academy through Paystack. The workspace remains archived and unavailable until payment is independently verified. Client payments and client invoices are not collected through this feature.</p>
+      </section>
 
       {/* Configurable Plan Comparison & Upgrade Cards */}
       <div className="bg-white border border-[#e6ece8] rounded-[13px] p-5 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
