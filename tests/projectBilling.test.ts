@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateProjectBillingQuote, getNextProjectBillingDate } from '../server/projectBilling.ts';
+import { calculateProjectBillingQuote, getNextProjectBillingDate, isValidDateOnly } from '../server/projectBilling.ts';
 
 const items = [
   { serviceKey: 'seo', description: 'SEO retainer', quantity: 1, unitAmountMinor: 10000000 },
@@ -71,4 +71,12 @@ test('advances monthly, quarterly and annual billing dates without month-end dri
   assert.equal(getNextProjectBillingDate('2026-01-31T10:15:00.000Z', 'monthly').toISOString(), '2026-02-28T10:15:00.000Z');
   assert.equal(getNextProjectBillingDate('2026-01-31T10:15:00.000Z', 'quarterly').toISOString(), '2026-04-30T10:15:00.000Z');
   assert.equal(getNextProjectBillingDate('2026-02-28T10:15:00.000Z', 'annual').toISOString(), '2027-02-28T10:15:00.000Z');
+});
+
+test('validates strict calendar dates for contracts', () => {
+  assert.equal(isValidDateOnly('2026-12-15'), true);
+  assert.equal(isValidDateOnly('2026-02-28'), true);
+  assert.equal(isValidDateOnly('2026-02-31'), false);
+  assert.equal(isValidDateOnly('15-12-2026'), false);
+  assert.equal(isValidDateOnly('2026-2-5'), false);
 });
