@@ -142,7 +142,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
           label: 'Client workspaces',
           icon: <Building2 className="w-4 h-4" />,
           badge: organizations.length,
-          visible: Boolean(user?.isPlatformSuperAdmin || organizations.length > 1),
+          visible: !isPlatformAdmin && organizations.length > 1,
         },
       ],
     },
