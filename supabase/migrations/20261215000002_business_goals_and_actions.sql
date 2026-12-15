@@ -18,6 +18,7 @@ create table if not exists public.business_goals (
   created_by uuid,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  constraint business_goals_id_org_unique unique (id, organization_id),
   constraint business_goals_target_nonzero check (target_value <> 0),
   constraint business_goals_dates_valid check (starts_on is null or due_on is null or due_on >= starts_on)
 );
@@ -46,8 +47,6 @@ create table if not exists public.business_goal_actions (
     on delete cascade
 );
 
-create unique index if not exists business_goals_id_org_unique
-  on public.business_goals (id, organization_id);
 create index if not exists business_goal_actions_org_goal_status_idx
   on public.business_goal_actions (organization_id, goal_id, status, due_on);
 
