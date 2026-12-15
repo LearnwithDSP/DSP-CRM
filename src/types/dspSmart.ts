@@ -866,6 +866,8 @@ export type NavSectionKey =
   | 'dashboard'
   | 'clients'
   | 'crm'
+  | 'engagement'
+  | 'intelligence'
   | 'marketing'
   | 'content'
   | 'ads'
