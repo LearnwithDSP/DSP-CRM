@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { Mail, MessageCircle, Users, ShieldCheck, Sparkles, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
-import type { AiExecutionLog } from '../../types/dspSmart';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { HelpTip } from '../../components/ui/HelpTip';
 
@@ -21,16 +20,43 @@ export const LeadEngagementModule: React.FC = () => {
 
   const segments = useMemo(() => Array.from(new Set(contacts.flatMap((contact) => contact.tags || []))).sort(), [contacts]);
   const audience = contacts.filter((contact) => segment === 'all' || (contact.tags || []).includes(segment));
-  const eligible = audience.filter((contact) => contact.consentStatus === 'opted_in' && (channel === 'email' ? /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contact.email?.trim() || '') : /^\\+?[1-9]\\d{7,14}$/.test((contact.whatsapp || contact.phone || '').replace(/[\\s()-]/g, ''))));
+  const eligible = audience.filter((contact) => contact.consentStatus === 'opted_in' && (channel === 'email' ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email?.trim() || '') : /^\+?[1-9]\d{7,14}$/.test((contact.whatsapp || contact.phone || '').replace(/[\s()-]/g, ''))));
   const missing = audience.length - eligible.length;
 
-  const prepareDraft = () => {
-    const label = segment === 'all' ? 'our community' : segment;
-    setDraft(channel === 'email'
-      ? `Subject: A quick update for you\n\nHello,\n\nWe wanted to share an update with ${label}. ${objective.trim() || 'We have something useful to share with you.'}\n\nWould you like to learn more? Reply to this email and our team will be happy to help.\n\nBest regards`
-      : `Hello! We wanted to share an update with ${label}. ${objective.trim() || 'We have something useful to share with you.'} Would you like to learn more? Reply here and our team will be happy to help.`);
+  const prepareDraft = async () => {
+    if (!activeOrgId || activeOrgId === 'all') { setError('Select one project before asking Paddy AI to draft a message.'); return; }
+    if (!hasPermission('ai.use')) { setError('You do not have permission to use Paddy AI in this project.'); return; }
+    if (!objective.trim()) { setError('Describe what this message should achieve first.'); return; }
+    setDraftingAi(true);
     setSavedForApproval(false);
     setError(null);
+    try {
+      const result = await apiRequest<AiExecutionLog>('/api/ai/orchestrate', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({
+          organizationId: activeOrgId,
+          agentKey: 'email_whatsapp',
+          prompt: [
+            'Create a recipient-aware lead nurture message for the selected project.',
+            \`Channel: \${channel}.\`,
+            \`Audience segment: \${segment === 'all' ? 'All contacts' : segment}.\`,
+            \`Objective: \${objective.trim()}.\`,
+            \`Tone: \${tone}.\`,
+            'Use the project brand profile and verified business context available to you.',
+            'For email, return a clear subject line followed by the message body. For WhatsApp, return a concise conversational message.',
+            'Avoid unsupported claims, deceptive urgency, or guarantees. Do not claim the message has been sent.',
+          ].join('\n'),
+        }),
+      });
+      if (!result.responseText?.trim()) throw new Error('Paddy AI returned an empty draft.');
+      setDraft(result.responseText.trim());
+      showToast('Paddy AI prepared a draft. Review it before submitting for approval.');
+    } catch (err: any) {
+      setError(err?.message || 'Paddy AI could not prepare the message.');
+    } finally {
+      setDraftingAi(false);
+    }
   };
 
   const canCreateCampaign = hasPermission('marketing.write');
