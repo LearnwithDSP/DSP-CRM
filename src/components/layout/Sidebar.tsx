@@ -105,6 +105,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     reports: 'Explore detailed performance and attribution reports.',
     integrations: 'Connect external platforms and manage their permissions.',
     settings: 'Configure workspace preferences, users and project settings.',
+    programmatic: 'Plan and monitor programmatic media buying campaigns.',
+    publishers: 'Manage publisher partners, properties and verification.',
+    inventory: 'Review available ad placements and inventory.',
+    supply: 'Manage exchanges, supply partners and delivery connections.',
+    students: 'Track learner records, coaching and education delivery.',
+    imports: 'Bring existing records into the workspace and review import jobs.',
+    team: 'Manage team responsibilities, pending tasks and approvals.',
+    billing: 'Review subscription plans, invoices and billing status.',
+    upgrade: 'Review available plan options and restore restricted workspace access.',
+    platform_admin: 'Manage platform-level operations, organizations and governance.',
   };
 
   const navGroups: {
