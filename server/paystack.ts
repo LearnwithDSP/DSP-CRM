@@ -12,7 +12,6 @@ export interface PaystackTransaction {
   currency: string;
   status: string;
   gateway_response?: string;
-  customer?: { email?: string };
   metadata?: Record<string, unknown> | string | null;
   id?: number | string;
   authorization?: {
@@ -33,6 +32,7 @@ export interface InitializePaystackInput {
   reference: string;
   callback_url: string;
   metadata: Record<string, unknown>;
+  channels?: string[];
 }
 
 function requiredSecret(config: PaystackConfig): string {
