@@ -372,6 +372,9 @@ export async function canUserAccessOrganizationDb(
 ): Promise<boolean> {
   if (isPlatformAdmin) return true;
   if (!isUuid(orgId)) return false;
+  const { data: targetOrg } = await supabase.from('organizations').select('status,settings').eq('id', orgId).maybeSingle();
+  const orgSettings = targetOrg?.settings && typeof targetOrg.settings === 'object' ? targetOrg.settings as Record<string, unknown> : {};
+  if (orgSettings.additional_workspace === true && targetOrg?.status !== 'active') return false;
 
   const [memRes, staffRes, accessRes] = await Promise.all([
     supabase
