@@ -48,7 +48,7 @@ export function registerEmailCampaignDispatcher(app:Express,serviceDb:SupabaseCl
       if(reserveError||typeof reserved!=='string')throw new Error('Email quota limit reached.');
       reservation=reserved;
       const token=makeUnsubscribe(campaign.organization_id,email);
-      const base=(process.env.PUBLIC_APP_URL||'').replace(/\\/$/,'');
+      const base=String(process.env.PUBLIC_APP_URL||'').replaceAll(' ','').replace(/\/+$/,'');
       if(!base)throw new Error('Public application URL is not configured.');
       const unsub=base+'/api/email/unsubscribe?organizationId='+campaign.organization_id+'&email='+encodeURIComponent(email)+'&token='+encodeURIComponent(token);
       const html=String(campaign.html_content||'')+'<p style="font-size:12px;color:#777;margin-top:24px"><a href="'+unsub+'">Unsubscribe</a></p>';
