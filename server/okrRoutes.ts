@@ -951,6 +951,30 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         });
       }
 
+      // Non-management staff receive organization-wide goal headlines, but only their
+      // own assigned OKRs, KPIs, deliverables and staff profile. Never serialize the
+      // full workspace execution dataset to a staff-only account.
+      const rawKeyResults = krRes.data || [];
+      const rawObjectives = objRes.data || [];
+      const rawKpis = kpiRes.data || [];
+      const visibleKeyResults = canViewOrgWide
+        ? rawKeyResults
+        : activeMyStaffRow
+          ? rawKeyResults.filter((kr: any) =>
+              kr.owner_staff_id === activeMyStaffRow.id ||
+              (Array.isArray(kr.supporting_staff_ids) && kr.supporting_staff_ids.includes(activeMyStaffRow.id)))
+          : [];
+      const visibleKrIds = new Set(visibleKeyResults.map((kr: any) => kr.id));
+      const visibleObjectiveIds = new Set(visibleKeyResults.map((kr: any) => kr.objective_id).filter(Boolean));
+      const visibleObjectives = canViewOrgWide
+        ? rawObjectives
+        : rawObjectives.filter((objective: any) => visibleObjectiveIds.has(objective.id));
+      const visibleKpis = canViewOrgWide
+        ? rawKpis
+        : rawKpis.filter((kpi: any) =>
+            (kpi.assigned_staff_id && activeMyStaffRow && kpi.assigned_staff_id === activeMyStaffRow.id) ||
+            (kpi.key_result_id && visibleKrIds.has(kpi.key_result_id)));
+
       res.json({
         canManagePlans: await callerHasAnyOrgPermission(db, req, orgId, ['org.manage']),
         canReviewPerformance: await callerHasAnyOrgPermission(db, req, orgId, [
@@ -966,9 +990,9 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         canApproveSalary: await callerHasStrictPermission(db, req, orgId, 'salary.approve'),
         myStaffProfile: activeMyStaffRow ? mapStaffRow(activeMyStaffRow) : null,
         goals: goalsRes.data || [],
-        objectives: (objRes.data || []).map(mapObjectiveRow),
-        keyResults: (krRes.data || []).map(mapKrRow),
-        kpis: (kpiRes.data || []).map(mapKpiRow),
+        objectives: visibleObjectives.map(mapObjectiveRow),
+        keyResults: visibleKeyResults.map(mapKrRow),
+        kpis: visibleKpis.map(mapKpiRow),
         deliverables: (delivRes.data || []).map(mapDeliverableRow),
         staff: (staffRes.data || []).map(mapStaffRow),
         notifications: (notifRes.data || []).map(mapNotificationRow),
