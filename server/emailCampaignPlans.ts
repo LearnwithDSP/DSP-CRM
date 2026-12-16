@@ -73,6 +73,30 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
     }catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Invalid campaign details.'});}
   });
 
+  app.post('/api/email/campaign-plans/:id/approval',requireAuth,async(req:any,res:Response)=>{
+    const orgId=text(req.header('x-organization-id'),64),id=text(req.params.id,64);
+    if(!UUID.test(orgId)||!UUID.test(id))return res.status(400).json({error:'Invalid workspace or campaign.'});
+    if(!(await assertOrgAccess(req,res,orgId,'marketing.write')))return;
+    if(!serviceDb)return res.status(503).json({error:'Email campaign service unavailable.'});
+    const action=text(req.body?.action,20);
+    if(!['approve','reject','revoke'].includes(action))return res.status(400).json({error:'Unsupported approval action.'});
+    const {data:campaign,error:loadError}=await serviceDb.from('email_campaign_plans').select('id,status,approval_status,next_run_at,recurrence_enabled').eq('id',id).eq('organization_id',orgId).maybeSingle();
+    if(loadError||!campaign)return res.status(404).json({error:'Campaign not found.'});
+    if(action==='approve'&&(campaign.approval_status!=='pending'||campaign.status!=='draft'))return res.status(409).json({error:'Only a pending draft can be approved.'});
+    if(action!=='approve'&&campaign.approval_status!=='approved')return res.status(409).json({error:'Only an approved campaign can be rejected or revoked.'});
+    const approvalAction=action==='approve'?'approved':action==='reject'?'rejected':'revoked';
+    const actor=String(req.user?.id||'');
+    const {error:recordError}=await serviceDb.from('email_campaign_plan_approvals').insert({campaign_id:id,organization_id:orgId,actor_user_id:actor,action:approvalAction,note:text(req.body?.note,1000)||null});
+    if(recordError)return res.status(503).json({error:'Approval audit record could not be saved.'});
+    const nextStatus=action==='approve'?'scheduled':'paused';
+    const updates:any={approval_status:approvalAction,updated_at:new Date().toISOString()};
+    if(action==='approve'){updates.approved_by=actor;updates.approved_at=new Date().toISOString();updates.status='scheduled';}
+    else {updates.status='paused';updates.paused_at=new Date().toISOString();}
+    const {error:updateError}=await serviceDb.from('email_campaign_plans').update(updates).eq('id',id).eq('organization_id',orgId);
+    if(updateError)return res.status(503).json({error:'Approval was recorded but campaign state could not be updated. Contact support.'});
+    return res.json({success:true,approvalStatus:approvalAction,status:nextStatus});
+  });
+
   app.patch('/api/email/campaign-plans/:id',requireAuth,async(req:any,res:Response)=>{
     const orgId=text(req.header('x-organization-id'),64),id=text(req.params.id,64);
     if(!UUID.test(orgId)||!UUID.test(id))return res.status(400).json({error:'Invalid workspace or campaign.'});
