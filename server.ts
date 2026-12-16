@@ -2407,10 +2407,18 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         if (email) seenEmails.add(email);
         if (phone) seenPhones.add(phone.replace(/\s+/g, ''));
 
+        const lastName = String(r.lastName || r.last_name || '').trim();
+        const fullName = [firstName, lastName].filter(Boolean).join(' ').trim();
+        if (!fullName) {
+          failed++;
+          continue;
+        }
+
         toInsert.push({
           organization_id: destinationOrgId,
+          full_name: fullName,
           first_name: firstName,
-          last_name: String(r.lastName || r.last_name || '').trim(),
+          last_name: lastName,
           email: email || null,
           phone: phone || null,
           company: String(r.company || '').trim() || null,
@@ -2549,10 +2557,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         if (email) seenEmails.add(email);
         if (sourceId) seenSourceIds.add(sourceId);
         const [firstName, ...rest] = (fullName || email.split('@')[0]).split(/\s+/);
+        const lastName = rest.join(' ');
+        const contactFullName = [firstName, lastName].filter(Boolean).join(' ').trim();
         toInsert.push({
           organization_id: destinationOrgId,
+          full_name: contactFullName,
           first_name: firstName,
-          last_name: rest.join(' '),
+          last_name: lastName,
           email: email || null,
           phone: phone || null,
           company: String(row.company || row.occupation || '') || null,
