@@ -23,6 +23,7 @@ import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
 import { registerProviderConnectionRoutes, type ProviderRoutesOptions } from './server/providerConnections.ts';
 import { registerCentralEmailRoutes } from './server/centralEmail.ts';
 import { registerEmailCampaignPlanRoutes } from './server/emailCampaignPlans.ts';
+import { registerEmailCampaignDispatcher } from './server/emailCampaignDispatcher.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
