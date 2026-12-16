@@ -285,7 +285,7 @@ export const ContentStudioModule: React.FC = () => {
   const [schedDate, setSchedDate] = useState<string>(todayIso());
   const [schedTime, setSchedTime] = useState<string>('09:00');
   const [schedTz, setSchedTz] = useState<string>('Africa/Lagos');
-  const [schedChannelId, setSchedChannelId] = useState<string>('');
+  const [schedChannelIds, setSchedChannelIds] = useState<string[]>([]);
   const [savingPost, setSavingPost] = useState(false);
   const [schedulingPost, setSchedulingPost] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -380,7 +380,7 @@ export const ContentStudioModule: React.FC = () => {
     setSchedDate(d);
     setSchedTime('09:00');
     setSchedTz(displayTimezone);
-    setSchedChannelId('');
+    setSchedChannelIds([]);
     setModalError(null);
     setEditorOpen(true);
   };
@@ -423,7 +423,7 @@ export const ContentStudioModule: React.FC = () => {
     setSchedDate(localParts.date || post.targetDate || todayIso());
     setSchedTime(localParts.time || post.suggestedTime || '09:00');
     setSchedTz(post.timezone || displayTimezone);
-    setSchedChannelId(post.targetAccountId || '');
+    setSchedChannelIds(post.targetAccountId ? [post.targetAccountId] : []);
     setModalError(null);
     setEditorOpen(true);
   };
@@ -758,8 +758,7 @@ export const ContentStudioModule: React.FC = () => {
     setSchedulingPost(true);
     setModalError(null);
     try {
-      const selectedChannel = connectedChannels.channels.find((c) => c.id === schedChannelId);
-      const res = await apiRequest<{ post: ContentPost; readinessNote: string }>(
+      const res = await apiRequest<{ post: ContentPost; posts?: ContentPost[]; readinessNote: string }>(
         `/api/content/posts/${editingPostId}/schedule`,
         {
           method: 'PATCH',
@@ -769,12 +768,19 @@ export const ContentStudioModule: React.FC = () => {
             scheduledTime: schedTime,
             timezone: schedTz,
             platform: editPlatform,
-            targetAccountId: schedChannelId || null,
-            targetAccountLabel: selectedChannel?.label || null,
+            targetAccounts: schedChannelIds.map((id) => {
+              const channel = connectedChannels.channels.find((item) => item.id === id);
+              return channel ? { id: channel.id, platform: channel.platform, label: channel.label } : null;
+            }).filter(Boolean),
           }),
         }
       );
-      setPosts((prev) => prev.map((p) => (p.id === res.post.id ? res.post : p)));
+      const scheduledPosts = res.posts && res.posts.length ? res.posts : [res.post];
+      setPosts((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        scheduledPosts.forEach((post) => byId.set(post.id, post));
+        return Array.from(byId.values());
+      });
       setEditStatus(res.post.status);
       setEditTargetDate(schedDate);
       setEditPublishDetail(res.readinessNote);
@@ -1000,9 +1006,12 @@ export const ContentStudioModule: React.FC = () => {
   });
   const monthCells = getMonthGridDates(cursorObj.getUTCFullYear(), cursorObj.getUTCMonth());
   const weekDates = getWeekDates(cursorDate);
-  const matchingChannelsForEdit = connectedChannels.channels.filter(
-    (c) => c.platform === editPlatform
-  );
+  const matchingChannelsForEdit = connectedChannels.channels;
+  const toggleScheduleChannel = (channelId: string) => {
+    setSchedChannelIds((current) => current.includes(channelId)
+      ? current.filter((id) => id !== channelId)
+      : [...current, channelId]);
+  };
 
   const approvableSelectedCount = selectedIds.filter((id) => {
     const p = posts.find((x) => x.id === id);
@@ -2362,25 +2371,29 @@ export const ContentStudioModule: React.FC = () => {
                     ))}
                   </select>
                 </label>
-                <label className="text-xs font-semibold text-[#52635a]">
-                  Connected channel (optional)
-                  <select
-                    value={schedChannelId}
-                    onChange={(e) => setSchedChannelId(e.target.value)}
-                    className="mt-1 block w-full rounded-lg border border-[#dfe7e1] px-2.5 py-2 text-xs bg-white font-normal"
-                  >
-                    <option value="">
-                      {matchingChannelsForEdit.length > 0
-                        ? 'Auto-pick connected account / manual fallback'
-                        : 'Manual publishing workflow (no direct account connected)'}
-                    </option>
-                    {matchingChannelsForEdit.map((ch) => (
-                      <option key={ch.id} value={ch.id}>
-                        {ch.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div className="sm:col-span-2 rounded-lg border border-[#dfe7e1] p-3">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-semibold text-[#52635a]">Social accounts to publish to</span>
+                    <button type="button" onClick={() => setSchedChannelIds(
+                      schedChannelIds.length === matchingChannelsForEdit.length ? [] : matchingChannelsForEdit.map((ch) => ch.id)
+                    )} className="text-[11px] font-semibold text-[#16834b]">
+                      {schedChannelIds.length === matchingChannelsForEdit.length ? 'Deselect all' : 'Select all'}
+                    </button>
+                  </div>
+                  {matchingChannelsForEdit.length ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {matchingChannelsForEdit.map((ch) => (
+                        <label key={ch.id} className="flex items-start gap-2 rounded-md bg-[#f7faf8] p-2 text-xs font-normal text-[#33453a]">
+                          <input type="checkbox" checked={schedChannelIds.includes(ch.id)} onChange={() => toggleScheduleChannel(ch.id)} className="mt-0.5 accent-[#16834b]" />
+                          <span>{ch.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs font-normal text-[#7a8980]">No connected Facebook Pages or Instagram Business accounts were found. The post can still use the manual publishing workflow.</p>
+                  )}
+                  <p className="mt-2 text-[11px] font-normal text-[#7a8980]">Select one or more accounts. Leave all unchecked to use automatic account selection or manual fallback.</p>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">

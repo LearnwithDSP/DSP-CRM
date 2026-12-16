@@ -2206,53 +2206,43 @@ STRICT RULES:
           : existing.platform
       ) as ContentPost['platform'];
 
-      const targetAccountId =
-        body.targetAccountId !== undefined
-          ? body.targetAccountId
-            ? String(body.targetAccountId).trim()
-            : null
-          : existing.target_account_id || null;
-      const targetAccountLabel =
-        body.targetAccountLabel !== undefined
-          ? body.targetAccountLabel
-            ? String(body.targetAccountLabel).trim()
-            : null
-          : existing.target_account_label || null;
-
+      const requestedTargets = Array.isArray(body.targetAccounts)
+        ? body.targetAccounts.filter((target: any) => target && typeof target.id === 'string' && ALLOWED_CONTENT_PLATFORMS.has(target.platform))
+        : [];
+      const targets = requestedTargets.length
+        ? requestedTargets.map((target: any) => ({ platform: target.platform as ContentPost['platform'], id: String(target.id).trim(), label: String(target.label || target.id).trim() }))
+        : [{ platform: nextPlatform, id: body.targetAccountId ? String(body.targetAccountId).trim() : existing.target_account_id || null, label: body.targetAccountLabel ? String(body.targetAccountLabel).trim() : existing.target_account_label || null }];
+      if (targets.some((target: any) => !target.id)) return res.status(400).json({ error: 'Each selected social account must have a valid account ID.' });
+      const uniqueTargets = Array.from(new Map(targets.map((target: any) => [target.id, target])).values()) as Array<{ platform: ContentPost['platform']; id: string | null; label: string | null }>;
       const metaChannels = await fetchConnectedMetaSocialChannels(db, orgId, fetchImpl);
-      const readinessNote = computePublishReadinessNote({
-        platform: nextPlatform,
-        metaConnected: metaChannels.connected,
-        targetAccountId,
-        targetAccountLabel,
-      });
-
-      const now = new Date().toISOString();
-      const { data: updated, error: updErr } = await db
-        .from('content_posts')
-        .update({
-          platform: nextPlatform,
-          target_date: scheduledDate,
-          suggested_time: scheduledTime,
-          timezone,
-          scheduled_for: scheduledForUtc,
-          target_account_id: targetAccountId,
-          target_account_label: targetAccountLabel,
-          status: 'scheduled',
-          cancelled_at: null,
-          last_publish_error: null,
-          idempotency_key: null,
-          publish_status_detail: readinessNote,
-          updated_at: now,
-        })
-        .eq('id', postId)
-        .eq('organization_id', orgId)
-        .select('*')
-        .single();
-
-      if (updErr || !updated) {
-        return res.status(400).json({ error: updErr?.message || 'Unable to schedule content post.' });
+      if (requestedTargets.length) {
+        const authorizedTargets = new Map(metaChannels.channels.map((channel) => [channel.id, channel]));
+        const invalidTarget = uniqueTargets.find((target) => {
+          const authorized = authorizedTargets.get(String(target.id));
+          return !authorized || authorized.platform !== target.platform || authorized.label !== target.label;
+        });
+        if (invalidTarget) {
+          return res.status(403).json({ error: 'One or more selected social accounts are not connected to this workspace. Refresh the channel list and try again.' });
+        }
       }
+      const now = new Date().toISOString();
+      const scheduledRows: any[] = [];
+      for (let index = 0; index < uniqueTargets.length; index += 1) {
+        const target = uniqueTargets[index];
+        const targetReadiness = computePublishReadinessNote({ platform: target.platform, metaConnected: metaChannels.connected, targetAccountId: target.id, targetAccountLabel: target.label });
+        if (index === 0) {
+          const { data: updatedRow, error: updateError } = await db.from('content_posts').update({ platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, status: 'scheduled', cancelled_at: null, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, updated_at: now }).eq('id', postId).eq('organization_id', orgId).select('*').single();
+          if (updateError || !updatedRow) return res.status(400).json({ error: updateError?.message || 'Unable to schedule content post.' });
+          scheduledRows.push(updatedRow);
+        } else {
+          const { id: _oldId, created_at: _oldCreatedAt, ...copy } = existing;
+          const { data: duplicate, error: insertError } = await db.from('content_posts').insert({ ...copy, platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, status: 'scheduled', cancelled_at: null, external_post_id: null, published_at: null, publish_attempts: 0, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, created_at: now, updated_at: now }).select('*').single();
+          if (insertError || !duplicate) return res.status(400).json({ error: insertError?.message || 'Unable to create scheduled copy for selected account.' });
+          scheduledRows.push(duplicate);
+        }
+      }
+      const updated = scheduledRows[0];
+      const readinessNote = uniqueTargets.length > 1 ? 'Scheduled to ' + uniqueTargets.length + ' selected social accounts. ' + scheduledRows.map((row) => row.publish_status_detail).join(' ') : String(updated.publish_status_detail || '');
 
       const actor = req.user as UserProfile;
       await recordAuditLogDb(db, {
@@ -2262,12 +2252,13 @@ STRICT RULES:
         action: 'CONTENT_SCHEDULED',
         entityType: 'content_posts',
         entityId: postId,
-        details: `Scheduled "${updated.title}" for ${scheduledDate} ${scheduledTime} (${timezone} -> ${scheduledForUtc}).`,
+        details: `Scheduled "${updated.title}" to ${scheduledRows.length} account(s) for ${scheduledDate} ${scheduledTime} (${timezone} -> ${scheduledForUtc}).`,
       });
 
       const { data: orgRow } = await db.from('organizations').select('name').eq('id', orgId).maybeSingle();
       return res.json({
         post: mapContentPostRow(updated, orgRow?.name || 'Workspace'),
+        posts: scheduledRows.map((row) => mapContentPostRow(row, orgRow?.name || 'Workspace')),
         readinessNote,
       });
     } catch (err: any) {
