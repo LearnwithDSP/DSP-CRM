@@ -146,6 +146,12 @@ const DspSmartShell: React.FC = () => {
     }
   }, [user, currentSection, hasPermission, setCurrentSection]);
 
+  useEffect(() => {
+    if (user && currentSection !== 'staff_portal' && !sectionAllowed(currentSection)) {
+      setCurrentSection('staff_portal');
+    }
+  }, [user, currentSection, workspace?.permissions.join('|')]);
+
   const navigatePublic = (view: PublicView, targetPath: string) => {
     window.scrollTo({ top: 0 });
     if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
@@ -202,12 +208,6 @@ const DspSmartShell: React.FC = () => {
       />
     );
   }
-
-  useEffect(() => {
-    if (user && currentSection !== 'staff_portal' && !sectionAllowed(currentSection)) {
-      setCurrentSection('staff_portal');
-    }
-  }, [user, currentSection, workspace?.permissions.join('|')]);
 
   const renderSection = () => {
     if (!sectionAllowed(currentSection)) return <StaffPortalModule />;
