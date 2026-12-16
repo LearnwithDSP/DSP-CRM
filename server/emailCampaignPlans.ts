@@ -56,7 +56,9 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
       const [{data:connection},{data:profile},{data:contacts,error:contactError},{data:consents,error:consentError},{data:suppressions,error:suppressionError}] = await Promise.all([
         serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',userId).maybeSingle(),
         serviceDb.from('email_sender_profiles').select('sender_email').eq('organization_id',orgId).maybeSingle(),
-        serviceDb.from('contacts').select('id,email').eq('organization_id',orgId).in('id',contactIds)
+        serviceDb.from('contacts').select('id,email').eq('organization_id',orgId).in('id',contactIds),
+        serviceDb.from('contact_channel_consents').select('contact_id,consent_status,revoked_at').eq('organization_id',orgId).eq('channel','email').eq('consent_status','opted_in').is('revoked_at',null).in('contact_id',contactIds),
+        serviceDb.from('email_suppressions').select('email').eq('organization_id',orgId)
       ]);
       if(!connection?.verified_at||!connection.sending_domain)return res.status(409).json({error:'Connect and verify your personal Resend account before scheduling email.'});
       if(!profile?.sender_email||!profile.sender_email.toLowerCase().endsWith('@'+connection.sending_domain))return res.status(409).json({error:'Set an email sender profile on your verified personal Resend domain.'});
