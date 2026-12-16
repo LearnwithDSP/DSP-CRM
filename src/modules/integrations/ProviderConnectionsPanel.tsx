@@ -45,7 +45,7 @@ const providerMeta = {
   },
   resend: {
     title: 'Resend email',
-    description: 'Shared platform email service and organisation sender identity',
+    description: 'Connect your own Resend account to send email from your verified domain.',
     icon: 'email',
   },
 };
@@ -78,13 +78,10 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const [senderLocalPart, setSenderLocalPart] = useState('');
   const [replyToEmail, setReplyToEmail] = useState('');
   const [savingSender, setSavingSender] = useState(false);
-  const [centralApiKey, setCentralApiKey] = useState('');
-  const [sendingDomain, setSendingDomain] = useState('');
-  const [platformDailyLimit, setPlatformDailyLimit] = useState('100');
-  const [orgDailyLimit, setOrgDailyLimit] = useState('20');
-  const [platformMonthlyLimit, setPlatformMonthlyLimit] = useState('3000');
-  const [orgMonthlyLimit, setOrgMonthlyLimit] = useState('500');
-  const [savingPlatformEmail, setSavingPlatformEmail] = useState(false);
+  const [resendApiKey, setResendApiKey] = useState('');
+  const [resendDomain, setResendDomain] = useState('');
+  const [resendConnection, setResendConnection] = useState<{connected:boolean;sendingDomain:string|null}>({connected:false,sendingDomain:null});
+  const [savingResend, setSavingResend] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
 
@@ -102,13 +99,16 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
         setConfiguration(result.configuration || configuration);
       }
       if (area === 'crm' && canManageEmailProfile) {
-        const email = await apiRequest<any>('/api/email/sender-profile', {
-          headers: { 'X-Organization-Id': organizationId },
-        });
+        const [email, resend] = await Promise.all([
+          apiRequest<any>('/api/email/sender-profile', { headers: { 'X-Organization-Id': organizationId } }),
+          apiRequest<any>('/api/email/resend-connection'),
+        ]);
         setEmailConfig(email);
         setSenderName(email.profile?.sender_name || '');
         setSenderLocalPart(email.profile?.sender_email?.split('@')[0] || '');
         setReplyToEmail(email.profile?.reply_to_email || '');
+        setResendConnection({connected:Boolean(resend.connected),sendingDomain:resend.sendingDomain||null});
+        setResendDomain(resend.sendingDomain||'');
       }
     } catch (error: any) {
       showToast(error?.message || 'Unable to load provider connections.');
@@ -142,28 +142,22 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
     }
   };
 
-  const savePlatformEmail = async (event: React.FormEvent) => {
+  const saveResendConnection = async (event: React.FormEvent) => {
     event.preventDefault();
-    setSavingPlatformEmail(true);
+    setSavingResend(true);
     try {
-      const result = await apiRequest<any>('/api/platform-admin/email-provider', {
+      const result = await apiRequest<any>('/api/email/resend-connection', {
         method: 'PUT',
-        body: JSON.stringify({
-          apiKey: centralApiKey,
-          sendingDomain,
-          dailyLimit: Number(platformDailyLimit),
-          defaultOrgDailyLimit: Number(orgDailyLimit),
-          monthlyLimit: Number(platformMonthlyLimit),
-          defaultOrgMonthlyLimit: Number(orgMonthlyLimit),
-        }),
+        body: JSON.stringify({ apiKey: resendApiKey, sendingDomain: resendDomain }),
       });
-      setCentralApiKey('');
-      showToast(`Central Resend service verified for ${result.sendingDomain}.`);
+      setResendApiKey('');
+      setResendConnection({connected:Boolean(result.connected),sendingDomain:result.sendingDomain||null});
+      showToast(`Your Resend account is connected for ${result.sendingDomain}.`);
       await load();
-    } catch (error: any) {
-      showToast(error?.message || 'Unable to configure central email service.');
+    } catch (error:any) {
+      showToast(error?.message || 'Unable to connect your Resend account.');
     } finally {
-      setSavingPlatformEmail(false);
+      setSavingResend(false);
     }
   };
 
@@ -395,71 +389,37 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
                 </div>
               )}
 
-              {isResend && emailConfig.isPlatformAdmin && (
-                <form
-                  onSubmit={savePlatformEmail}
-                  className="mb-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3"
-                >
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">
-                    Platform administrator · Central Resend setup
+              {isResend && (
+                <form onSubmit={saveResendConnection} className="mb-4 space-y-2 rounded-xl border border-[#dce6df] bg-white p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-[#245c3b]">
+                    Your personal Resend connection
                   </div>
+                  <p className="text-[11px] leading-4 text-[#68776d]">
+                    Each DSP CRM user connects their own Resend account. Your API key is encrypted in Supabase Vault and is never shared with other users.
+                  </p>
+                  <a href="https://resend.com/signup" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16834b] underline">
+                    Create a Resend account <span aria-hidden="true">↗</span>
+                  </a>
                   <input
                     type="password"
                     autoComplete="new-password"
-                    value={centralApiKey}
-                    onChange={(e) => setCentralApiKey(e.target.value)}
-                    placeholder="Resend API key (re_…)"
+                    value={resendApiKey}
+                    onChange={(e) => setResendApiKey(e.target.value)}
+                    placeholder="Your Resend API key (re_…)"
                     className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs outline-none focus:border-[#16834b]"
                   />
                   <input
-                    value={sendingDomain}
-                    onChange={(e) => setSendingDomain(e.target.value)}
-                    placeholder="Verified sending subdomain, e.g. send.example.com"
+                    value={resendDomain}
+                    onChange={(e) => setResendDomain(e.target.value)}
+                    placeholder="Your verified sending domain, e.g. mail.example.com"
                     className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs outline-none focus:border-[#16834b]"
                   />
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="number"
-                      min="1"
-                      value={platformDailyLimit}
-                      onChange={(e) => setPlatformDailyLimit(e.target.value)}
-                      placeholder="Platform daily limit"
-                      className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      value={orgDailyLimit}
-                      onChange={(e) => setOrgDailyLimit(e.target.value)}
-                      placeholder="Organisation daily limit"
-                      className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      value={platformMonthlyLimit}
-                      onChange={(e) => setPlatformMonthlyLimit(e.target.value)}
-                      placeholder="Platform monthly limit"
-                      className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      value={orgMonthlyLimit}
-                      onChange={(e) => setOrgMonthlyLimit(e.target.value)}
-                      placeholder="Organisation monthly limit"
-                      className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={!centralApiKey || !sendingDomain || savingPlatformEmail}
-                    className="rounded-lg bg-[#14532d] px-3 py-2 text-[11px] font-bold text-white disabled:opacity-50"
-                  >
-                    {savingPlatformEmail
-                      ? 'Verifying and saving…'
-                      : 'Verify and configure central email'}
+                  <button type="submit" disabled={!resendApiKey.trim() || !resendDomain.trim() || savingResend} className="rounded-lg bg-[#14532d] px-3 py-2 text-[11px] font-bold text-white disabled:opacity-50">
+                    {savingResend ? 'Verifying and securely saving…' : resendConnection.connected ? 'Update my Resend connection' : 'Connect my Resend account'}
                   </button>
+                  {resendConnection.connected && (
+                    <p className="text-[10px] font-medium text-emerald-700">Connected · {resendConnection.sendingDomain}</p>
+                  )}
                 </form>
               )}
 
@@ -467,7 +427,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
                 <form onSubmit={saveSenderProfile} className="mt-3 space-y-2">
                   {!emailConfig.platform?.configured && (
                     <p className="rounded-lg bg-amber-50 p-3 text-[11px] text-amber-800">
-                      The DSP CRM central email service has not been configured by a platform administrator yet.
+                      Connect your own Resend account above before configuring your sender identity.
                     </p>
                   )}
                   <label className="block text-[10px] font-bold uppercase tracking-wide text-[#65746a]">
@@ -506,13 +466,13 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
                     className="w-full rounded-lg border border-[#dce6df] bg-white px-3 py-2.5 text-xs outline-none focus:border-[#16834b]"
                   />
                   <p className="text-[10px] leading-4 text-[#829087]">
-                    Messages use DSP CRM&apos;s verified sending infrastructure. Replies go directly to this organisation&apos;s reply-to address.
+                    Messages are sent through your own Resend account and verified sending domain.
                   </p>
                   <button
                     type="submit"
                     disabled={
                       !canManage ||
-                      !emailConfig.platform?.configured ||
+                      !resendConnection.connected ||
                       savingSender ||
                       !senderName.trim() ||
                       !senderLocalPart.trim()
