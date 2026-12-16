@@ -53,7 +53,7 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
       if(!Array.isArray(req.body?.contactIds)||contactIds.length===0)return res.status(400).json({error:'Choose at least one audience contact.'});
       if(recurrenceEnabled&&(!days.length||!times.length))return res.status(400).json({error:'Choose at least one weekday and delivery time for a recurring campaign.'});
       if(!recurrenceEnabled&&!sendNow&&(!scheduledAt||Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()-60000))return res.status(400).json({error:'Choose a valid future send date and time.'});
-      const [{data:connection},{data:profile},{data:contacts,error:contactError}] = await Promise.all([
+      const [{data:connection},{data:profile},{data:contacts,error:contactError},{data:consents,error:consentError},{data:suppressions,error:suppressionError}] = await Promise.all([
         serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',userId).maybeSingle(),
         serviceDb.from('email_sender_profiles').select('sender_email').eq('organization_id',orgId).maybeSingle(),
         serviceDb.from('contacts').select('id,email').eq('organization_id',orgId).in('id',contactIds)
@@ -66,10 +66,10 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
       if(tzError&&recurrenceEnabled)return res.status(400).json({error:'The selected timezone or recurrence schedule is invalid.'});
       const nextRun=recurrenceEnabled?tz:(sendNow?new Date().toISOString():scheduledAt!.toISOString());
       if(!nextRun)return res.status(400).json({error:'Could not calculate the next scheduled delivery.'});
-      const row={organization_id:orgId,created_by:userId,name,subject,html_content:html,audience_segment:segment,audience_contact_ids:contactIds,scheduled_at:recurrenceEnabled?null:nextRun,timezone,recurrence_enabled:recurrenceEnabled,recurrence_days:recurrenceEnabled?days:[],delivery_times:recurrenceEnabled?times:[],send_time:times[0]||null,next_run_at:nextRun,status:'scheduled'};
-      const {data,error}=await serviceDb.from('email_campaign_plans').insert(row).select('id,organization_id,created_by,name,subject,audience_segment,scheduled_at,timezone,recurrence_days,recurrence_enabled,delivery_times,next_run_at,status,created_at').single();
+      const row={organization_id:orgId,created_by:userId,name,subject,html_content:html,audience_segment:segment,audience_contact_ids:contactIds,scheduled_at:recurrenceEnabled?null:nextRun,timezone,recurrence_enabled:recurrenceEnabled,recurrence_days:recurrenceEnabled?days:[],delivery_times:recurrenceEnabled?times:[],send_time:times[0]||null,next_run_at:nextRun,status:'draft',approval_status:'pending'};
+      const {data,error}=await serviceDb.from('email_campaign_plans').insert(row).select('id,organization_id,created_by,name,subject,audience_segment,scheduled_at,timezone,recurrence_days,recurrence_enabled,delivery_times,next_run_at,status,approval_status,created_at').single();
       if(error)return res.status(400).json({error:'Campaign could not be saved.'});
-      return res.status(201).json({campaign:data,dispatchEnabled:false,message:'Campaign saved. Automatic delivery will remain disabled until the secure dispatcher is configured.'});
+      return res.status(201).json({campaign:data,dispatchEnabled:false,message:'Campaign saved as a draft. An authorized user must approve it before scheduling.'});
     }catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Invalid campaign details.'});}
   });
 
