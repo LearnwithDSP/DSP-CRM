@@ -82,13 +82,6 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const [resendDomain, setResendDomain] = useState('');
   const [resendConnection, setResendConnection] = useState<{connected:boolean;sendingDomain:string|null}>({connected:false,sendingDomain:null});
   const [savingResend, setSavingResend] = useState(false);
-  const [centralApiKey, setCentralApiKey] = useState('');
-  const [sendingDomain, setSendingDomain] = useState('');
-  const [platformDailyLimit, setPlatformDailyLimit] = useState('100');
-  const [orgDailyLimit, setOrgDailyLimit] = useState('20');
-  const [platformMonthlyLimit, setPlatformMonthlyLimit] = useState('3000');
-  const [orgMonthlyLimit, setOrgMonthlyLimit] = useState('500');
-  const [savingPlatformEmail, setSavingPlatformEmail] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
 
@@ -165,31 +158,6 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
       showToast(error?.message || 'Unable to connect your Resend account.');
     } finally {
       setSavingResend(false);
-    }
-  };
-
-  const savePlatformEmail = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSavingPlatformEmail(true);
-    try {
-      const result = await apiRequest<any>('/api/platform-admin/email-provider', {
-        method: 'PUT',
-        body: JSON.stringify({
-          apiKey: centralApiKey,
-          sendingDomain,
-          dailyLimit: Number(platformDailyLimit),
-          defaultOrgDailyLimit: Number(orgDailyLimit),
-          monthlyLimit: Number(platformMonthlyLimit),
-          defaultOrgMonthlyLimit: Number(orgMonthlyLimit),
-        }),
-      });
-      setCentralApiKey('');
-      showToast(`Central Resend service verified for ${result.sendingDomain}.`);
-      await load();
-    } catch (error: any) {
-      showToast(error?.message || 'Unable to configure central email service.');
-    } finally {
-      setSavingPlatformEmail(false);
     }
   };
 
