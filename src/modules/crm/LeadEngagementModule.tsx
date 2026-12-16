@@ -189,6 +189,6 @@ export const LeadEngagementModule: React.FC = () => {
         <div className="mt-4 p-3 rounded-lg bg-[#f7f9f7] border border-[#e8eee9] flex gap-2"><AlertCircle className="w-4 h-4 text-[#718078] shrink-0 mt-0.5"/><p className="text-[11px] leading-relaxed text-[#647168]">Sending is not enabled from this screen yet. Provider compliance, opt-out enforcement, rate limits, scheduling and durable approval records must be connected before campaigns can be dispatched.</p></div>
       </section>
     </div>
-    {channel === 'email' && <EmailCampaignPlanner />}
+    {channel === 'email' && <EmailCampaignPlanner contactIds={audience.filter(contact => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contact.email?.trim() || '')).map(contact => contact.id)} audienceLabel={segment === 'all' ? 'All contacts' : segment} />}
   </div>;
 };
