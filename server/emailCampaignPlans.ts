@@ -25,7 +25,7 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
     if(!UUID.test(orgId))return res.status(400).json({error:'Select one active workspace.'});
     if(!(await assertOrgAccess(req,res,orgId,'marketing.read')))return;
     if(!serviceDb)return res.status(503).json({error:'Email campaign service unavailable.'});
-    const {data,error}=await serviceDb.from('email_campaign_plans').select('id,organization_id,created_by,name,subject,audience_segment,scheduled_at,timezone,recurrence_days,recurrence_enabled,delivery_times,next_run_at,status,last_run_at,sent_count,failed_count,created_at,updated_at').eq('organization_id',orgId).order('created_at',{ascending:false}).limit(100);
+    const {data,error}=await serviceDb.from('email_campaign_plans').select('id,organization_id,created_by,name,subject,audience_segment,scheduled_at,timezone,recurrence_days,recurrence_enabled,delivery_times,next_run_at,status,approval_status,last_run_at,sent_count,failed_count,created_at,updated_at').eq('organization_id',orgId).order('created_at',{ascending:false}).limit(100);
     if(error)return res.status(400).json({error:'Unable to load email campaign plans.'});
     const ids=(data||[]).map(x=>x.id);
     let runs:any[]=[];
