@@ -481,17 +481,22 @@ export async function getUserPermissionsForOrgDb(
       .map((p) => String(p.permission_key || '').trim())
       .filter(Boolean);
 
-    if (dbPerms.length > 0) {
-      // Pre-existing organizations may have stale organization_permissions rows seeded
-      // before newer capability keys (e.g. integrations.write, staff.manage) existed.
-      // Preserve explicit admin/owner capabilities without elevating restricted roles.
-      if (roleKeyRaw && ORG_ADMIN_EQUIVALENT_ROLES.has(roleKeyRaw)) {
-        return Array.from(new Set([...dbPerms, ...resolveRolePermissions(roleKeyRaw)]));
-      }
-      return dbPerms;
+    let effectivePerms = dbPerms.length > 0 ? dbPerms : resolveRolePermissions(roleKeyRaw);
+    // Apply explicit per-user grants/revocations to non-owner workspace members.
+    if (!roleKeyRaw || !ORG_ADMIN_EQUIVALENT_ROLES.has(roleKeyRaw)) {
+      const { data: overrides } = await supabase
+        .from('organization_member_permission_overrides')
+        .select('permission_key,granted')
+        .eq('organization_id', orgId)
+        .eq('user_id', user.id);
+      const grants = (overrides || []).filter((row: any) => row.granted).map((row: any) => String(row.permission_key));
+      const revokes = new Set((overrides || []).filter((row: any) => !row.granted).map((row: any) => String(row.permission_key)));
+      effectivePerms = Array.from(new Set([...effectivePerms.filter((permission) => !revokes.has(permission)), ...grants]));
     }
-
-    return resolveRolePermissions(roleKeyRaw);
+    if (roleKeyRaw && ORG_ADMIN_EQUIVALENT_ROLES.has(roleKeyRaw)) {
+      return Array.from(new Set([...effectivePerms, ...resolveRolePermissions(roleKeyRaw)]));
+    }
+    return effectivePerms;
   }
 
   if (isPlatformAdmin) return [];
