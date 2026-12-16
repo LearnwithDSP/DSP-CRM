@@ -383,15 +383,16 @@ function makeTestHarness(overrides: {
     next();
   };
 
-  const assertOrgAccess = async (req: any, res: any, orgId: string, permission?: string) => {
+  const assertOrgAccess = async (req: any, res: any, orgId: string, permission?: string | string[]) => {
     const record = dbUsers?.get(req.user?.id);
     const perms: string[] | undefined = record?.orgs?.[orgId];
     if (!perms) {
       res.status(403).json({ error: 'Access denied for this workspace.' });
       return false;
     }
-    if (permission && !perms.includes('*') && !perms.includes(permission)) {
-      res.status(403).json({ error: `Permission denied: missing "${permission}".` });
+    const required = Array.isArray(permission) ? permission : permission ? [permission] : [];
+    if (required.length && !perms.includes('*') && !required.some((item) => perms.includes(item))) {
+      res.status(403).json({ error: `Permission denied: missing "${required.join(' or ')}".` });
       return false;
     }
     return true;

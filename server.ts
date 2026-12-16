@@ -2462,7 +2462,20 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         entityId: job?.id,
         details: `Imported ${inserted}/${rows.length} rows (${skippedDuplicates} duplicates skipped).`,
       });
-      res.status(201).json(job);
+      res.status(201).json({
+        id: job?.id,
+        destinationOrgId: job?.destination_organization_id || destinationOrgId,
+        sourceType: job?.source_type || 'csv',
+        sourceLabel: job?.source_label || String(sourceLabel || 'CSV Upload'),
+        targetTable: job?.target_table || String(targetTable || 'contacts'),
+        behavior: job?.import_behavior || behavior || 'skip_duplicates',
+        status: job?.status || 'completed',
+        totalRows: job?.total_rows ?? rows.length,
+        insertedRows: job?.inserted_rows ?? inserted,
+        skippedDuplicates: job?.skipped_duplicates ?? skippedDuplicates,
+        failedRows: job?.failed_rows ?? failed,
+        createdAt: job?.created_at,
+      });
     } catch (err) {
       next(err);
     }

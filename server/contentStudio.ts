@@ -2212,7 +2212,7 @@ STRICT RULES:
       const targets = requestedTargets.length
         ? requestedTargets.map((target: any) => ({ platform: target.platform as ContentPost['platform'], id: String(target.id).trim(), label: String(target.label || target.id).trim() }))
         : [{ platform: nextPlatform, id: body.targetAccountId ? String(body.targetAccountId).trim() : existing.target_account_id || null, label: body.targetAccountLabel ? String(body.targetAccountLabel).trim() : existing.target_account_label || null }];
-      if (targets.some((target: any) => !target.id)) return res.status(400).json({ error: 'Each selected social account must have a valid account ID.' });
+      if (requestedTargets.length && targets.some((target: any) => !target.id)) return res.status(400).json({ error: 'Each selected social account must have a valid account ID.' });
       const uniqueTargets = Array.from(new Map(targets.map((target: any) => [target.id, target])).values()) as Array<{ platform: ContentPost['platform']; id: string | null; label: string | null }>;
       const metaChannels = await fetchConnectedMetaSocialChannels(db, orgId, fetchImpl);
       if (requestedTargets.length) {
