@@ -29,13 +29,27 @@ function parseSimpleCsv(raw: string): Record<string, string>[] {
     out.push(cur.trim());
     return out;
   };
-  const headers = splitLine(lines[0]).map((h) => h.replace(/^"|"$/g, '').trim());
+  const aliases: Record<string, string> = {
+    firstname: 'firstName', first: 'firstName', givenname: 'firstName', fullname: 'fullName', name: 'fullName', contactname: 'fullName',
+    lastname: 'lastName', surname: 'lastName', familyname: 'lastName', emailaddress: 'email', email: 'email', mail: 'email',
+    phone: 'phone', phonenumber: 'phone', mobile: 'phone', mobilenumber: 'phone', telephone: 'phone', whatsapp: 'phone',
+    company: 'company', organization: 'company', organisation: 'company', business: 'company', position: 'position', jobtitle: 'position', title: 'position',
+    country: 'country', city: 'city', location: 'city', leadsource: 'leadSource', source: 'leadSource', id: 'id',
+  };
+  const headers = splitLine(lines[0]).map((h) => {
+    const cleaned = h.replace(/^\"|\"$/g, '').trim();
+    const key = cleaned.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return aliases[key] || cleaned;
+  });
   return lines.slice(1).map((line) => {
     const vals = splitLine(line);
     const row: Record<string, string> = {};
-    headers.forEach((h, idx) => {
-      row[h] = (vals[idx] || '').replace(/^"|"$/g, '');
-    });
+    headers.forEach((h, idx) => { row[h] = (vals[idx] || '').replace(/^\"|\"$/g, '').trim(); });
+    if (!row.firstName && row.fullName) {
+      const parts = row.fullName.trim().split(/\\s+/);
+      row.firstName = parts.shift() || '';
+      if (!row.lastName) row.lastName = parts.join(' ');
+    }
     return row;
   });
 }
@@ -110,7 +124,7 @@ export const DataImportModule: React.FC = () => {
       });
       await refreshWorkspace();
       showToast(
-        `Imported ${job.insertedRows} contacts (${job.skippedDuplicates} duplicates skipped).`
+        `Imported ${job.insertedRows ?? 0} contacts (${job.skippedDuplicates ?? 0} duplicates skipped); ${job.failedRows ?? 0} rows need attention.`
       );
     } catch (err: any) {
       setCsvError(err?.message || 'CSV import failed.');
