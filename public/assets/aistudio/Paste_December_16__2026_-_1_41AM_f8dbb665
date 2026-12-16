@@ -1,0 +1,1288 @@
+# DSP SMART — BUSINESS INTELLIGENCE, AI-POWERED OKR AND STAFF PERFORMANCE MANAGEMENT IMPLEMENTATION
+
+## PROJECT
+DSP SMART — Growth Operating System
+
+## FEATURE
+AI-Powered Business Goals, OKRs, Key Results, KPIs, Daily Deliverables, Staff Management, Performance Tracking and Management Appraisal.
+
+## IMPLEMENTATION ENVIRONMENT
+Existing DSP SMART application.
+
+Existing architecture:
+- React
+- Vite
+- TypeScript
+- Tailwind CSS
+- Node.js / Express
+- Supabase PostgreSQL
+- Supabase Authentication
+- Supabase Row Level Security
+- Existing Paddy AI integration
+- Existing Vercel deployment architecture
+
+---
+
+# 1. YOUR ASSIGNMENT
+
+You are acting as a senior SaaS product architect, business performance management specialist, OKR strategist, workforce management architect and experienced full-stack developer.
+
+Your assignment is to extend the existing Business Intelligence section of DSP SMART into a powerful AI-driven business goal execution and employee performance management system.
+
+The system must connect:
+
+1. Business goals.
+2. OKR goal-setting methodology.
+3. AI-generated key results.
+4. Measurable KPIs.
+5. Daily deliverables.
+6. Daily success criteria.
+7. Staff assignment.
+8. Staff accounts.
+9. Daily reporting.
+10. Management monitoring.
+11. Performance appraisal.
+12. Salary and performance assessment support.
+
+The central idea is:
+
+**A business sets a goal. Paddy AI develops the execution strategy. The strategy becomes measurable Key Results. Key Results become daily deliverables. Staff execute and report. Management measures performance against agreed targets.**
+
+This must work for every organization using DSP SMART.
+
+This is an extension of the existing application, not a new application.
+
+# 2. FIRST: INSPECT THE EXISTING BUSINESS INTELLIGENCE SYSTEM
+
+Before making changes, inspect the existing implementation.
+
+The current Business Intelligence section already allows an administrator to create and save business goals.
+
+Paddy AI is intended to analyze the organization's available information, including:
+
+- Brand information.
+- Business profile.
+- CRM contacts.
+- Leads.
+- Sales opportunities.
+- Sales pipeline.
+- Revenue information.
+- Marketing campaigns.
+- Advertising performance.
+- Content and marketing activities.
+- Finance information.
+- Operational and delivery information.
+
+Paddy AI should use the information it is authorized to access to understand the business and produce informed recommendations.
+
+Inspect how this currently works.
+
+Identify:
+- Existing goal creation interface.
+- Existing goal persistence.
+- Existing database tables.
+- Existing Paddy AI analysis endpoint.
+- Existing OpenAI model configuration.
+- Existing data retrieval functions.
+- Existing organization and workspace boundaries.
+- Existing authentication and authorization.
+- Existing Business Intelligence components.
+
+Do not replace working functionality.
+
+Do not create a duplicate goal system.
+
+Extend the existing goal functionality.
+
+# 3. THE COMPLETE GOAL EXECUTION FRAMEWORK
+
+Every saved business goal should be capable of being transformed into a structured execution plan using the OKR framework.
+
+The structure must be:
+
+BUSINESS GOAL
+↓
+OBJECTIVE
+↓
+KEY RESULTS
+↓
+KPIs
+↓
+DAILY DELIVERABLES
+↓
+DAILY SUCCESS CRITERIA
+↓
+STAFF ASSIGNMENTS
+↓
+DAILY REPORTING
+↓
+MANAGEMENT APPRAISAL
+
+Paddy AI should generate this structure after analyzing the goal and relevant business information.
+
+## 3.1 Objective
+
+The Objective describes the business outcome the organization wants to achieve.
+
+It should be:
+- Clear.
+- Specific.
+- Ambitious but realistic.
+- Time-bound.
+- Aligned with the organization's actual business priorities.
+
+Example:
+
+"Increase qualified sales revenue and improve the conversion of marketing-generated leads within the next 90 days."
+
+This is an illustrative example only.
+
+Paddy AI must generate objectives based on the actual goal submitted by the user.
+
+## 3.2 Key Results
+
+Break each objective into measurable Key Results.
+
+Key Results must describe outcomes, not merely activities.
+
+For example:
+
+KR1: Increase qualified leads from the current baseline to the approved target.
+
+KR2: Improve lead-to-customer conversion rate.
+
+KR3: Generate the agreed revenue from qualified opportunities.
+
+KR4: Reduce the average lead response time.
+
+Each Key Result must contain:
+
+- Key Result title.
+- Detailed description.
+- Starting baseline.
+- Target value.
+- Current value.
+- Measurement unit.
+- Measurement method.
+- Start date.
+- Deadline.
+- Responsible owner.
+- Assigned supporting staff.
+- Progress percentage.
+- Status.
+- Data source.
+- Reporting frequency.
+
+Use actual baselines where reliable data exists.
+
+Do not invent existing business performance figures.
+
+Where a baseline is unavailable, explicitly mark it as unknown or awaiting measurement.
+
+# 4. KPI DEVELOPMENT
+
+Every Key Result must have relevant KPIs.
+
+A KPI must have a clearly defined measurement method.
+
+Examples include:
+
+- Number of qualified leads.
+- Number of completed sales calls.
+- Lead response time.
+- Conversion rate.
+- Revenue generated.
+- Number of published marketing assets.
+- Campaign cost per lead.
+- Customer retention rate.
+- Number of completed customer follow-ups.
+- Percentage of deliverables completed on time.
+
+Each KPI should include:
+
+1. KPI name.
+2. Description.
+3. Measurement unit.
+4. Baseline.
+5. Target.
+6. Current value.
+7. Reporting frequency.
+8. Responsible staff member or team.
+9. Source of measurement.
+10. Success threshold.
+
+Where possible, connect KPIs to actual application data.
+
+For example:
+- CRM lead counts should come from CRM data.
+- Revenue should come from the relevant finance records.
+- Campaign performance should come from available advertising data.
+- Published content should come from the Content Studio data.
+
+Do not use manually submitted figures when reliable system-generated data is available.
+
+Clearly distinguish system-measured KPIs from manually reported KPIs.
+
+# 5. DAILY DELIVERABLE GENERATION
+
+This is one of the most important functions.
+
+Paddy AI must break the Key Results into practical daily deliverables.
+
+A Key Result describes what must be achieved.
+
+A daily deliverable describes the specific work required to move towards achieving it.
+
+For each assigned staff member, generate a structured daily execution plan.
+
+Each daily deliverable must include:
+
+- Deliverable title.
+- Detailed instructions.
+- Associated Objective.
+- Associated Key Result.
+- Associated KPI.
+- Assigned staff member.
+- Expected completion date.
+- Expected completion time, where appropriate.
+- Priority.
+- Expected output.
+- Evidence requirement, where applicable.
+- Daily success criteria.
+- Expected contribution to the overall Key Result.
+
+Example:
+
+KEY RESULT:
+Generate 100 qualified leads within 30 days.
+
+DAILY DELIVERABLES:
+
+Day 1:
+- Research the approved target audience.
+- Identify relevant prospect segments.
+- Prepare the initial prospect list.
+
+Day 2:
+- Complete the agreed number of prospect records.
+- Validate available contact details.
+- Submit the prospect list for review.
+
+Day 3:
+- Begin approved outreach.
+- Record responses.
+- Update CRM lead statuses.
+
+These are examples. Paddy AI must generate a realistic schedule based on the actual objective, resources, available staff and deadline.
+
+Daily deliverables must be actionable.
+
+Avoid vague assignments such as:
+- Work on marketing.
+- Improve sales.
+- Follow up customers.
+- Increase brand awareness.
+
+Instead, define specific outputs and measurable expectations.
+
+# 6. DEFINE WHAT SUCCESS MEANS EVERY DAY
+
+Every daily deliverable must have explicit success criteria.
+
+The system must answer:
+
+"What exactly must this employee complete today for the day to count as successful?"
+
+For every deliverable, generate:
+
+- Expected output.
+- Target quantity, where applicable.
+- Quality requirement.
+- Completion condition.
+- Submission requirement.
+- Expected daily contribution.
+- Success percentage.
+
+Example:
+
+Deliverable:
+Contact 20 qualified prospects.
+
+Success criteria:
+- 20 prospects contacted.
+- Contact activity recorded in CRM.
+- Relevant outcomes documented.
+- Required follow-up dates entered.
+
+The system should distinguish between:
+- Completed.
+- Partially completed.
+- Not completed.
+- Blocked.
+- Submitted for review.
+- Approved.
+- Rejected or returned for correction.
+
+A simple checkmark must be available for staff to report completion, but the checkmark alone must not automatically prove that every measurable requirement has been achieved.
+
+Where evidence is required, staff should submit the relevant evidence.
+
+# 7. DAILY SUCCESS PERCENTAGE
+
+Every employee must have an expected daily performance percentage.
+
+Paddy AI should calculate the expected daily success target from the assigned deliverables and their agreed weights.
+
+For example:
+
+Daily target:
+85% completion.
+
+Employee's actual result:
+90% completion.
+
+Daily status:
+Target achieved.
+
+Another example:
+
+Daily target:
+85%.
+
+Actual result:
+60%.
+
+Daily status:
+Below target.
+
+The system must support weighted deliverables.
+
+Example:
+
+- Deliverable A: 40% of daily target.
+- Deliverable B: 35% of daily target.
+- Deliverable C: 25% of daily target.
+
+Daily performance percentage must be calculated using the approved weights and verified completion states.
+
+Do not simply count the number of checked boxes if deliverables have different importance.
+
+Define the calculation clearly and consistently.
+
+A missing report must not automatically be treated as a confirmed failure.
+
+Show it as unreported or awaiting submission until the reporting deadline and applicable review process have passed.
+
+Blocked work must be recorded separately so managers can distinguish lack of execution from external obstacles.
+
+# 8. AI-POWERED BUSINESS ANALYSIS
+
+Paddy AI must analyze the available business evidence before generating the execution plan.
+
+Use relevant information from:
+
+- Organization profile.
+- Brand information.
+- Business description.
+- Business goals.
+- CRM.
+- Leads.
+- Sales pipeline.
+- Finance.
+- Marketing campaigns.
+- Advertising.
+- Content Studio.
+- Customer engagement.
+- Operational delivery.
+- Other relevant modules available to the organization.
+
+The AI must use only data the requesting organization is authorized to access.
+
+## 8.1 Brand understanding
+
+Paddy AI must understand:
+
+- What the business sells.
+- Who its customers are.
+- Its products and services.
+- Its market positioning.
+- Its brand voice.
+- Its business priorities.
+- Its available resources.
+- Its marketing approach.
+
+Use existing brand information and additional user-provided information.
+
+## 8.2 CRM analysis
+
+Inspect available CRM data.
+
+Understand:
+- Existing leads.
+- Lead sources.
+- Lead quality.
+- Sales pipeline.
+- Opportunity stages.
+- Follow-up activity.
+- Conversion performance.
+- Revenue opportunities.
+
+## 8.3 Marketing analysis
+
+Inspect available marketing information.
+
+Understand:
+- Campaigns.
+- Campaign performance.
+- Advertising spend.
+- Available conversion data.
+- Content activity.
+- Engagement data.
+- Marketing-generated leads.
+
+## 8.4 Finance and operations
+
+Where available, inspect:
+- Revenue.
+- Expenses.
+- Financial performance.
+- Delivery capacity.
+- Operational constraints.
+
+Use this information to determine whether the requested goal is achievable with the available resources.
+
+## 8.5 Evidence transparency
+
+Every AI-generated plan must explain:
+
+- What information was analyzed.
+- Which modules supplied evidence.
+- Which metrics were available.
+- Which metrics were unavailable.
+- What assumptions were made.
+- What additional information is required.
+
+Do not claim that Paddy AI analyzed information it did not actually retrieve.
+
+# 9. WHEN THE BUSINESS HAS LITTLE OR NO DATA: AI FORECASTING
+
+This is mandatory.
+
+A business should not be prevented from using the goal system because it is new or has insufficient historical data.
+
+If the organization has little or no relevant data, Paddy AI should switch to forecast mode.
+
+Instead of pretending historical performance exists, generate a transparent forecast using:
+
+- The user's stated objective.
+- Available business information.
+- User-provided assumptions.
+- Known operational capacity.
+- Available staff.
+- Time available.
+- Relevant planning assumptions.
+
+Clearly label this as:
+
+**AI FORECAST — INSUFFICIENT HISTORICAL DATA**
+
+For forecasts, provide:
+
+1. Proposed baseline assumptions.
+2. Expected target.
+3. Forecast range where appropriate.
+4. Estimated daily activity requirements.
+5. Estimated weekly milestones.
+6. Required resources.
+7. Major risks.
+8. Confidence level.
+9. Data required to improve accuracy.
+
+Do not present forecasts as actual historical performance.
+
+Do not fabricate CRM, finance or advertising records.
+
+Where the information is insufficient even for a responsible forecast, ask the administrator for the missing business assumptions.
+
+Allow the administrator to edit and approve forecast assumptions before activating the plan.
+
+As actual data accumulates, Paddy AI should progressively use real performance evidence instead of relying solely on initial forecasts.
+
+# 10. GOAL CREATION AND AI PLANNING EXPERIENCE
+
+Extend the existing Business Intelligence goal creation interface.
+
+After an administrator creates a goal, provide an action:
+
+**Generate AI Execution Plan**
+
+When selected, Paddy AI should:
+
+1. Understand the goal.
+2. Inspect relevant organizational information.
+3. Analyze the brand.
+4. Analyze CRM performance.
+5. Analyze marketing performance.
+6. Review available finance and operational evidence.
+7. Identify relevant baselines.
+8. Identify missing information.
+9. Decide whether to use evidence-based planning or forecast mode.
+10. Generate the Objective.
+11. Generate Key Results.
+12. Generate KPIs.
+13. Generate daily deliverables.
+14. Define daily success criteria.
+15. Recommend staff responsibilities.
+16. Generate a proposed timeline.
+17. Identify dependencies and risks.
+
+Present the result in an editable planning interface.
+
+The administrator must be able to:
+
+- Edit objectives.
+- Edit Key Results.
+- Edit KPI targets.
+- Edit deliverables.
+- Change deadlines.
+- Change priorities.
+- Change responsible staff.
+- Add or remove deliverables.
+- Adjust expected daily success percentages.
+- Regenerate selected parts of the plan.
+
+Do not regenerate the entire plan unnecessarily when the user only wants to modify one Key Result.
+
+## Approval process
+
+The AI-generated plan must initially be a draft.
+
+The administrator reviews and approves it.
+
+Only approved plans should become active staff assignments.
+
+This prevents AI from automatically issuing unreviewed obligations to employees.
+
+# 11. MULTI-TENANT STAFF MANAGEMENT
+
+This feature must work for every DSP SMART customer organization.
+
+Every customer must be able to add and manage their own staff.
+
+The platform must enforce strict tenant isolation.
+
+An employee belonging to Organization A must never be able to see information belonging to Organization B.
+
+The platform administrator must not accidentally expose one customer's employees or performance data to another customer.
+
+## 11.1 Staff creation
+
+Add a staff management interface within the organization's authorized administration area.
+
+An administrator should be able to create a staff account using:
+
+- First name.
+- Last name.
+- Username.
+- Email address.
+- Phone number, optional.
+- Department.
+- Job title.
+- Staff identifier, optional.
+- Employment status.
+- Assigned manager.
+- Start date.
+- Optional profile photo.
+
+The administrator should be able to assign the staff member to:
+
+- One or more business goals.
+- Relevant Key Results.
+- Daily deliverables.
+- A department or team, where supported.
+
+## 11.2 Staff login credentials
+
+Staff must have their own secure login identity.
+
+Implement this using the existing Supabase Authentication architecture.
+
+Important security requirements:
+
+- Never store plaintext passwords.
+- Never store passwords in ordinary database tables.
+- Never expose passwords to frontend clients.
+- Never place privileged Supabase service-role keys in the browser.
+- Use secure server-side account provisioning.
+- Prefer invitation and password-setup flows.
+- If an administrator creates an initial password, handle it only through a secure server-side authentication workflow.
+- Require the staff member to establish or change their password through a secure process.
+- Support password reset.
+- Support account deactivation.
+- Avoid exposing sensitive authentication details to managers or other employees.
+
+The administrator should be able to provide the employee with their login email or username and secure account activation instructions.
+
+Do not build a separate insecure authentication system.
+
+## 11.3 Roles
+
+Implement or extend role-based access appropriately.
+
+Suggested organization-level roles:
+
+**Organization Owner**
+- Full organization administration.
+- Goal management.
+- Staff management.
+- Financial and performance overview.
+- Appraisal and approval.
+
+**Organization Administrator**
+- Manage goals and staff according to granted permissions.
+- Assign deliverables.
+- Review reports.
+- Monitor performance.
+
+**Manager / Supervisor**
+- View assigned teams.
+- Assign or manage authorized work.
+- Review deliverables.
+- Approve reports where permitted.
+
+**Staff**
+- Access personal dashboard.
+- View assigned goals.
+- View Key Results and KPIs relevant to their assignments.
+- View daily deliverables.
+- Submit daily reports.
+- Mark work complete.
+- Provide evidence.
+- Report blockers.
+- View their own performance history.
+
+Use the existing role and permission architecture where possible.
+
+Do not grant every staff member administrative access.
+
+# 12. STAFF PERFORMANCE PORTAL
+
+Create a staff-facing dashboard within DSP SMART.
+
+The staff member should see a clean, simple and easy-to-understand workspace.
+
+The interface should be focused on execution, not administration.
+
+## 12.1 Staff dashboard
+
+Show:
+
+- Welcome message.
+- Today's date.
+- Assigned goals.
+- Assigned Key Results.
+- Daily deliverables.
+- Daily expected success percentage.
+- Actual reported percentage.
+- Completed deliverables.
+- Pending deliverables.
+- Overdue deliverables.
+- Blocked deliverables.
+- Recent feedback.
+
+Avoid overwhelming staff with unnecessary business analytics.
+
+## 12.2 My Goals
+
+Each staff member should see the goals assigned to them.
+
+For every goal, show:
+
+- Goal title.
+- Objective.
+- Deadline.
+- Overall progress.
+- Relevant Key Results.
+- Their responsibility.
+- Current status.
+
+Staff should not see confidential organization-level information unless explicitly authorized.
+
+## 12.3 My Key Results
+
+For each assigned Key Result, show:
+
+- Description.
+- Target.
+- Current progress.
+- Deadline.
+- Associated KPI.
+- Responsible owner.
+- Daily work required.
+
+Make it easy for employees to understand how their daily activities contribute to the larger business objective.
+
+## 12.4 My Daily Deliverables
+
+This should be the main staff working area.
+
+Display deliverables grouped by date.
+
+Each item should show:
+
+- Task title.
+- Instructions.
+- Expected output.
+- Priority.
+- Deadline.
+- Associated Key Result.
+- Success criteria.
+- Completion control.
+
+Provide a simple action:
+
+**Mark as Done**
+
+Also provide:
+
+- Mark as partially completed.
+- Report a blocker.
+- Submit evidence.
+- Add a comment.
+- Request clarification.
+
+The completion interface must be easy to use on mobile.
+
+A simple checkmark should be sufficient for routine low-risk tasks, but evidence or manager verification should be required for deliverables that need proof.
+
+Record who submitted the report and when.
+
+# 13. DAILY STAFF REPORTING
+
+Every employee must have a daily reporting workflow.
+
+At the end of the working day, staff should be able to submit a simple daily report.
+
+The report should include:
+
+- Date.
+- Assigned deliverables.
+- Completed deliverables.
+- Partially completed deliverables.
+- Incomplete deliverables.
+- Blocked work.
+- Evidence.
+- Brief explanation.
+- Optional comments.
+- Requests for assistance.
+
+The system should automatically calculate the employee's reported daily performance based on approved deliverable weights and completion states.
+
+Allow managers to review and return reports for correction where necessary.
+
+Prevent duplicate or accidental reporting submissions.
+
+Keep a history of submitted reports.
+
+Do not allow employees to silently rewrite previously submitted reports.
+
+Corrections should be recorded in an auditable way.
+
+# 14. MANAGEMENT PERFORMANCE DASHBOARD
+
+The administrator must have a management view of organizational performance.
+
+This is separate from the staff dashboard.
+
+The administrator should be able to see:
+
+## Business goal performance
+
+- Total active goals.
+- Completed goals.
+- Goals at risk.
+- Delayed goals.
+- Overall progress.
+- Key Results achieved.
+- Key Results behind schedule.
+
+## Staff performance
+
+- Total active staff.
+- Daily reporting status.
+- Deliverables completed.
+- Deliverables pending.
+- Deliverables overdue.
+- Daily success percentage.
+- Weekly performance.
+- Monthly performance.
+- Blocked work.
+- Manager review status.
+
+## Individual staff profile
+
+Clicking an employee should open their performance profile.
+
+Show:
+
+- Personal and employment details.
+- Assigned goals.
+- Assigned Key Results.
+- Assigned KPIs.
+- Daily deliverables.
+- Daily reports.
+- Completion history.
+- Daily success percentages.
+- Weekly trends.
+- Monthly trends.
+- Manager feedback.
+- Appraisal history.
+
+Use clean tables, simple charts and clear status indicators.
+
+Avoid unnecessary decorative dashboards.
+
+# 15. PERFORMANCE APPRAISAL AND SALARY SUPPORT
+
+This system should help management assess employee performance and make better-informed compensation decisions.
+
+Do not make salary deductions or automatic salary decisions solely on the basis of AI-generated scores.
+
+Create a structured appraisal system.
+
+The administrator should be able to evaluate:
+
+- Deliverable completion.
+- Quality of work.
+- Timeliness.
+- Consistency.
+- Key Result contribution.
+- KPI performance.
+- Reporting discipline.
+- Initiative.
+- Collaboration.
+- Documented blockers.
+- Manager feedback.
+
+Provide daily, weekly and monthly performance summaries.
+
+Allow managers to add appraisal notes.
+
+Support a configurable performance review period.
+
+Where the organization has a salary management process, provide a way to associate appraisal results with salary review records.
+
+However:
+
+- Do not automatically change salary.
+- Do not automatically deduct salary.
+- Do not treat unreported work as proven non-performance.
+- Do not allow AI alone to make employment or compensation decisions.
+- Require authorized human review and approval.
+- Preserve a clear audit trail of appraisal decisions.
+
+The system should provide evidence and decision support, not replace management judgement.
+
+# 16. PERFORMANCE CALCULATION ENGINE
+
+Implement a transparent performance calculation system.
+
+Each daily deliverable should have a configurable weight.
+
+Example:
+
+Deliverable A: 40 points.
+Deliverable B: 35 points.
+Deliverable C: 25 points.
+
+Total possible daily score: 100 points.
+
+If A and B are approved as complete and C is incomplete:
+
+Daily score = 75%.
+
+This is illustrative.
+
+Use a consistent calculation method based on the approved deliverable weights.
+
+Support:
+
+- Completed.
+- Partially completed.
+- Not completed.
+- Blocked.
+- Awaiting review.
+- Approved.
+- Returned for correction.
+
+Do not count the same deliverable twice.
+
+Do not count unapproved duplicate reports.
+
+Separate:
+
+- Reported performance.
+- Verified performance.
+- Approved performance.
+
+Show the difference clearly to administrators.
+
+## Expected success percentage
+
+Each staff member or assigned plan may have an agreed expected daily success threshold.
+
+Example:
+
+Expected threshold: 85%.
+
+Approved result: 90%.
+
+Outcome: Target achieved.
+
+Approved result: 65%.
+
+Outcome: Below target.
+
+Thresholds must be configurable by the authorized administrator.
+
+Do not impose one universal threshold on every role or department.
+
+# 17. AI MONITORING AND PRODUCTIVITY SUPPORT
+
+Paddy AI should help managers understand performance patterns.
+
+It may identify:
+
+- Repeated missed deliverables.
+- Consistent improvement.
+- Key Results falling behind.
+- Unrealistic daily workloads.
+- Resource constraints.
+- Bottlenecks.
+- Repeated blockers.
+- Underperforming processes.
+- Strong-performing teams.
+- Goals requiring adjustment.
+
+Paddy AI should explain its findings using available evidence.
+
+It should distinguish between:
+
+- Actual recorded data.
+- Staff-submitted reports.
+- Manager-approved reports.
+- AI forecasts.
+- AI interpretations.
+
+It must not make unsupported accusations about employees.
+
+It must not infer misconduct from a low completion percentage.
+
+It should recommend constructive management interventions.
+
+Examples:
+
+- Redistribute workload.
+- Clarify deliverable instructions.
+- Provide additional training.
+- Adjust deadlines.
+- Review dependencies.
+- Increase available resources.
+- Reassess the target.
+
+# 18. NOTIFICATIONS AND REMINDERS
+
+Integrate the feature with the existing notification architecture where available.
+
+Provide relevant notifications for:
+
+- New goal assignment.
+- New Key Result assignment.
+- New daily deliverable.
+- Upcoming deadline.
+- Overdue deliverable.
+- Report submission.
+- Report approval.
+- Report returned for correction.
+- Manager feedback.
+- Goal changes.
+- Appraisal availability.
+
+Support in-app notifications first.
+
+Use existing email or messaging infrastructure only where already available and appropriately configured.
+
+Do not introduce an unrelated messaging system.
+
+# 19. DATABASE AND MULTI-TENANT SECURITY
+
+Inspect the existing Supabase schema before designing database changes.
+
+Extend the existing schema rather than creating duplicate concepts.
+
+Determine the appropriate relationships for:
+
+- Organizations.
+- Goals.
+- Objectives.
+- Key Results.
+- KPIs.
+- Deliverables.
+- Staff profiles.
+- Goal assignments.
+- Deliverable assignments.
+- Daily reports.
+- Evidence attachments.
+- Performance calculations.
+- Manager reviews.
+- Appraisals.
+- Audit history.
+
+Use organization identifiers consistently.
+
+Enforce strict tenant isolation with RLS.
+
+Ensure that:
+
+1. Organization A cannot read Organization B's goals.
+2. Organization A cannot read Organization B's employees.
+3. Staff can only access authorized assignments.
+4. Staff cannot edit other employees' reports.
+5. Staff cannot change their own approved performance scores.
+6. Managers can access only their authorized organizational scope.
+7. Organization owners can manage their own organization.
+8. Platform administration follows the existing separate permission model.
+
+Use secure server-side authorization for privileged operations.
+
+Do not rely solely on frontend role checks.
+
+Create proper indexes and foreign-key relationships.
+
+Use migrations.
+
+Do not destructively alter existing production tables.
+
+Preserve existing data.
+
+# 20. AUDITABILITY
+
+All important actions should be auditable.
+
+Record:
+
+- Goal creation.
+- Goal editing.
+- AI plan generation.
+- Plan approval.
+- Staff assignment.
+- Deliverable creation.
+- Deliverable completion.
+- Report submission.
+- Report approval.
+- Report rejection.
+- Performance adjustment.
+- Manager feedback.
+- Appraisal decisions.
+
+Include:
+
+- Actor.
+- Organization.
+- Action.
+- Record reference.
+- Timestamp.
+- Previous and new values where appropriate.
+
+Staff must not be able to silently alter approved historical records.
+
+# 21. USER EXPERIENCE AND DESIGN
+
+Use the existing DSP SMART design system.
+
+The feature should look like a natural extension of Business Intelligence.
+
+Maintain:
+
+- Plain backgrounds.
+- Minimal cards.
+- Professional typography.
+- Vector icons.
+- Fine borders.
+- Consistent spacing.
+- Contextual question-mark hints.
+- Responsive desktop and mobile layouts.
+
+The administrator experience may be information-rich but must remain organized.
+
+The staff experience must be especially simple.
+
+Staff should be able to log in and immediately understand:
+
+- What am I responsible for?
+- What must I complete today?
+- What does success look like?
+- What is my progress?
+- What do I need to report?
+
+Do not overwhelm staff with administrative options.
+
+# 22. TECHNICAL IMPLEMENTATION REQUIREMENTS
+
+Use the existing React, Vite, TypeScript, Express and Supabase architecture.
+
+Reuse existing authentication and authorization.
+
+Reuse existing AI service infrastructure where appropriate.
+
+Inspect the actual configured OpenAI model.
+
+Do not hardcode an unsupported model identifier.
+
+Use the configured model or a model confirmed to be available to the existing API account.
+
+Use structured AI output with server-side validation.
+
+Do not trust AI-generated database instructions.
+
+Validate all generated objectives, targets, deliverables, weights and assignments before saving.
+
+Keep AI analysis and privileged data retrieval on the server.
+
+Never expose API keys or service-role secrets in the frontend.
+
+# 23. IMPLEMENTATION PHASES
+
+Work in the following order.
+
+### PHASE 1 — Existing system inspection
+Inspect goals, BI, Paddy AI, database and authorization.
+
+### PHASE 2 — OKR architecture
+Extend the existing goal model to support Objectives, Key Results and KPIs.
+
+### PHASE 3 — AI execution planning
+Implement evidence-based analysis, forecast mode, AI-generated deliverables and editable approval.
+
+### PHASE 4 — Staff management
+Implement organization-scoped staff creation, secure account activation and roles.
+
+### PHASE 5 — Staff execution portal
+Implement assigned goals, daily deliverables, checkmarks, evidence and reporting.
+
+### PHASE 6 — Management dashboard
+Implement organizational monitoring, daily reporting review and individual performance profiles.
+
+### PHASE 7 — Appraisal support
+Implement performance summaries, manager reviews and configurable appraisal records.
+
+### PHASE 8 — Security and verification
+Implement RLS, backend authorization, tenant isolation and audit trails.
+
+Do not skip phases.
+
+Do not create an incomplete staff portal while leaving its security unfinished.
+
+# 24. REQUIRED TESTS
+
+Test:
+
+- Goal creation.
+- Existing goal persistence.
+- AI analysis with available data.
+- Forecast generation without historical data.
+- OKR generation.
+- KPI generation.
+- Daily deliverable generation.
+- Plan editing.
+- Plan approval.
+- Staff account creation.
+- Staff activation.
+- Staff login.
+- Password reset.
+- Organization isolation.
+- Staff assignment.
+- Daily checkmark reporting.
+- Evidence submission.
+- Partial completion.
+- Blocked deliverables.
+- Daily score calculation.
+- Manager approval.
+- Performance history.
+- Appraisal records.
+- Unauthorized access attempts.
+
+Verify that staff cannot access another organization's data.
+
+Verify that employees cannot manipulate approved performance records.
+
+Run existing TypeScript checks, automated tests and production build.
+
+Do not deploy automatically to Vercel.
+
+# 25. DEFINITION OF SUCCESS
+
+When complete, DSP SMART should provide an integrated business execution system where:
+
+1. The administrator creates a business goal.
+2. Paddy AI studies the organization.
+3. Paddy AI understands the brand and available business evidence.
+4. Paddy AI creates an Objective.
+5. The Objective is broken into measurable Key Results.
+6. Each Key Result has relevant KPIs.
+7. KPIs are translated into daily deliverables.
+8. Every deliverable has explicit success criteria.
+9. The administrator reviews and approves the execution plan.
+10. Staff are securely created and assigned.
+11. Staff log in to their own workspace.
+12. Staff see their daily responsibilities.
+13. Staff submit completion reports.
+14. The system calculates daily performance.
+15. Managers review and approve reports.
+16. Administrators monitor organizational performance.
+17. Paddy AI identifies bottlenecks and opportunities.
+18. Management uses the evidence to conduct appraisals.
+
+The experience must work for every organization using DSP SMART, with strict separation between customers.
+
+---
+
+# FINAL COMMAND
+
+Transform the existing Business Intelligence goal functionality into a complete AI-powered OKR, daily execution, workforce accountability and performance management system.
+
+Do not build an unrelated application.
+
+Do not replace the existing goal system.
+
+Do not compromise authentication or multi-tenant security.
+
+Do not store passwords in plaintext.
+
+Do not allow AI forecasts to masquerade as actual performance.
+
+Do not allow AI alone to make employment or salary decisions.
+
+Do not invent historical data.
+
+Build this as a robust, secure, scalable extension of DSP SMART.
+
+Start by inspecting the existing implementation, documenting the required changes and identifying the database relationships.
+
+Then implement the feature in the phases specified above.
+
+At completion, provide a detailed report showing:
+
+- Existing functionality preserved.
+- New functionality implemented.
+- Database migrations applied or prepared.
+- RLS policies added or modified.
+- AI workflows implemented.
+- Staff authentication implementation.
+- Performance calculation methodology.
+- Tests performed.
+- Outstanding limitations.
+
+**The goal is to make DSP SMART an intelligent system that helps businesses translate strategy into daily execution, measure what matters, manage people fairly and achieve meaningful business results.**
+
+Do not deploy automatically.

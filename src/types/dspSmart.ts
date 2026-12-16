@@ -21,6 +21,8 @@ export type PlatformRoleKey =
   | 'client_content_manager'
   | 'client_finance_officer'
   | 'client_viewer'
+  | 'client_manager'
+  | 'client_staff'
   | 'publisher_owner'
   | 'publisher_manager';
 
@@ -955,6 +957,7 @@ export type NavSectionKey =
   | 'crm'
   | 'engagement'
   | 'intelligence'
+  | 'staff_portal'
   | 'marketing'
   | 'content'
   | 'ads'
@@ -1632,6 +1635,267 @@ export interface ContinuousLearningInsights {
   }>;
   modelUsed: string;
 }
+
+// =============================================================================
+// BUSINESS INTELLIGENCE: OKR EXECUTION, STAFF PORTAL & PERFORMANCE APPRAISALS
+// =============================================================================
+
+export type BiAiExecutionMode = 'evidence_based' | 'forecast';
+export type BaselineStatus = 'measured' | 'unknown' | 'forecast';
+export type DeliverableExecutionStatus =
+  | 'pending'
+  | 'completed'
+  | 'partially_completed'
+  | 'not_completed'
+  | 'blocked';
+export type DeliverableReviewStatus =
+  | 'unreported'
+  | 'submitted_for_review'
+  | 'approved'
+  | 'returned_for_correction';
+
+export interface StaffProfileRecord {
+  id: string;
+  organizationId: string;
+  authUserId: string | null;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  username: string;
+  email: string;
+  phone: string;
+  department: string;
+  jobTitle: string;
+  staffCode: string | null;
+  employmentStatus: 'active' | 'invited' | 'on_leave' | 'deactivated';
+  roleKey: 'client_owner' | 'client_admin' | 'client_manager' | 'client_staff';
+  managerStaffId: string | null;
+  startDate: string | null;
+  avatarUrl: string | null;
+  dailySuccessThreshold: number;
+  inviteStatus: 'pending' | 'invited' | 'active' | 'deactivated';
+  lastInvitedAt: string | null;
+  passwordSetupRequired: boolean;
+  createdAt: string;
+}
+
+export interface BiEvidenceSummary {
+  evidenceMode: BiAiExecutionMode;
+  hasSufficientHistoricalData: boolean;
+  modulesAnalyzed: string[];
+  metricsAvailable: Array<{ label: string; value: string; source: string }>;
+  metricsUnavailable: string[];
+  assumptionsMade: string[];
+  additionalInformationRequired: string[];
+  forecastLabel?: string | null;
+}
+
+export interface BiForecastData {
+  forecastLabel: string;
+  confidenceLevel: 'low' | 'medium' | 'high';
+  proposedBaselineAssumptions: string[];
+  expectedTargetRange: string;
+  estimatedDailyActivityRequirements: string[];
+  estimatedWeeklyMilestones: Array<{ week: number; milestone: string; targetMetric: string }>;
+  requiredResources: string[];
+  majorRisks: string[];
+  dataRequiredToImproveAccuracy: string[];
+}
+
+export interface OkrObjective {
+  id: string;
+  organizationId: string;
+  goalId: string;
+  title: string;
+  description: string;
+  timeframeLabel: string;
+  startsOn: string | null;
+  dueOn: string | null;
+  status: 'draft' | 'active' | 'at_risk' | 'completed' | 'paused';
+  aiGenerated: boolean;
+  evidenceMode: BiAiExecutionMode;
+  evidenceSummary: BiEvidenceSummary;
+  forecastAssumptions: BiForecastData | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+}
+
+export interface OkrKeyResult {
+  id: string;
+  organizationId: string;
+  goalId: string;
+  objectiveId: string;
+  title: string;
+  description: string;
+  baselineValue: number | null;
+  baselineStatus: BaselineStatus;
+  targetValue: number;
+  currentValue: number;
+  unit: string;
+  measurementMethod: string;
+  dataSource: string;
+  reportingFrequency: 'daily' | 'weekly' | 'monthly';
+  startsOn: string | null;
+  dueOn: string | null;
+  ownerStaffId: string | null;
+  supportingStaffIds: string[];
+  progressPercent: number;
+  status: 'draft' | 'on_track' | 'at_risk' | 'behind' | 'achieved' | 'paused';
+  planApprovalStatus: 'draft' | 'approved';
+}
+
+export interface OkrKpi {
+  id: string;
+  organizationId: string;
+  goalId: string;
+  keyResultId: string;
+  name: string;
+  description: string;
+  unit: string;
+  baselineValue: number | null;
+  baselineStatus: BaselineStatus;
+  targetValue: number;
+  currentValue: number;
+  reportingFrequency: 'daily' | 'weekly' | 'monthly';
+  ownerStaffId: string | null;
+  measurementSourceType: 'system_crm' | 'system_finance' | 'system_ads' | 'system_content' | 'manual_reported';
+  measurementQueryKey: string | null;
+  successThreshold: number;
+  lastSyncedAt: string | null;
+}
+
+export interface DailyDeliverable {
+  id: string;
+  organizationId: string;
+  goalId: string;
+  objectiveId: string | null;
+  keyResultId: string | null;
+  kpiId: string | null;
+  assignedStaffId: string | null;
+  title: string;
+  instructions: string;
+  expectedOutput: string;
+  successCriteria: string[];
+  dueDate: string;
+  dueTime: string | null;
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  weightPoints: number;
+  requiresEvidence: boolean;
+  expectedKrContribution: string;
+  planStatus: 'draft' | 'approved' | 'archived';
+  executionStatus: DeliverableExecutionStatus;
+  reviewStatus: DeliverableReviewStatus;
+  completionRatio: number;
+  staffNotes: string;
+  blockerReason: string;
+  clarificationRequest: string;
+  evidenceItems: Array<{ title: string; url?: string; notes?: string }>;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  reviewFeedback: string;
+  aiGenerated: boolean;
+}
+
+export interface DailyScoreBreakdown {
+  totalAssignedWeight: number;
+  reportedPercentage: number;
+  verifiedPercentage: number;
+  approvedPercentage: number;
+  expectedThreshold: number;
+  outcome: 'target_achieved' | 'below_target' | 'unreported' | 'awaiting_review';
+  completedCount: number;
+  partialCount: number;
+  incompleteCount: number;
+  blockedCount: number;
+  awaitingReviewCount: number;
+  approvedCount: number;
+  returnedCount: number;
+}
+
+export interface DailyPerformanceReport {
+  id: string;
+  organizationId: string;
+  staffId: string;
+  reportDate: string;
+  expectedThreshold: number;
+  totalAssignedWeight: number;
+  reportedScore: number;
+  verifiedScore: number | null;
+  approvedScore: number | null;
+  deliverablesSnapshot: Array<{
+    deliverableId: string;
+    title: string;
+    weightPoints: number;
+    executionStatus: DeliverableExecutionStatus;
+    reviewStatus: DeliverableReviewStatus;
+    completionRatio: number;
+    blockerReason?: string;
+  }>;
+  completedCount: number;
+  partialCount: number;
+  incompleteCount: number;
+  blockedCount: number;
+  summaryNotes: string;
+  assistanceRequested: string;
+  evidenceSummary: Array<{ deliverableTitle: string; itemsCount: number }>;
+  status: 'submitted' | 'approved' | 'returned_for_correction' | 'superseded';
+  revisionNumber: number;
+  previousReportId: string | null;
+  submittedAt: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  reviewNotes: string;
+}
+
+export interface PerformanceAppraisal {
+  id: string;
+  organizationId: string;
+  staffId: string;
+  reviewerUserId: string | null;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  deliverableCompletionRate: number;
+  avgDailyReportedScore: number;
+  avgDailyApprovedScore: number;
+  daysMeetingThreshold: number;
+  totalReportingDays: number;
+  blockedIncidents: number;
+  krContributionSummary: Array<{ title: string; progressPercent: number; status: string }>;
+  kpiSummary: Array<{ name: string; currentValue: number; targetValue: number; unit: string; sourceType: string }>;
+  qualityScore: number;
+  timelinessScore: number;
+  consistencyScore: number;
+  initiativeScore: number;
+  collaborationScore: number;
+  overallRating: number;
+  managerNotes: string;
+  recommendedAction: 'none' | 'recognition' | 'training_support' | 'merit_review' | 'pip_support';
+  salaryReviewStatus: 'not_applicable' | 'recommended_for_review' | 'approved_by_human' | 'deferred';
+  salaryReviewNotes: string;
+  aiEvidenceSummary: Record<string, any> | null;
+  status: 'draft' | 'shared_with_staff' | 'finalized';
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+}
+
+export interface InAppNotification {
+  id: string;
+  organizationId: string;
+  recipientUserId: string | null;
+  staffId: string | null;
+  notificationType: string;
+  title: string;
+  body: string;
+  entityType: string | null;
+  entityId: string | null;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
 
 
 

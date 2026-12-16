@@ -1,6 +1,8 @@
-import React from 'react';
-import { Bell, Plus, Menu, Search } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bell, Plus, Menu, Search, CheckCheck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { apiRequest } from '../../services/apiClient';
+import type { InAppNotification } from '../../types/dspSmart';
 import { SECTION_LABELS } from './Sidebar';
 
 interface TopbarProps {
@@ -28,9 +30,47 @@ export const Topbar: React.FC<TopbarProps> = ({
     showToast,
   } = useApp();
 
+  const [notifications, setNotifications] = useState<InAppNotification[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+    const headers: Record<string, string> =
+      activeOrgId && activeOrgId !== 'all' ? { 'X-Organization-Id': activeOrgId } : {};
+    apiRequest<InAppNotification[]>('/api/notifications', { headers })
+      .then((rows) => setNotifications(rows || []))
+      .catch(() => {});
+  }, [user?.id, activeOrgId, currentSection]);
+
+  const unreadNotifs = notifications.filter((n) => !n.isRead);
   const pendingCount = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
+  const totalBadgeCount = unreadNotifs.length + pendingCount;
   const billingSummary = workspace?.billingSummary;
   const canOpenPlatformAdmin = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+
+  const markRead = async (id: string) => {
+    try {
+      await apiRequest(`/api/notifications/${id}/read`, { method: 'PATCH' });
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+    } catch {
+      // ignore
+    }
+  };
+
+  const markAllRead = async () => {
+    try {
+      const headers: Record<string, string> =
+        activeOrgId && activeOrgId !== 'all' ? { 'X-Organization-Id': activeOrgId } : {};
+      await apiRequest('/api/notifications/read-all', { method: 'POST', headers });
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      showToast('All notifications marked read.');
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <header className="h-[70px] bg-white border-b border-[#e6ece8] flex items-center justify-between px-4 md:px-[30px] sticky top-0 z-20 gap-4">
@@ -54,7 +94,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2.5 shrink-0 relative">
         {canOpenPlatformAdmin && currentSection !== 'platform_admin' && (
           <button
             onClick={() => setCurrentSection('platform_admin')}
@@ -88,24 +128,68 @@ export const Topbar: React.FC<TopbarProps> = ({
         </div>
 
         <button
-          onClick={() => {
-            if (pendingCount > 0) {
-              setCurrentSection('team');
-              showToast(`${pendingCount} pending tasks or approvals need review.`);
-            } else {
-              showToast('No pending alerts in this workspace.');
-            }
-          }}
+          onClick={() => setNotifOpen((prev) => !prev)}
           className="w-9 h-9 border border-[#e6ece8] rounded-[9px] bg-white hover:bg-[#f5f8f6] text-[#52635a] flex items-center justify-center relative cursor-pointer"
           aria-label="Notifications and approvals"
         >
           <Bell className="w-4 h-4" />
-          {pendingCount > 0 && (
+          {totalBadgeCount > 0 && (
             <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#16834b] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-              {pendingCount}
+              {totalBadgeCount > 9 ? '9+' : totalBadgeCount}
             </span>
           )}
         </button>
+
+        {notifOpen && (
+          <div className="absolute right-0 top-12 w-80 bg-white border border-[#e6ece8] rounded-xl shadow-xl z-40 p-3 text-xs">
+            <div className="flex items-center justify-between pb-2 border-b border-[#eef2ef] mb-2">
+              <strong className="text-[#15221b]">Notifications ({unreadNotifs.length} unread)</strong>
+              {unreadNotifs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={markAllRead}
+                  className="text-[11px] font-semibold text-[#16834b] hover:underline cursor-pointer"
+                >
+                  <CheckCheck className="inline w-3 h-3 mr-1" />
+                  Mark all read
+                </button>
+              )}
+            </div>
+            {pendingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentSection('team');
+                  setNotifOpen(false);
+                }}
+                className="w-full text-left rounded-lg bg-[#f5faf6] border border-[#dcebe1] p-2 mb-2 text-[11px] font-semibold text-[#16834b] cursor-pointer"
+              >
+                {pendingCount} pending approvals in Team & approvals →
+              </button>
+            )}
+            {notifications.length === 0 ? (
+              <p className="text-[11px] text-[#718078] py-3 text-center">No notifications yet.</p>
+            ) : (
+              <div className="max-h-64 overflow-y-auto space-y-1.5">
+                {notifications.slice(0, 12).map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => markRead(n.id)}
+                    className={`w-full text-left rounded-lg p-2 border transition-colors cursor-pointer ${
+                      n.isRead
+                        ? 'bg-white border-[#eef2ef] text-[#718078]'
+                        : 'bg-[#fafcfb] border-[#dcebe1] text-[#15221b]'
+                    }`}
+                  >
+                    <div className="font-semibold text-[11px]">{n.title}</div>
+                    {n.body && <div className="text-[10px] mt-0.5">{n.body}</div>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <button
           onClick={onOpenQuickAction}
@@ -127,3 +211,4 @@ export const Topbar: React.FC<TopbarProps> = ({
     </header>
   );
 };
+

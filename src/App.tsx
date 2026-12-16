@@ -13,6 +13,7 @@ import { ClientWorkspacesModule } from './modules/organizations/ClientWorkspaces
 import { CrmPipelineModule } from './modules/crm/CrmPipelineModule';
 import { LeadEngagementModule } from './modules/crm/LeadEngagementModule';
 import { BusinessIntelligenceModule } from './modules/analytics/BusinessIntelligenceModule';
+import { StaffPortalModule } from './modules/analytics/StaffPortalModule';
 import { MarketingCampaignsModule } from './modules/marketing/MarketingCampaignsModule';
 import { ContentStudioModule } from './modules/content/ContentStudioModule';
 import { AdvertisingModule } from './modules/ads/AdvertisingModule';
@@ -58,6 +59,7 @@ const DspSmartShell: React.FC = () => {
     loading,
     currentSection,
     setCurrentSection,
+    hasPermission,
     toastMessage,
     activeOrganization,
     supabaseRecoveryMode,
@@ -105,6 +107,20 @@ const DspSmartShell: React.FC = () => {
       }
     }
   }, [user, currentSection]);
+
+  useEffect(() => {
+    if (
+      user &&
+      currentSection === 'dashboard' &&
+      hasPermission('okr.self') &&
+      !hasPermission('reports.read') &&
+      !hasPermission('crm.read') &&
+      !hasPermission('org.manage') &&
+      !user.isPlatformSuperAdmin
+    ) {
+      setCurrentSection('staff_portal');
+    }
+  }, [user, currentSection, hasPermission, setCurrentSection]);
 
   const navigatePublic = (view: PublicView, targetPath: string) => {
     window.scrollTo({ top: 0 });
@@ -171,6 +187,8 @@ const DspSmartShell: React.FC = () => {
         return <LeadEngagementModule />;
       case 'intelligence':
         return <BusinessIntelligenceModule />;
+      case 'staff_portal':
+        return <StaffPortalModule />;
       case 'marketing':
         return <MarketingCampaignsModule />;
       case 'content':

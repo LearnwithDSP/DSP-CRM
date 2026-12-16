@@ -25,6 +25,7 @@ import { registerCentralEmailRoutes } from './server/centralEmail.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
+import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import {
   resolveOpenAiImageModelsConfig,
   resolveOrchestratorTextModelConfig,
@@ -492,6 +493,7 @@ export interface CreateApiAppOptions {
   metaReporting?: Partial<MetaReportingOptions>;
   paddy?: Partial<PaddyRoutesOptions>;
   contentStudio?: Partial<ContentStudioRoutesOptions>;
+  okr?: Partial<OkrRoutesOptions>;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
@@ -4521,6 +4523,17 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: contentStudioDb,
     requireAuth: options.contentStudio?.requireAuth ?? requireAuth,
     assertOrgAccess: options.contentStudio?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  const okrServiceDb =
+    options.okr?.serviceDb !== undefined ? options.okr.serviceDb : metaServiceDb;
+
+  registerOkrRoutes(app, {
+    ...options.okr,
+    serviceDb: okrServiceDb,
+    authAdminDb: options.okr?.authAdminDb !== undefined ? options.okr.authAdminDb : okrServiceDb,
+    requireAuth: options.okr?.requireAuth ?? requireAuth,
+    assertOrgAccess: options.okr?.assertOrgAccess ?? assertOrgAccess,
   });
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

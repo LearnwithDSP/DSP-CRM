@@ -86,6 +86,8 @@ function mapRoleKeyToTemplateKey(roleKey: string): string {
     agency_owner: 'org_owner',
     client_admin: 'org_admin',
     agency_admin: 'org_admin',
+    client_manager: 'org_manager',
+    client_staff: 'org_staff',
     client_marketing_manager: 'marketing_manager',
     agency_marketing_manager: 'marketing_manager',
     agency_account_manager: 'campaign_manager',

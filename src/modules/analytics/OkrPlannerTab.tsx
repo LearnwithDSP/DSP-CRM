@@ -1,0 +1,825 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Sparkles,
+  CheckCircle2,
+  RefreshCw,
+  AlertTriangle,
+  Plus,
+  Save,
+  ShieldCheck,
+  Database,
+} from 'lucide-react';
+import { apiRequest } from '../../services/apiClient';
+import type {
+  BiEvidenceSummary,
+  BiForecastData,
+  DailyDeliverable,
+  OkrKeyResult,
+  OkrKpi,
+  OkrObjective,
+  StaffProfileRecord,
+} from '../../types/dspSmart';
+import { StatusLabel } from '../../components/ui/DataPrimitives';
+import { HelpTip } from '../../components/ui/HelpTip';
+
+interface BusinessGoalLite {
+  id: string;
+  title: string;
+  description: string;
+  target_value: number;
+  current_value: number;
+  unit: string;
+  due_on: string | null;
+  status: string;
+  plan_status?: string;
+  ai_execution_mode?: string | null;
+  ai_evidence_summary?: BiEvidenceSummary;
+  ai_forecast_data?: BiForecastData | null;
+  default_daily_success_threshold?: number;
+}
+
+interface OkrPlannerTabProps {
+  orgId: string;
+  goals: BusinessGoalLite[];
+  objectives: OkrObjective[];
+  keyResults: OkrKeyResult[];
+  kpis: OkrKpi[];
+  deliverables: DailyDeliverable[];
+  staff: StaffProfileRecord[];
+  canManagePlans: boolean;
+  initialGoalId?: string | null;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
+  orgId,
+  goals,
+  objectives,
+  keyResults,
+  kpis,
+  deliverables,
+  staff,
+  canManagePlans,
+  initialGoalId,
+  onRefresh,
+  onNotify,
+}) => {
+  const [selectedGoalId, setSelectedGoalId] = useState<string>(initialGoalId || goals[0]?.id || '');
+  const [assumptionsInput, setAssumptionsInput] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [regeneratingSection, setRegeneratingSection] = useState<string | null>(null);
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [approvingPlan, setApprovingPlan] = useState(false);
+  const [syncingKpis, setSyncingKpis] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialGoalId && goals.some((g) => g.id === initialGoalId)) {
+      setSelectedGoalId(initialGoalId);
+    } else if (!selectedGoalId && goals[0]?.id) {
+      setSelectedGoalId(goals[0].id);
+    }
+  }, [initialGoalId, goals, selectedGoalId]);
+
+  const selectedGoal = goals.find((g) => g.id === selectedGoalId) || goals[0] || null;
+  const activeObj = objectives.find((o) => o.goalId === selectedGoal?.id) || null;
+  const goalKrs = keyResults.filter((kr) => kr.goalId === selectedGoal?.id);
+  const goalKpis = kpis.filter((k) => k.goalId === selectedGoal?.id);
+  const goalDeliverables = deliverables.filter((d) => d.goalId === selectedGoal?.id);
+
+  // Editable local draft mirrors
+  const [editObjective, setEditObjective] = useState<OkrObjective | null>(activeObj);
+  const [editKrs, setEditKrs] = useState<OkrKeyResult[]>(goalKrs);
+  const [editKpis, setEditKpis] = useState<OkrKpi[]>(goalKpis);
+  const [editDeliverables, setEditDeliverables] = useState<DailyDeliverable[]>(goalDeliverables);
+  const [thresholdDraft, setThresholdDraft] = useState<number>(
+    Number(selectedGoal?.default_daily_success_threshold ?? 85)
+  );
+
+  useEffect(() => {
+    setEditObjective(activeObj);
+    setEditKrs(goalKrs);
+    setEditKpis(goalKpis);
+    setEditDeliverables(goalDeliverables);
+    setThresholdDraft(Number(selectedGoal?.default_daily_success_threshold ?? 85));
+  }, [selectedGoal?.id, objectives, keyResults, kpis, deliverables]);
+
+  const handleGeneratePlan = async () => {
+    if (!selectedGoal || !canManagePlans) return;
+    setGenerating(true);
+    setErrorMsg(null);
+    try {
+      await apiRequest(`/api/bi/goals/${selectedGoal.id}/generate-plan`, {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          organizationId: orgId,
+          userAssumptions: assumptionsInput.trim() || undefined,
+        }),
+      });
+      await onRefresh();
+      onNotify('Paddy AI generated an editable draft OKR execution plan.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to generate AI execution plan.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleRegenerateSection = async (
+    section: 'objective' | 'key_result' | 'deliverables' | 'forecast_assumptions'
+  ) => {
+    if (!selectedGoal || !canManagePlans) return;
+    setRegeneratingSection(section);
+    setErrorMsg(null);
+    try {
+      await apiRequest(`/api/bi/goals/${selectedGoal.id}/regenerate-section`, {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          organizationId: orgId,
+          section,
+          guidance: assumptionsInput.trim() || undefined,
+        }),
+      });
+      await onRefresh();
+      onNotify(`Regenerated ${section.replace('_', ' ')} section.`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not regenerate section.');
+    } finally {
+      setRegeneratingSection(null);
+    }
+  };
+
+  const handleSavePlan = async () => {
+    if (!selectedGoal || !canManagePlans) return;
+    setSavingPlan(true);
+    setErrorMsg(null);
+    try {
+      await apiRequest(`/api/bi/goals/${selectedGoal.id}/plan`, {
+        method: 'PUT',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          organizationId: orgId,
+          defaultDailySuccessThreshold: thresholdDraft,
+          objective: editObjective,
+          keyResults: editKrs,
+          kpis: editKpis,
+          deliverables: editDeliverables,
+        }),
+      });
+      await onRefresh();
+      onNotify('Execution plan edits saved.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not save execution plan.');
+    } finally {
+      setSavingPlan(false);
+    }
+  };
+
+  const handleApprovePlan = async () => {
+    if (!selectedGoal || !canManagePlans) return;
+    setApprovingPlan(true);
+    setErrorMsg(null);
+    try {
+      await apiRequest(`/api/bi/goals/${selectedGoal.id}/plan`, {
+        method: 'PUT',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          organizationId: orgId,
+          defaultDailySuccessThreshold: thresholdDraft,
+          objective: editObjective,
+          keyResults: editKrs,
+          kpis: editKpis,
+          deliverables: editDeliverables,
+        }),
+      });
+      await apiRequest(`/api/bi/goals/${selectedGoal.id}/approve-plan`, {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({ organizationId: orgId }),
+      });
+      await onRefresh();
+      onNotify('Plan approved and daily deliverables pushed to assigned staff portals.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not approve execution plan.');
+    } finally {
+      setApprovingPlan(false);
+    }
+  };
+
+  const handleSyncLiveKpis = async () => {
+    setSyncingKpis(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiRequest<{ syncedCount: number }>('/api/bi/kpis/sync-live', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({ organizationId: orgId }),
+      });
+      await onRefresh();
+      onNotify(`Synced ${res.syncedCount} live system KPIs from CRM, Finance, Ads, and Content.`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not sync live KPIs.');
+    } finally {
+      setSyncingKpis(false);
+    }
+  };
+
+  const addBlankDeliverable = () => {
+    if (!selectedGoal) return;
+    setEditDeliverables((prev) => [
+      ...prev,
+      {
+        id: '',
+        organizationId: orgId,
+        goalId: selectedGoal.id,
+        objectiveId: editObjective?.id || null,
+        keyResultId: editKrs[0]?.id || null,
+        kpiId: editKpis[0]?.id || null,
+        assignedStaffId: staff[0]?.id || null,
+        title: 'New daily execution deliverable',
+        instructions: '',
+        expectedOutput: 'Documented completion evidence',
+        successCriteria: ['Completed to specification before end-of-day cutoff'],
+        dueDate: new Date().toISOString().slice(0, 10),
+        dueTime: '17:00',
+        priority: 'medium',
+        weightPoints: 20,
+        requiresEvidence: false,
+        expectedKrContribution: editKrs[0]?.title || '',
+        planStatus: selectedGoal.plan_status === 'approved' ? 'approved' : 'draft',
+        executionStatus: 'pending',
+        reviewStatus: 'unreported',
+        completionRatio: 0,
+        staffNotes: '',
+        blockerReason: '',
+        clarificationRequest: '',
+        evidenceItems: [],
+        submittedAt: null,
+        reviewedAt: null,
+        reviewFeedback: '',
+        aiGenerated: false,
+      },
+    ]);
+  };
+
+  if (goals.length === 0) {
+    return (
+      <div className="bg-white border border-[#e6ece8] rounded-xl p-8 text-center">
+        <h3 className="text-sm font-bold text-[#15221b]">Create a Business Goal first</h3>
+        <p className="text-xs text-[#718078] mt-1">
+          Switch to Overview & Goals to add a business goal, then generate an AI OKR execution roadmap here.
+        </p>
+      </div>
+    );
+  }
+
+  const evidence = activeObj?.evidenceSummary || selectedGoal?.ai_evidence_summary;
+  const forecast = activeObj?.forecastAssumptions || selectedGoal?.ai_forecast_data;
+  const isForecast = activeObj?.evidenceMode === 'forecast' || selectedGoal?.ai_execution_mode === 'forecast';
+  const planApproved = selectedGoal?.plan_status === 'approved';
+
+  return (
+    <div className="space-y-4">
+      {/* Top Goal Selector & AI Trigger */}
+      <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className="text-xs font-semibold text-[#52635a]">
+              Selected business goal
+              <select
+                value={selectedGoal?.id || ''}
+                onChange={(e) => setSelectedGoalId(e.target.value)}
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-sm bg-white"
+              >
+                {goals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.title} ({g.current_value} / {g.target_value} {g.unit})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-semibold text-[#52635a]">
+              Optional context / forecast assumptions
+              <input
+                value={assumptionsInput}
+                onChange={(e) => setAssumptionsInput(e.target.value)}
+                placeholder="e.g. 2 sales reps, N500k monthly ad budget, launch in Lagos"
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-sm bg-white"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSyncLiveKpis}
+              disabled={syncingKpis}
+              className="rounded-lg border border-[#dfe7e1] bg-white hover:bg-[#f7faf8] px-3 py-2 text-xs font-semibold text-[#15221b] cursor-pointer disabled:opacity-50"
+            >
+              <Database className="inline w-3.5 h-3.5 mr-1.5" />
+              {syncingKpis ? 'Syncing…' : 'Sync live KPIs'}
+            </button>
+            {canManagePlans && (
+              <button
+                type="button"
+                onClick={handleGeneratePlan}
+                disabled={generating}
+                className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="inline w-3.5 h-3.5 mr-1.5" />
+                {generating ? 'Designing OKR plan…' : activeObj ? 'Regenerate draft plan' : 'Generate AI OKR plan'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {errorMsg && (
+          <p role="alert" className="text-xs text-[#b34848] mt-3">
+            {errorMsg}
+          </p>
+        )}
+
+        {selectedGoal && (
+          <div className="mt-4 pt-3 border-t border-[#eef2ef] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusLabel
+                label={
+                  planApproved
+                    ? 'Plan approved & active'
+                    : selectedGoal.plan_status === 'draft'
+                    ? 'Draft awaiting approval'
+                    : 'No AI plan yet'
+                }
+                tone={planApproved ? 'success' : selectedGoal.plan_status === 'draft' ? 'warning' : 'neutral'}
+              />
+              {isForecast && (
+                <StatusLabel
+                  label="AI FORECAST — INSUFFICIENT HISTORICAL DATA"
+                  tone="warning"
+                />
+              )}
+              {evidence && !isForecast && (
+                <StatusLabel label="Evidence-based analysis" tone="success" />
+              )}
+            </div>
+            {canManagePlans && activeObj && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSavePlan}
+                  disabled={savingPlan}
+                  className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-xs font-semibold text-[#15221b] cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="inline w-3.5 h-3.5 mr-1" />
+                  {savingPlan ? 'Saving…' : 'Save edits'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApprovePlan}
+                  disabled={approvingPlan}
+                  className="rounded-lg bg-[#10251a] hover:bg-[#193827] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <ShieldCheck className="inline w-3.5 h-3.5 mr-1" />
+                  {approvingPlan ? 'Activating…' : planApproved ? 'Re-approve & notify staff' : 'Approve & assign to staff'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Evidence & Forecast Mode Banner */}
+      {(evidence || forecast) && (
+        <section
+          className={`rounded-xl border p-5 ${
+            isForecast ? 'bg-[#fffaf0] border-[#f0d8a8]' : 'bg-[#f5faf6] border-[#dcebe1]'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2">
+              {isForecast ? (
+                <AlertTriangle className="w-4 h-4 text-[#a96a12]" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-[#16834b]" />
+              )}
+              <h3 className="text-sm font-bold text-[#15221b]">
+                {isForecast
+                  ? forecast?.forecastLabel || 'AI FORECAST — INSUFFICIENT HISTORICAL DATA'
+                  : 'Verified Multi-Module Evidence Basis'}
+              </h3>
+            </div>
+            {canManagePlans && isForecast && (
+              <button
+                type="button"
+                onClick={() => handleRegenerateSection('forecast_assumptions')}
+                disabled={regeneratingSection === 'forecast_assumptions'}
+                className="text-xs font-semibold text-[#16834b] hover:underline cursor-pointer"
+              >
+                <RefreshCw className="inline w-3 h-3 mr-1" />
+                Refine forecast assumptions
+              </button>
+            )}
+          </div>
+
+          {evidence?.metricsAvailable && evidence.metricsAvailable.length > 0 && (
+            <div className="flex flex-wrap gap-2 mb-2">
+              {evidence.metricsAvailable.map((m, i) => (
+                <span
+                  key={i}
+                  className="text-[11px] bg-white border border-[#e6ece8] rounded-md px-2.5 py-1 text-[#33453a]"
+                >
+                  <b>{m.label}:</b> {m.value}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {forecast && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 text-xs text-[#52635a]">
+              <div>
+                <div className="font-bold text-[#15221b] mb-1">
+                  Proposed Assumptions ({forecast.confidenceLevel} confidence)
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {forecast.proposedBaselineAssumptions.map((a, idx) => (
+                    <li key={idx}>{a}</li>
+                  ))}
+                </ul>
+                <div className="font-bold text-[#15221b] mt-2 mb-1">
+                  Data Required to Improve Accuracy
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {forecast.dataRequiredToImproveAccuracy.map((d, idx) => (
+                    <li key={idx}>{d}</li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <div className="font-bold text-[#15221b] mb-1">Estimated Weekly Milestones</div>
+                <ul className="space-y-1">
+                  {forecast.estimatedWeeklyMilestones.map((m, idx) => (
+                    <li key={idx} className="bg-white/80 rounded px-2 py-1 border border-[#eadbbf]">
+                      <b>Week {m.week}:</b> {m.milestone} ({m.targetMetric})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Editable Objective */}
+      {editObjective && (
+        <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-bold text-[#15221b]">Strategic Objective</h3>
+              <HelpTip title="Editable Objective">
+                Refine the AI-proposed objective statement, timeframe, and default daily success threshold before assigning work to staff.
+              </HelpTip>
+            </div>
+            {canManagePlans && (
+              <button
+                type="button"
+                onClick={() => handleRegenerateSection('objective')}
+                disabled={regeneratingSection === 'objective'}
+                className="text-xs font-semibold text-[#16834b] hover:underline cursor-pointer"
+              >
+                <RefreshCw className="inline w-3 h-3 mr-1" />
+                {regeneratingSection === 'objective' ? 'Regenerating…' : 'Regenerate objective'}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <label className="text-xs font-semibold text-[#52635a] md:col-span-2">
+              Objective statement
+              <input
+                disabled={!canManagePlans}
+                value={editObjective.title}
+                onChange={(e) => setEditObjective({ ...editObjective, title: e.target.value })}
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 text-sm"
+              />
+            </label>
+            <label className="text-xs font-semibold text-[#52635a]">
+              Default daily threshold (%)
+              <input
+                disabled={!canManagePlans}
+                type="number"
+                min={1}
+                max={100}
+                value={thresholdDraft}
+                onChange={(e) => setThresholdDraft(Number(e.target.value))}
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 text-sm"
+              />
+            </label>
+            <label className="text-xs font-semibold text-[#52635a] md:col-span-3">
+              Strategic rationale
+              <textarea
+                disabled={!canManagePlans}
+                rows={2}
+                value={editObjective.description}
+                onChange={(e) => setEditObjective({ ...editObjective, description: e.target.value })}
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 text-sm"
+              />
+            </label>
+          </div>
+        </section>
+      )}
+
+      {/* Key Results & KPIs */}
+      {editKrs.length > 0 && (
+        <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h3 className="text-sm font-bold text-[#15221b]">
+              Key Results ({editKrs.length}) & Linked KPIs ({editKpis.length})
+            </h3>
+            {canManagePlans && (
+              <button
+                type="button"
+                onClick={() => handleRegenerateSection('key_result')}
+                disabled={regeneratingSection === 'key_result'}
+                className="text-xs font-semibold text-[#16834b] hover:underline cursor-pointer"
+              >
+                <RefreshCw className="inline w-3 h-3 mr-1" />
+                {regeneratingSection === 'key_result' ? 'Regenerating…' : 'Regenerate KRs & KPIs'}
+              </button>
+            )}
+          </div>
+          <div className="space-y-3">
+            {editKrs.map((kr, idx) => {
+              const linkedKpis = editKpis.filter((k) => k.keyResultId === kr.id);
+              return (
+                <div key={kr.id} className="rounded-lg border border-[#e6ece8] p-4 bg-[#fafcfb]">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 items-end">
+                    <label className="text-[11px] font-semibold text-[#52635a] md:col-span-2">
+                      KR {idx + 1} title
+                      <input
+                        disabled={!canManagePlans}
+                        value={kr.title}
+                        onChange={(e) =>
+                          setEditKrs((list) =>
+                            list.map((item) => (item.id === kr.id ? { ...item, title: e.target.value } : item))
+                          )
+                        }
+                        className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs bg-white"
+                      />
+                    </label>
+                    <label className="text-[11px] font-semibold text-[#52635a]">
+                      Target ({kr.unit})
+                      <input
+                        disabled={!canManagePlans}
+                        type="number"
+                        value={kr.targetValue}
+                        onChange={(e) =>
+                          setEditKrs((list) =>
+                            list.map((item) =>
+                              item.id === kr.id ? { ...item, targetValue: Number(e.target.value) } : item
+                            )
+                          )
+                        }
+                        className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs bg-white"
+                      />
+                    </label>
+                    <label className="text-[11px] font-semibold text-[#52635a]">
+                      KR Owner
+                      <select
+                        disabled={!canManagePlans}
+                        value={kr.ownerStaffId || ''}
+                        onChange={(e) =>
+                          setEditKrs((list) =>
+                            list.map((item) =>
+                              item.id === kr.id ? { ...item, ownerStaffId: e.target.value || null } : item
+                            )
+                          )
+                        }
+                        className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs bg-white"
+                      >
+                        <option value="">Unassigned</option>
+                        {staff.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.fullName} ({s.department})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-[#718078]">
+                    <StatusLabel
+                      label={`Baseline: ${kr.baselineStatus}${kr.baselineValue !== null ? ` (${kr.baselineValue})` : ''}`}
+                      tone={kr.baselineStatus === 'measured' ? 'success' : 'warning'}
+                    />
+                    <span>Current: {kr.currentValue} {kr.unit}</span>
+                    <span>•</span>
+                    <span>Method: {kr.measurementMethod}</span>
+                  </div>
+
+                  {linkedKpis.length > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-[#e6ece8] grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {linkedKpis.map((kpi) => (
+                        <div key={kpi.id} className="bg-white border border-[#e6ece8] rounded-md p-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-[#15221b]">{kpi.name}</strong>
+                            <StatusLabel
+                              label={kpi.measurementSourceType.replace('system_', 'Live: ')}
+                              tone={kpi.measurementSourceType === 'manual_reported' ? 'neutral' : 'success'}
+                            />
+                          </div>
+                          <div className="text-[11px] text-[#647168] mt-1">
+                            Current: <b>{kpi.currentValue}</b> / Target: <b>{kpi.targetValue} {kpi.unit}</b>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Daily Weighted Deliverables */}
+      <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 className="text-sm font-bold text-[#15221b]">
+              Weighted Daily Deliverables & Success Criteria ({editDeliverables.length})
+            </h3>
+            <p className="text-[11px] text-[#718078]">
+              Staff receive these concrete daily tasks in their Execution Portal once the plan is approved.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {canManagePlans && activeObj && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleRegenerateSection('deliverables')}
+                  disabled={regeneratingSection === 'deliverables'}
+                  className="text-xs font-semibold text-[#16834b] hover:underline cursor-pointer"
+                >
+                  <RefreshCw className="inline w-3 h-3 mr-1" />
+                  {regeneratingSection === 'deliverables' ? 'Regenerating…' : 'Regenerate deliverables'}
+                </button>
+                <button
+                  type="button"
+                  onClick={addBlankDeliverable}
+                  className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-xs font-semibold text-[#15221b] cursor-pointer"
+                >
+                  <Plus className="inline w-3.5 h-3.5 mr-1" />
+                  Add deliverable
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {editDeliverables.length === 0 ? (
+          <p className="text-xs text-[#718078] py-4">
+            Generate an AI execution plan or add deliverables manually to assign daily work.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {editDeliverables.map((d, idx) => (
+              <div key={d.id || `new-${idx}`} className="rounded-lg border border-[#e6ece8] p-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                  <label className="text-[11px] font-semibold text-[#52635a] md:col-span-5">
+                    Deliverable title
+                    <input
+                      disabled={!canManagePlans}
+                      value={d.title}
+                      onChange={(e) =>
+                        setEditDeliverables((items) =>
+                          items.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x))
+                        )
+                      }
+                      className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs"
+                    />
+                  </label>
+                  <label className="text-[11px] font-semibold text-[#52635a] md:col-span-3">
+                    Assigned staff
+                    <select
+                      disabled={!canManagePlans}
+                      value={d.assignedStaffId || ''}
+                      onChange={(e) =>
+                        setEditDeliverables((items) =>
+                          items.map((x, i) =>
+                            i === idx ? { ...x, assignedStaffId: e.target.value || null } : x
+                          )
+                        )
+                      }
+                      className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs bg-white"
+                    >
+                      <option value="">Unassigned</option>
+                      {staff.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.fullName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-semibold text-[#52635a] md:col-span-2">
+                    Due date
+                    <input
+                      disabled={!canManagePlans}
+                      type="date"
+                      value={d.dueDate}
+                      onChange={(e) =>
+                        setEditDeliverables((items) =>
+                          items.map((x, i) => (i === idx ? { ...x, dueDate: e.target.value } : x))
+                        )
+                      }
+                      className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs"
+                    />
+                  </label>
+                  <label className="text-[11px] font-semibold text-[#52635a] md:col-span-2">
+                    Weight pts
+                    <input
+                      disabled={!canManagePlans}
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={d.weightPoints}
+                      onChange={(e) =>
+                        setEditDeliverables((items) =>
+                          items.map((x, i) =>
+                            i === idx ? { ...x, weightPoints: Number(e.target.value) } : x
+                          )
+                        )
+                      }
+                      className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-2">
+                  <label className="text-[11px] font-semibold text-[#52635a]">
+                    Expected output
+                    <input
+                      disabled={!canManagePlans}
+                      value={d.expectedOutput}
+                      onChange={(e) =>
+                        setEditDeliverables((items) =>
+                          items.map((x, i) => (i === idx ? { ...x, expectedOutput: e.target.value } : x))
+                        )
+                      }
+                      className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs"
+                    />
+                  </label>
+                  <label className="text-[11px] font-semibold text-[#52635a]">
+                    Success criteria (comma-separated)
+                    <input
+                      disabled={!canManagePlans}
+                      value={d.successCriteria.join('; ')}
+                      onChange={(e) =>
+                        setEditDeliverables((items) =>
+                          items.map((x, i) =>
+                            i === idx
+                              ? {
+                                  ...x,
+                                  successCriteria: e.target.value
+                                    .split(';')
+                                    .map((s) => s.trim())
+                                    .filter(Boolean),
+                                }
+                              : x
+                          )
+                        )
+                      }
+                      className="block w-full mt-1 border border-[#dfe7e1] rounded-md p-2 text-xs"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-[11px] text-[#647168]">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={!canManagePlans}
+                      checked={d.requiresEvidence}
+                      onChange={(e) =>
+                        setEditDeliverables((items) =>
+                          items.map((x, i) =>
+                            i === idx ? { ...x, requiresEvidence: e.target.checked } : x
+                          )
+                        )
+                      }
+                    />
+                    Require evidence attachment before completion
+                  </label>
+                  <StatusLabel
+                    label={`${d.planStatus} · ${d.executionStatus.replace('_', ' ')}`}
+                    tone={d.planStatus === 'approved' ? 'success' : 'neutral'}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

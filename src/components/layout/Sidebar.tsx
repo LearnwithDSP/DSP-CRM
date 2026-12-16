@@ -26,6 +26,7 @@ import {
   ArrowLeftRight,
   Wallet,
   ShieldCheck,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import type { NavSectionKey } from '../../types/dspSmart';
@@ -43,6 +44,7 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   crm: 'CRM & pipeline',
   engagement: 'Lead engagement',
   intelligence: 'Business intelligence',
+  staff_portal: 'My execution portal',
   marketing: 'Marketing campaigns',
   content: 'Content studio',
   ads: 'Advertising',
@@ -77,6 +79,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     currentSection,
     setCurrentSection,
     switchOrganization,
+    hasPermission,
     logout,
   } = useApp();
 
@@ -104,6 +107,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     ads: 'Manage advertising campaigns, budgets and performance.',
     inbox: 'View and respond to customer conversations from connected channels.',
     intelligence: 'Connect business goals to performance, delivery and evidence-based decisions.',
+    staff_portal: 'Your assigned daily deliverables, weighted performance scores and goal progress.',
     ai: 'Work with Paddy AI across supported project workflows.',
     automation: 'Build and monitor rules that automate repeatable work.',
     finance: 'Review project financial activity, transactions and balances.',
@@ -123,6 +127,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     platform_admin: 'Manage platform-level operations, organizations and governance.',
   };
 
+  const isPureStaff = Boolean(
+    hasPermission('okr.self') &&
+      !hasPermission('reports.read') &&
+      !hasPermission('crm.read') &&
+      !hasPermission('org.manage') &&
+      !user?.isPlatformSuperAdmin
+  );
+
   const navGroups: {
     title: string;
     items: {
@@ -136,55 +148,67 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Overview',
       items: [
-        { key: 'dashboard', label: 'Command centre', icon: <LayoutGrid className="w-4 h-4" /> },
+        { key: 'dashboard', label: 'Command centre', icon: <LayoutGrid className="w-4 h-4" />, visible: !isPureStaff },
+        {
+          key: 'staff_portal',
+          label: 'My execution portal',
+          icon: <ClipboardCheck className="w-4 h-4" />,
+          visible: Boolean(
+            hasPermission('okr.self') ||
+              hasPermission('org.manage') ||
+              hasPermission('okr.review') ||
+              hasPermission('reports.read')
+          ),
+        },
         {
           key: 'clients',
           label: 'Client workspaces',
           icon: <Building2 className="w-4 h-4" />,
           badge: organizations.length,
-          visible: !isPlatformAdmin && organizations.length > 1,
+          visible: !isPlatformAdmin && !isPureStaff && organizations.length > 1,
         },
       ],
     },
     {
       title: 'Growth engine',
       items: [
-        { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: isEntitled('crm') },
-        { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: isEntitled('crm') },
-        { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: isEntitled('marketing') },
-        { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: isEntitled('content') },
-        { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: isEntitled('ads') },
+        { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: !isPureStaff && isEntitled('crm') },
+        { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: !isPureStaff && isEntitled('crm') },
+        { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: !isPureStaff && isEntitled('marketing') },
+        { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: !isPureStaff && isEntitled('content') },
+        { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: !isPureStaff && isEntitled('ads') },
         {
           key: 'inbox',
           label: 'Unified inbox',
           icon: <Mail className="w-4 h-4" />,
           badge: openInboxCount > 0 ? openInboxCount : undefined,
-          visible: isEntitled('inbox'),
+          visible: !isPureStaff && isEntitled('inbox'),
         },
       ],
     },
     {
       title: 'Programmatic advertising',
       items: [
-        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, visible: isEntitled('programmatic') },
-        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, visible: Boolean(user?.isPlatformSuperAdmin || isEntitled('publishers')) },
-        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, visible: Boolean(user?.isPlatformSuperAdmin || isEntitled('inventory')) },
-        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, visible: Boolean(user?.isPlatformSuperAdmin || isEntitled('supply')) },
+        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, visible: !isPureStaff && isEntitled('programmatic') },
+        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('publishers')) },
+        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('inventory')) },
+        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('supply')) },
       ],
     },
     {
       title: 'Intelligence & operations',
       items: [
-        { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: isEntitled('ai') },
-        { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: isEntitled('automation') },
-        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: isEntitled('students') },
-        { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: isEntitled('integrations') },
-        { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: Boolean(user?.isPlatformSuperAdmin || isEntitled('imports')) },
+        { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: !isPureStaff && isEntitled('ai') },
+        { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: !isPureStaff && isEntitled('automation') },
+        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff && isEntitled('students') },
+        { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: !isPureStaff && isEntitled('integrations') },
+        { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('imports')) },
         {
           key: 'team',
           label: 'Team & approvals',
           icon: <Users className="w-4 h-4" />,
           badge: pendingApprovals > 0 ? pendingApprovals : undefined,
+          visible: !isPureStaff,
         },
       ],
     },
@@ -200,6 +224,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
             : 'Upgrade plan',
           icon: <CreditCard className="w-4 h-4" />,
           visible:
+            !isPureStaff &&
             Boolean(
               billingSummary &&
                 (billingSummary.isReadOnly ||
@@ -208,12 +233,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                   billingSummary.lifecycleState === 'grace_period')
             ),
         },
-        { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: isEntitled('finance') },
-        { key: 'billing', label: 'Plans & billing', icon: <CreditCard className="w-4 h-4" /> },
-        { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: isEntitled('finance') },
-        { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: isEntitled('reports') },
-        { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: isEntitled('reports') },
-        { key: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
+        { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: !isPureStaff && isEntitled('finance') },
+        { key: 'billing', label: 'Plans & billing', icon: <CreditCard className="w-4 h-4" />, visible: !isPureStaff },
+        { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: !isPureStaff && isEntitled('finance') },
+        { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: !isPureStaff && isEntitled('reports') },
+        { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: !isPureStaff && isEntitled('reports') },
+        { key: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" />, visible: !isPureStaff },
       ],
     },
     {
