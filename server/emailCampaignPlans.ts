@@ -68,7 +68,7 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
       if(tzError&&recurrenceEnabled)return res.status(400).json({error:'The selected timezone or recurrence schedule is invalid.'});
       const nextRun=recurrenceEnabled?tz:(sendNow?new Date().toISOString():scheduledAt!.toISOString());
       if(!nextRun)return res.status(400).json({error:'Could not calculate the next scheduled delivery.'});
-      const row={organization_id:orgId,created_by:userId,name,subject,html_content:html,audience_segment:segment,audience_contact_ids:contactIds,scheduled_at:recurrenceEnabled?null:nextRun,timezone,recurrence_enabled:recurrenceEnabled,recurrence_days:recurrenceEnabled?days:[],delivery_times:recurrenceEnabled?times:[],send_time:times[0]||null,next_run_at:nextRun,status:'draft',approval_status:'pending'};
+      const row={organization_id:orgId,created_by:userId,name,subject,html_content:html,audience_segment:segment,audience_contact_ids:contactIds,scheduled_at:recurrenceEnabled?null:nextRun,timezone,recurrence_enabled:recurrenceEnabled,send_immediately:sendNow,recurrence_days:recurrenceEnabled?days:[],delivery_times:recurrenceEnabled?times:[],send_time:times[0]||null,next_run_at:nextRun,status:'draft',approval_status:'pending'};
       const {data,error}=await serviceDb.from('email_campaign_plans').insert(row).select('id,organization_id,created_by,name,subject,audience_segment,scheduled_at,timezone,recurrence_days,recurrence_enabled,delivery_times,next_run_at,status,approval_status,created_at').single();
       if(error)return res.status(400).json({error:'Campaign could not be saved.'});
       return res.status(201).json({campaign:data,dispatchEnabled:false,message:'Campaign saved as a draft. An authorized user must approve it before scheduling.'});
@@ -82,7 +82,7 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
     if(!serviceDb)return res.status(503).json({error:'Email campaign service unavailable.'});
     const action=text(req.body?.action,20);
     if(!['approve','reject','revoke'].includes(action))return res.status(400).json({error:'Unsupported approval action.'});
-    const {data:campaign,error:loadError}=await serviceDb.from('email_campaign_plans').select('id,status,approval_status,next_run_at,recurrence_enabled').eq('id',id).eq('organization_id',orgId).maybeSingle();
+    const {data:campaign,error:loadError}=await serviceDb.from('email_campaign_plans').select('id,status,approval_status,next_run_at,recurrence_enabled,send_immediately').eq('id',id).eq('organization_id',orgId).maybeSingle();
     if(loadError||!campaign)return res.status(404).json({error:'Campaign not found.'});
     if(action==='approve'&&(campaign.approval_status!=='pending'||campaign.status!=='draft'))return res.status(409).json({error:'Only a pending draft can be approved.'});
     if(action!=='approve'&&campaign.approval_status!=='approved')return res.status(409).json({error:'Only an approved campaign can be rejected or revoked.'});
@@ -92,7 +92,7 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
     if(recordError)return res.status(503).json({error:'Approval audit record could not be saved.'});
     const nextStatus=action==='approve'?'scheduled':'paused';
     const updates:any={approval_status:approvalAction,updated_at:new Date().toISOString()};
-    if(action==='approve'){updates.approved_by=actor;updates.approved_at=new Date().toISOString();updates.status='scheduled';}
+    if(action==='approve'){updates.approved_by=actor;updates.approved_at=new Date().toISOString();updates.status='scheduled';if(campaign.send_immediately)updates.next_run_at=new Date().toISOString();}
     else {updates.status='paused';updates.paused_at=new Date().toISOString();}
     const {error:updateError}=await serviceDb.from('email_campaign_plans').update(updates).eq('id',id).eq('organization_id',orgId);
     if(updateError)return res.status(503).json({error:'Approval was recorded but campaign state could not be updated. Contact support.'});
