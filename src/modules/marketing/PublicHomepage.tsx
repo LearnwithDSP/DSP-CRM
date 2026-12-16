@@ -149,9 +149,9 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 className="dsp-hero-enter font-display text-[40px] sm:text-[54px] lg:text-[64px] font-extrabold leading-[1.04] tracking-[-0.025em] text-white mb-5"
                 style={{ animationDelay: '120ms' }}
               >
-                Plan smarter. Advertise
+                Manage Multiple Projects.
                 <br />
-                Grow across <span className="text-[#9ff63a]">Africa.</span>
+                One Platform. <span className="text-[#9ff63a]">Less Stress.</span>
               </h1>
 
               {/* Supporting Copy */}
@@ -159,7 +159,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 className="dsp-hero-enter text-[15px] sm:text-[17px] text-[#bfd2c5] leading-[1.6] max-w-[515px] mb-8"
                 style={{ animationDelay: '220ms' }}
               >
-                The advertising growth platform built for Africa. Plan campaigns, reach verified digital inventory, manage leads and measure business results in one connected workspace.
+                For freelancers, virtual assistants, agencies and growing businesses: manage clients and projects, automate repetitive work, use AI to move faster, and plan and manage media buying — all from one connected platform.
               </p>
 
               {/* Hero CTAs */}
