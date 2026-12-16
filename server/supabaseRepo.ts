@@ -4,6 +4,7 @@ import {
   CLIENT_MODULES,
   DEFAULT_PLATFORM_SETTINGS,
   ROLE_PERMISSIONS,
+  resolveRolePermissions,
 } from './dataStore.ts';
 import { resolveOrchestratorTextModelConfig } from './openaiConfig.ts';
 import type {
@@ -396,6 +397,15 @@ async function isOrgStaffDeactivated(
   return false;
 }
 
+const ORG_ADMIN_EQUIVALENT_ROLES = new Set([
+  'org_owner',
+  'org_admin',
+  'client_owner',
+  'client_admin',
+  'agency_owner',
+  'agency_admin',
+]);
+
 export async function canUserAccessOrganizationDb(
   supabase: SupabaseClient,
   user: UserProfile,
@@ -403,11 +413,15 @@ export async function canUserAccessOrganizationDb(
   isPlatformAdmin: boolean
 ): Promise<boolean> {
   if (!isUuid(orgId)) return false;
-  const { data: targetOrg } = await supabase
+  const { data: targetOrg, error: orgErr } = await supabase
     .from('organizations')
-    .select('status,settings,owner_user_id,organization_type')
+    .select('status,settings,owner_user_id,organization_type,deleted_at')
     .eq('id', orgId)
     .maybeSingle();
+  if (orgErr) return false;
+  if (targetOrg && (targetOrg.deleted_at || targetOrg.status === 'archived')) {
+    return false;
+  }
   const orgSettings = targetOrg?.settings && typeof targetOrg.settings === 'object'
     ? targetOrg.settings as Record<string, unknown>
     : {};
@@ -429,6 +443,7 @@ export async function canUserAccessOrganizationDb(
       .eq('client_organization_id', orgId).eq('staff_user_id', user.id)
       .eq('status', 'active').maybeSingle(),
   ]);
+  if (memRes.error) return false;
   return isPlatformAdmin ? Boolean(memRes.data) : Boolean(memRes.data || staffRes.data);
 }
 
@@ -444,13 +459,15 @@ export async function getUserPermissionsForOrgDb(
     return [];
   }
 
-  const { data: mem } = await supabase
+  const { data: mem, error: memErr } = await supabase
     .from('organization_members')
     .select('role_id, organization_roles(role_key)')
     .eq('organization_id', orgId)
     .eq('user_id', user.id)
     .eq('membership_status', 'active')
     .maybeSingle();
+
+  if (memErr) return [];
 
   if (mem) {
     const roleId = mem.role_id;
@@ -459,10 +476,22 @@ export async function getUserPermissionsForOrgDb(
       .from('organization_permissions')
       .select('permission_key')
       .eq('role_id', roleId);
-    if (permRows && permRows.length > 0) return permRows.map((p) => p.permission_key);
-    if (roleKeyRaw === 'org_owner' || roleKeyRaw === 'org_admin') return ROLE_PERMISSIONS.client_owner;
-    if (roleKeyRaw && roleKeyRaw in ROLE_PERMISSIONS) return ROLE_PERMISSIONS[roleKeyRaw as PlatformRoleKey];
-    return ROLE_PERMISSIONS.client_owner;
+
+    const dbPerms = (permRows || [])
+      .map((p) => String(p.permission_key || '').trim())
+      .filter(Boolean);
+
+    if (dbPerms.length > 0) {
+      // Pre-existing organizations may have stale organization_permissions rows seeded
+      // before newer capability keys (e.g. integrations.write, staff.manage) existed.
+      // Preserve explicit admin/owner capabilities without elevating restricted roles.
+      if (roleKeyRaw && ORG_ADMIN_EQUIVALENT_ROLES.has(roleKeyRaw)) {
+        return Array.from(new Set([...dbPerms, ...resolveRolePermissions(roleKeyRaw)]));
+      }
+      return dbPerms;
+    }
+
+    return resolveRolePermissions(roleKeyRaw);
   }
 
   if (isPlatformAdmin) return [];
@@ -586,6 +615,32 @@ export async function ensureClientWorkspaceOnSignupDb(
       membership_status: 'active',
       is_primary_owner: true,
     });
+  }
+
+  // Ensure the workspace owner is immediately represented in staff_profiles for BI / OKR assignment
+  try {
+    const cleanEmail = authUser.email.trim().toLowerCase();
+    const parts = (authUser.fullName || cleanEmail.split('@')[0] || 'Workspace Owner').trim().split(/\s+/);
+    const firstName = parts[0] || 'Workspace';
+    const lastName = parts.slice(1).join(' ') || 'Owner';
+    const baseUsername = cleanEmail.split('@')[0].replace(/[^a-z0-9._-]+/gi, '').toLowerCase().slice(0, 48) || 'owner';
+    await supabase.from('staff_profiles').insert({
+      organization_id: orgRow.id,
+      auth_user_id: authUser.id,
+      first_name: firstName,
+      last_name: lastName,
+      username: baseUsername,
+      email: cleanEmail,
+      department: 'Executive',
+      job_title: 'Workspace Owner',
+      employment_status: 'active',
+      role_key: 'client_owner',
+      invite_status: 'active',
+      password_setup_required: false,
+      created_by: authUser.id,
+    });
+  } catch {
+    // Non-blocking if staff_profiles migration is pending
   }
 
   // Activate default free trial if eligible
@@ -1635,35 +1690,42 @@ export async function resolveOrgRoleId(
   roleKey: string
 ): Promise<string | null> {
   const mappedKey = mapRoleKeyToTemplateKey(roleKey);
-  const { data: exact } = await supabase
-    .from('organization_roles')
-    .select('id')
-    .eq('organization_id', orgId)
-    .eq('role_key', mappedKey)
-    .maybeSingle();
-  if (exact) return exact.id;
+  const candidateKeys = mappedKey === roleKey ? [mappedKey] : [roleKey, mappedKey];
 
-  const { data: anyRole } = await supabase
-    .from('organization_roles')
-    .select('id')
-    .eq('organization_id', orgId)
-    .limit(1)
-    .maybeSingle();
-  if (anyRole) return anyRole.id;
+  for (const key of candidateKeys) {
+    const { data: exact } = await supabase
+      .from('organization_roles')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('role_key', key)
+      .maybeSingle();
+    if (exact?.id) return exact.id;
+  }
 
   try {
     await supabase.rpc('seed_default_organization_roles', { target_org_id: orgId });
   } catch {
-    // ignore
+    // ignore if RPC missing in mock
   }
 
-  const { data: seeded } = await supabase
-    .from('organization_roles')
-    .select('id')
-    .eq('organization_id', orgId)
-    .eq('role_key', mappedKey)
-    .maybeSingle();
-  if (seeded) return seeded.id;
+  for (const key of candidateKeys) {
+    const { data: seeded } = await supabase
+      .from('organization_roles')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('role_key', key)
+      .maybeSingle();
+    if (seeded?.id) return seeded.id;
+  }
+
+  const hierarchyLevel =
+    mappedKey === 'org_owner'
+      ? 100
+      : mappedKey === 'org_admin'
+      ? 90
+      : mappedKey === 'org_manager'
+      ? 70
+      : 20;
 
   const { data: created } = await supabase
     .from('organization_roles')
@@ -1673,7 +1735,7 @@ export async function resolveOrgRoleId(
       role_key: mappedKey,
       is_system: true,
       scope: 'organization',
-      hierarchy_level: mappedKey === 'org_owner' ? 100 : 20,
+      hierarchy_level: hierarchyLevel,
     })
     .select('id')
     .maybeSingle();

@@ -1,14 +1,39 @@
-import React, { useState } from 'react';
-import { UserPlus, KeyRound, UserCheck, UserX, Target, Link2, Copy, RotateCcw, Ban, Check } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  UserPlus,
+  KeyRound,
+  UserCheck,
+  UserX,
+  Target,
+  Link2,
+  Copy,
+  RotateCcw,
+  Ban,
+  Check,
+  RefreshCw,
+  AlertCircle,
+} from 'lucide-react';
 import { apiRequest } from '../../services/apiClient';
 import type { StaffAccessInvitationSummary, StaffProfileRecord } from '../../types/dspSmart';
 import { ModalShell, StatusLabel } from '../../components/ui/DataPrimitives';
+
+interface StaffReconcileCandidate {
+  kind: 'link_existing_staff' | 'create_from_member';
+  userId: string;
+  staffId?: string;
+  email: string;
+  fullName: string;
+  orgRoleKey: string;
+  mappedStaffRoleKey: string;
+}
 
 interface StaffManagementTabProps {
   orgId: string;
   staff: StaffProfileRecord[];
   goals: Array<{ id: string; title: string }>;
   canManageStaff: boolean;
+  summaryLoading?: boolean;
+  summaryError?: string | null;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -18,9 +43,18 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   staff,
   goals,
   canManageStaff,
+  summaryLoading = false,
+  summaryError = null,
   onRefresh,
   onNotify,
 }) => {
+  const [directStaff, setDirectStaff] = useState<StaffProfileRecord[] | null>(null);
+  const [staffLoading, setStaffLoading] = useState(false);
+  const [staffLoadError, setStaffLoadError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'invited' | 'deactivated'>('all');
+  const [candidates, setCandidates] = useState<StaffReconcileCandidate[]>([]);
+  const [reconciling, setReconciling] = useState(false);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [assignTarget, setAssignTarget] = useState<StaffProfileRecord | null>(null);
   const [assignGoalId, setAssignGoalId] = useState(goals[0]?.id || '');
@@ -33,6 +67,94 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+
+  const loadDirectory = useCallback(async () => {
+    if (!orgId) return;
+    setStaffLoading(true);
+    setStaffLoadError(null);
+    try {
+      const [rows, candidateRes] = await Promise.all([
+        apiRequest<StaffProfileRecord[]>('/api/bi/staff', {
+          headers: { 'X-Organization-Id': orgId },
+        }),
+        canManageStaff
+          ? apiRequest<{ candidates: StaffReconcileCandidate[] }>(
+              '/api/bi/staff/reconcile/candidates',
+              { headers: { 'X-Organization-Id': orgId } }
+            ).catch(() => ({ candidates: [] }))
+          : Promise.resolve({ candidates: [] }),
+      ]);
+      setDirectStaff(Array.isArray(rows) ? rows : []);
+      setCandidates(Array.isArray(candidateRes?.candidates) ? candidateRes.candidates : []);
+    } catch (err: any) {
+      setStaffLoadError(err?.message || 'Unable to load workspace staff directory.');
+    } finally {
+      setStaffLoading(false);
+    }
+  }, [orgId, canManageStaff]);
+
+  useEffect(() => {
+    setDirectStaff(null);
+    setCandidates([]);
+    void loadDirectory();
+  }, [loadDirectory]);
+
+  const effectiveStaff = directStaff !== null ? directStaff : staff;
+
+  const statusCounts = useMemo(() => {
+    const counts = { all: effectiveStaff.length, active: 0, invited: 0, deactivated: 0 };
+    for (const s of effectiveStaff) {
+      if (s.employmentStatus === 'deactivated') counts.deactivated += 1;
+      else if (s.employmentStatus === 'invited') counts.invited += 1;
+      else counts.active += 1;
+    }
+    return counts;
+  }, [effectiveStaff]);
+
+  const visibleStaff = useMemo(() => {
+    if (statusFilter === 'all') return effectiveStaff;
+    if (statusFilter === 'deactivated') {
+      return effectiveStaff.filter((s) => s.employmentStatus === 'deactivated');
+    }
+    if (statusFilter === 'invited') {
+      return effectiveStaff.filter((s) => s.employmentStatus === 'invited');
+    }
+    return effectiveStaff.filter(
+      (s) => s.employmentStatus !== 'deactivated' && s.employmentStatus !== 'invited'
+    );
+  }, [effectiveStaff, statusFilter]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([loadDirectory(), onRefresh()]);
+  }, [loadDirectory, onRefresh]);
+
+  const handleReconcileStaff = async () => {
+    if (!canManageStaff) return;
+    setReconciling(true);
+    setStaffLoadError(null);
+    try {
+      const res = await apiRequest<{
+        linkedCount: number;
+        createdCount: number;
+        totalReconciled: number;
+        staff: StaffProfileRecord[];
+      }>('/api/bi/staff/reconcile', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({ organizationId: orgId }),
+      });
+      setDirectStaff(Array.isArray(res.staff) ? res.staff : []);
+      setCandidates([]);
+      await onRefresh();
+      onNotify(
+        `Staff directory synchronized: linked ${res.linkedCount}, enrolled ${res.createdCount} active workspace user(s).`
+      );
+    } catch (err: any) {
+      setStaffLoadError(err?.message || 'Unable to synchronize workspace staff members.');
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   const [form, setForm] = useState({
     firstName: '',
@@ -78,7 +200,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
         dailySuccessThreshold: 85,
         initialPassword: '',
       });
-      await onRefresh();
+      await refreshAll();
       onNotify('Staff member created and provisioned securely.');
     } catch (err: any) {
       setError(err?.message || 'Could not create staff account.');
@@ -95,7 +217,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
         headers: { 'X-Organization-Id': orgId },
         body: JSON.stringify({ organizationId: orgId, employmentStatus: nextStatus }),
       });
-      await onRefresh();
+      await refreshAll();
       onNotify(
         nextStatus === 'deactivated'
           ? `${member.fullName} deactivated.`
@@ -225,35 +347,123 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
     }
   };
 
+  const displayError = staffLoadError || summaryError;
+  const isLoading = (staffLoading || summaryLoading) && directStaff === null;
+
   return (
     <div className="space-y-4">
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-sm font-bold text-[#15221b]">
-              Workspace Staff & Execution Roles ({staff.length})
+              Workspace Staff & Execution Roles ({statusCounts.active} Active · {effectiveStaff.length} Total)
             </h2>
             <p className="text-[11px] text-[#718078] mt-0.5">
               Staff accounts are provisioned through Supabase Auth inside this tenant only. Passwords are never stored in application tables.
             </p>
           </div>
-          {canManageStaff && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
-              className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-3.5 py-2 text-xs font-bold cursor-pointer"
+              onClick={() => void refreshAll()}
+              disabled={staffLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfe7e1] bg-white hover:bg-[#f7faf8] text-[#33453a] px-3 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
             >
-              <UserPlus className="inline w-3.5 h-3.5 mr-1.5" />
-              Add staff member
+              <RefreshCw className={`w-3.5 h-3.5 ${staffLoading ? 'animate-spin' : ''}`} />
+              Refresh
             </button>
-          )}
+            {canManageStaff && (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-3.5 py-2 text-xs font-bold cursor-pointer"
+              >
+                <UserPlus className="inline w-3.5 h-3.5 mr-1.5" />
+                Add staff member
+              </button>
+            )}
+          </div>
         </div>
 
-        {staff.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[#dfe7e1] p-6 text-center text-xs text-[#718078]">
-            No staff profiles added yet in this workspace.
+        <div className="flex flex-wrap items-center gap-1.5 mb-4">
+          {(
+            [
+              { id: 'all', label: `All (${statusCounts.all})` },
+              { id: 'active', label: `Active (${statusCounts.active})` },
+              { id: 'invited', label: `Invited (${statusCounts.invited})` },
+              { id: 'deactivated', label: `Deactivated (${statusCounts.deactivated})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold cursor-pointer ${
+                statusFilter === tab.id
+                  ? 'bg-[#10251a] text-white'
+                  : 'bg-[#f7faf8] text-[#52635a] border border-[#e6ece8] hover:bg-[#eef5f0]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {canManageStaff && candidates.length > 0 && (
+          <div className="mb-4 rounded-xl border border-[#dcebe1] bg-[#f5faf6] p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-[#15221b]">
+              <div className="font-bold">
+                {candidates.length} active workspace {candidates.length === 1 ? 'member' : 'members'} from Supabase Auth not yet listed in Active Staff
+              </div>
+              <p className="text-[11px] text-[#52635a] mt-0.5">
+                {candidates
+                  .slice(0, 3)
+                  .map((c) => c.email)
+                  .join(', ')}
+                {candidates.length > 3 ? ` +${candidates.length - 3} more` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={reconciling}
+              onClick={() => void handleReconcileStaff()}
+              className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-3.5 py-2 text-xs font-bold disabled:opacity-50 cursor-pointer"
+            >
+              {reconciling ? 'Synchronizing…' : 'Sync active workspace members'}
+            </button>
           </div>
-        ) : (
+        )}
+
+        {displayError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-3 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 text-xs text-[#a13636]">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{displayError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              className="text-xs font-bold text-[#16834b] hover:underline cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="rounded-lg border border-[#eef2ef] p-6 text-center text-xs text-[#718078]">
+            Loading workspace staff directory…
+          </div>
+        ) : visibleStaff.length === 0 && !displayError ? (
+          <div className="rounded-lg border border-dashed border-[#dfe7e1] p-6 text-center text-xs text-[#718078]">
+            {effectiveStaff.length === 0
+              ? 'No staff profiles added yet in this workspace.'
+              : `No ${statusFilter} staff profiles in this workspace.`}
+          </div>
+        ) : visibleStaff.length === 0 ? null : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -267,7 +477,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eef2ef]">
-                {staff.map((m) => (
+                {visibleStaff.map((m) => (
                   <tr key={m.id}>
                     <td className="py-3 pr-3">
                       <div className="font-bold text-[#15221b]">{m.fullName}</div>

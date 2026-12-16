@@ -81,6 +81,8 @@ export const BusinessIntelligenceModule: React.FC = () => {
   const [activeTab, setActiveTab] = useState<BiTab>('overview');
   const [plannerGoalId, setPlannerGoalId] = useState<string | null>(null);
   const [okrSummary, setOkrSummary] = useState<WorkspaceOkrSummary | null>(null);
+  const [okrLoading, setOkrLoading] = useState(false);
+  const [okrError, setOkrError] = useState<string | null>(null);
 
   const [goals, setGoals] = useState<BusinessGoal[]>([]);
   const [goalsLoading, setGoalsLoading] = useState(false);
@@ -110,12 +112,15 @@ export const BusinessIntelligenceModule: React.FC = () => {
     if (!activeOrgId || activeOrgId === 'all') {
       setGoals([]);
       setOkrSummary(null);
+      setOkrError(null);
       return;
     }
     setGoalsLoading(true);
     setGoalsError(null);
+    setOkrLoading(true);
+    setOkrError(null);
     try {
-      const [goalItems, summary] = await Promise.all([
+      const [goalsRes, summaryRes] = await Promise.allSettled([
         hasPermission('reports.read')
           ? apiRequest<BusinessGoal[]>('/api/business-intelligence/goals', {
               headers: { 'X-Organization-Id': activeOrgId },
@@ -123,14 +128,28 @@ export const BusinessIntelligenceModule: React.FC = () => {
           : Promise.resolve([]),
         apiRequest<WorkspaceOkrSummary>('/api/bi/okr/workspace-summary', {
           headers: { 'X-Organization-Id': activeOrgId },
-        }).catch(() => null),
+        }),
       ]);
-      setGoals(goalItems || []);
-      if (summary) setOkrSummary(summary);
+
+      if (goalsRes.status === 'fulfilled') {
+        setGoals(goalsRes.value || []);
+      } else {
+        setGoalsError(goalsRes.reason?.message || 'Could not load business goals.');
+      }
+
+      if (summaryRes.status === 'fulfilled') {
+        setOkrSummary(summaryRes.value);
+      } else {
+        setOkrSummary(null);
+        setOkrError(
+          summaryRes.reason?.message || 'Could not load workspace execution summary and staff directory.'
+        );
+      }
     } catch (error: any) {
       setGoalsError(error?.message || 'Could not load business goals.');
     } finally {
       setGoalsLoading(false);
+      setOkrLoading(false);
     }
   }, [activeOrgId, hasPermission]);
 
@@ -402,6 +421,22 @@ export const BusinessIntelligenceModule: React.FC = () => {
         </div>
       )}
 
+      {singleOrgSelected && okrError && activeTab !== 'staff' && (
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-[#f2c9c9] bg-[#fff5f5] px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+        >
+          <p className="text-xs text-[#a13636]">{okrError}</p>
+          <button
+            type="button"
+            onClick={() => void loadBiData()}
+            className="text-xs font-bold text-[#16834b] hover:underline cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {singleOrgSelected && activeTab === 'okr_planner' && (
         <OkrPlannerTab
           orgId={activeOrgId}
@@ -424,6 +459,8 @@ export const BusinessIntelligenceModule: React.FC = () => {
           staff={okrSummary?.staff || []}
           goals={goals}
           canManageStaff={canManageStaff}
+          summaryLoading={okrLoading}
+          summaryError={okrError}
           onRefresh={loadBiData}
           onNotify={showToast}
         />

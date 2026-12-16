@@ -60,6 +60,17 @@ function getOrgId(req: any): string {
   ).trim();
 }
 
+function getValidatedOrgId(req: any): { orgId: string; mismatchError?: string } {
+  const headerOrgId = String(req.headers['x-organization-id'] || '').trim();
+  const queryOrgId = String(req.query?.organizationId || '').trim();
+  const bodyOrgId = String(req.body?.organizationId || '').trim();
+  const nonEmpty = [headerOrgId, queryOrgId, bodyOrgId].filter(Boolean);
+  if (new Set(nonEmpty).size > 1) {
+    return { orgId: '', mismatchError: 'Organization header does not match request workspace.' };
+  }
+  return { orgId: nonEmpty[0] || '' };
+}
+
 function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -426,6 +437,404 @@ async function callerHasStrictPermission(
   return userPerms.includes('*') || userPerms.includes(perm);
 }
 
+function mapMembershipRoleToStaffRoleKey(
+  roleKey?: string | null
+): 'client_owner' | 'client_admin' | 'client_manager' | 'client_staff' {
+  const key = String(roleKey || '').toLowerCase();
+  if (key === 'org_owner' || key === 'client_owner' || key === 'agency_owner') {
+    return 'client_owner';
+  }
+  if (key === 'org_admin' || key === 'client_admin' || key === 'agency_admin') {
+    return 'client_admin';
+  }
+  if (key === 'org_manager' || key === 'client_manager' || key === 'team_lead') {
+    return 'client_manager';
+  }
+  return 'client_staff';
+}
+
+function staffJobTitleForRoleKey(roleKey: string): string {
+  if (roleKey === 'client_owner') return 'Workspace Owner';
+  if (roleKey === 'client_admin') return 'Workspace Admin';
+  if (roleKey === 'client_manager') return 'Manager';
+  return 'Team Member';
+}
+
+function splitFullNameParts(fullName: string, email: string): { firstName: string; lastName: string } {
+  const cleanName = String(fullName || '').trim();
+  if (cleanName) {
+    const parts = cleanName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+    }
+    return { firstName: parts[0], lastName: 'Member' };
+  }
+  const local = String(email || '').split('@')[0] || 'team';
+  const emailParts = local.split(/[._-]+/).filter(Boolean);
+  const first = emailParts[0]
+    ? emailParts[0].charAt(0).toUpperCase() + emailParts[0].slice(1)
+    : 'Team';
+  const last = emailParts[1]
+    ? emailParts[1].charAt(0).toUpperCase() + emailParts[1].slice(1)
+    : 'Member';
+  return { firstName: first, lastName: last };
+}
+
+function generateUniqueOrgUsername(
+  firstName: string,
+  lastName: string,
+  email: string,
+  usedUsernames: Set<string>
+): string {
+  const emailLocal = String(email || '').split('@')[0] || '';
+  const rawBase =
+    `${firstName}.${lastName}`.toLowerCase().replace(/[^a-z0-9._-]+/g, '') ||
+    emailLocal.toLowerCase().replace(/[^a-z0-9._-]+/g, '') ||
+    'staff.member';
+  const base = rawBase.length >= 2 ? rawBase.slice(0, 56) : `u.${rawBase}`.slice(0, 56);
+  if (!usedUsernames.has(base)) {
+    usedUsernames.add(base);
+    return base;
+  }
+  for (let i = 2; i <= 999; i += 1) {
+    const candidate = `${base.slice(0, 52)}.${i}`;
+    if (!usedUsernames.has(candidate)) {
+      usedUsernames.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `${base.slice(0, 48)}.${crypto.randomBytes(2).toString('hex')}`;
+  usedUsernames.add(fallback);
+  return fallback;
+}
+
+async function findAuthUserByEmail(
+  authAdmin: SupabaseClient | null | undefined,
+  email: string
+): Promise<any | null> {
+  if (!authAdmin?.auth?.admin || typeof authAdmin.auth.admin.listUsers !== 'function') {
+    return null;
+  }
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+
+  const perPage = 200;
+  for (let page = 1; page <= 25; page += 1) {
+    const listed = await authAdmin.auth.admin.listUsers({ page, perPage });
+    const users = listed?.data?.users || [];
+    const matched = users.find(
+      (u: any) => String(u?.email || '').trim().toLowerCase() === cleanEmail
+    );
+    if (matched?.id) return matched;
+    if (users.length < perPage) break;
+  }
+  return null;
+}
+
+async function lookupUserProfilesByIds(
+  db: SupabaseClient,
+  ids: string[]
+): Promise<{
+  map: Map<string, { id: string; email: string; full_name?: string; status?: string }>;
+  error: any | null;
+}> {
+  const map = new Map<string, { id: string; email: string; full_name?: string; status?: string }>();
+  const uniqueIds = Array.from(new Set(ids.filter((id) => isUuid(id))));
+  if (uniqueIds.length === 0) return { map, error: null };
+
+  const baseQuery = db.from('user_profiles').select('id, email, full_name, status') as any;
+  if (typeof baseQuery.in === 'function') {
+    const { data, error } = await baseQuery.in('id', uniqueIds);
+    if (error) return { map, error };
+    for (const row of data || []) {
+      if (row?.id) map.set(row.id, row);
+    }
+    return { map, error: null };
+  }
+
+  for (const uid of uniqueIds) {
+    const { data, error } = await db
+      .from('user_profiles')
+      .select('id, email, full_name, status')
+      .eq('id', uid)
+      .maybeSingle();
+    if (error) return { map, error };
+    if (data?.id) map.set(data.id, data);
+  }
+  return { map, error: null };
+}
+
+/**
+ * Safely reconciles unlinked staff_profiles rows (`auth_user_id IS NULL`) within ONE
+ * organization when a verified active membership in `organization_members` or an
+ * accepted `staff_access_invitations` row exists for the same email in that same org.
+ * Never activates deactivated rows and never guesses across tenants.
+ */
+async function reconcileLinkedOrgStaffProfiles(
+  db: SupabaseClient,
+  orgId: string
+): Promise<{ linkedCount: number; error: any | null }> {
+  const { data: staffRows, error: staffErr } = await db
+    .from('staff_profiles')
+    .select('id, organization_id, auth_user_id, email, employment_status, invite_status')
+    .eq('organization_id', orgId);
+
+  if (staffErr) {
+    return { linkedCount: 0, error: staffErr };
+  }
+
+  const rows = staffRows || [];
+  const unlinkedRows = rows.filter(
+    (row: any) =>
+      !row.auth_user_id &&
+      row.employment_status !== 'deactivated' &&
+      row.invite_status !== 'deactivated'
+  );
+  if (unlinkedRows.length === 0) {
+    return { linkedCount: 0, error: null };
+  }
+
+  const linkedUserIdsInOrg = new Set<string>(
+    rows.map((r: any) => String(r.auth_user_id || '').trim()).filter(Boolean)
+  );
+
+  const [memRes, invRes] = await Promise.all([
+    db
+      .from('organization_members')
+      .select('id, user_id, membership_status')
+      .eq('organization_id', orgId),
+    db
+      .from('staff_access_invitations')
+      .select('id, staff_id, email, status, accepted_user_id')
+      .eq('organization_id', orgId),
+  ]);
+
+  const activeMembers = (memRes.data || []).filter(
+    (m: any) => m?.membership_status === 'active' && isUuid(m?.user_id)
+  );
+  const activeMemberIds = activeMembers.map((m: any) => String(m.user_id));
+
+  const activeEmailToUserId = new Map<string, string>();
+  if (activeMemberIds.length > 0) {
+    const { map: profilesMap } = await lookupUserProfilesByIds(db, activeMemberIds);
+    for (const member of activeMembers) {
+      const uid = String(member.user_id);
+      const profile = profilesMap.get(uid);
+      const cleanEmail = String(profile?.email || '').trim().toLowerCase();
+      if (cleanEmail && !activeEmailToUserId.has(cleanEmail)) {
+        activeEmailToUserId.set(cleanEmail, uid);
+      }
+    }
+  }
+
+  const acceptedStaffToUserId = new Map<string, string>();
+  for (const inv of invRes.data || []) {
+    if (inv?.status === 'accepted' && isUuid(inv?.staff_id) && isUuid(inv?.accepted_user_id)) {
+      acceptedStaffToUserId.set(String(inv.staff_id), String(inv.accepted_user_id));
+    }
+  }
+
+  let linkedCount = 0;
+  for (const row of unlinkedRows) {
+    const cleanEmail = String(row.email || '').trim().toLowerCase();
+    const candidateUserId =
+      (cleanEmail ? activeEmailToUserId.get(cleanEmail) : undefined) ||
+      acceptedStaffToUserId.get(String(row.id));
+    if (!candidateUserId || linkedUserIdsInOrg.has(candidateUserId)) {
+      continue;
+    }
+
+    const patch: Record<string, any> = {
+      auth_user_id: candidateUserId,
+      invite_status: 'active',
+      password_setup_required: false,
+    };
+    if (!row.employment_status || row.employment_status === 'invited') {
+      patch.employment_status = 'active';
+    }
+
+    const { error: updateErr } = await db
+      .from('staff_profiles')
+      .update(patch)
+      .eq('id', row.id)
+      .eq('organization_id', orgId);
+
+    if (!updateErr) {
+      linkedUserIdsInOrg.add(candidateUserId);
+      linkedCount += 1;
+    }
+  }
+
+  return { linkedCount, error: null };
+}
+
+interface StaffReconcileCandidate {
+  kind: 'link_existing_staff' | 'create_from_member';
+  userId: string;
+  staffId?: string;
+  email: string;
+  fullName: string;
+  orgRoleKey: string;
+  mappedStaffRoleKey: 'client_owner' | 'client_admin' | 'client_manager' | 'client_staff';
+}
+
+async function computeOrgStaffReconciliationCandidates(
+  db: SupabaseClient,
+  orgId: string,
+  authAdmin?: SupabaseClient | null
+): Promise<{
+  candidates: StaffReconcileCandidate[];
+  unlinkedStaffCount: number;
+  missingMemberCount: number;
+  error: string | null;
+}> {
+  const [staffRes, memRes, rolesRes, invRes] = await Promise.all([
+    db.from('staff_profiles').select('*').eq('organization_id', orgId),
+    db
+      .from('organization_members')
+      .select('id, user_id, role_id, membership_status')
+      .eq('organization_id', orgId),
+    db.from('organization_roles').select('id, role_key').eq('organization_id', orgId),
+    db
+      .from('staff_access_invitations')
+      .select('id, staff_id, email, status, accepted_user_id')
+      .eq('organization_id', orgId),
+  ]);
+
+  const queryErr = staffRes.error || memRes.error;
+  if (queryErr) {
+    return {
+      candidates: [],
+      unlinkedStaffCount: 0,
+      missingMemberCount: 0,
+      error: queryErr.message || 'Unable to inspect workspace members and staff.',
+    };
+  }
+
+  const staffRows = staffRes.data || [];
+  const roleKeyById = new Map<string, string>();
+  for (const r of rolesRes.data || []) {
+    if (r?.id) roleKeyById.set(String(r.id), String(r.role_key || 'client_staff'));
+  }
+
+  const activeMembers = (memRes.data || []).filter(
+    (m: any) => m?.membership_status === 'active' && isUuid(m?.user_id)
+  );
+  const memberUserIds = activeMembers.map((m: any) => String(m.user_id));
+  const { map: profilesMap, error: profileErr } = await lookupUserProfilesByIds(db, memberUserIds);
+  if (profileErr) {
+    return {
+      candidates: [],
+      unlinkedStaffCount: 0,
+      missingMemberCount: 0,
+      error: profileErr.message || 'Unable to inspect member profiles.',
+    };
+  }
+
+  const memberMetaByUserId = new Map<
+    string,
+    { email: string; fullName: string; orgRoleKey: string }
+  >();
+  const emailToMemberUserId = new Map<string, string>();
+
+  for (const m of activeMembers) {
+    const uid = String(m.user_id);
+    let profile = profilesMap.get(uid);
+    let email = String(profile?.email || '').trim().toLowerCase();
+    let fullName = String(profile?.full_name || '').trim();
+
+    if ((!email || !fullName) && authAdmin?.auth?.admin && typeof authAdmin.auth.admin.getUserById === 'function') {
+      try {
+        const authRes = await authAdmin.auth.admin.getUserById(uid);
+        const authUser = authRes?.data?.user;
+        if (authUser) {
+          if (!email) email = String(authUser.email || '').trim().toLowerCase();
+          if (!fullName) {
+            fullName = String(authUser.user_metadata?.full_name || authUser.user_metadata?.name || '').trim();
+          }
+        }
+      } catch {
+        // non-fatal auth metadata lookup fallback
+      }
+    }
+
+    const orgRoleKey = roleKeyById.get(String(m.role_id || '')) || 'client_staff';
+    memberMetaByUserId.set(uid, { email, fullName, orgRoleKey });
+    if (email && !emailToMemberUserId.has(email)) {
+      emailToMemberUserId.set(email, uid);
+    }
+  }
+
+  const linkedAuthIds = new Set<string>(
+    staffRows.map((s: any) => String(s.auth_user_id || '').trim()).filter(Boolean)
+  );
+  const staffByEmail = new Map<string, any>();
+  for (const s of staffRows) {
+    const cleanEmail = String(s.email || '').trim().toLowerCase();
+    if (cleanEmail && !staffByEmail.has(cleanEmail)) {
+      staffByEmail.set(cleanEmail, s);
+    }
+  }
+
+  const acceptedStaffToUserId = new Map<string, string>();
+  for (const inv of invRes.data || []) {
+    if (inv?.status === 'accepted' && isUuid(inv?.staff_id) && isUuid(inv?.accepted_user_id)) {
+      acceptedStaffToUserId.set(String(inv.staff_id), String(inv.accepted_user_id));
+    }
+  }
+
+  const candidates: StaffReconcileCandidate[] = [];
+  let unlinkedStaffCount = 0;
+  let missingMemberCount = 0;
+  const scheduledUserIds = new Set<string>();
+
+  for (const s of staffRows) {
+    if (s.auth_user_id || s.employment_status === 'deactivated' || s.invite_status === 'deactivated') {
+      continue;
+    }
+    const cleanEmail = String(s.email || '').trim().toLowerCase();
+    const matchedUid =
+      (cleanEmail ? emailToMemberUserId.get(cleanEmail) : undefined) ||
+      acceptedStaffToUserId.get(String(s.id));
+    if (matchedUid && !linkedAuthIds.has(matchedUid) && !scheduledUserIds.has(matchedUid)) {
+      const meta = memberMetaByUserId.get(matchedUid);
+      const orgRoleKey = meta?.orgRoleKey || String(s.role_key || 'client_staff');
+      candidates.push({
+        kind: 'link_existing_staff',
+        userId: matchedUid,
+        staffId: s.id,
+        email: cleanEmail || meta?.email || '',
+        fullName: `${s.first_name || ''} ${s.last_name || ''}`.trim() || meta?.fullName || cleanEmail,
+        orgRoleKey,
+        mappedStaffRoleKey: mapMembershipRoleToStaffRoleKey(orgRoleKey),
+      });
+      scheduledUserIds.add(matchedUid);
+      unlinkedStaffCount += 1;
+    }
+  }
+
+  for (const m of activeMembers) {
+    const uid = String(m.user_id);
+    if (linkedAuthIds.has(uid) || scheduledUserIds.has(uid)) continue;
+    const meta = memberMetaByUserId.get(uid);
+    if (!meta?.email) continue;
+    if (staffByEmail.has(meta.email)) continue;
+
+    candidates.push({
+      kind: 'create_from_member',
+      userId: uid,
+      email: meta.email,
+      fullName: meta.fullName || meta.email,
+      orgRoleKey: meta.orgRoleKey,
+      mappedStaffRoleKey: mapMembershipRoleToStaffRoleKey(meta.orgRoleKey),
+    });
+    scheduledUserIds.add(uid);
+    missingMemberCount += 1;
+  }
+
+  return { candidates, unlinkedStaffCount, missingMemberCount, error: null };
+}
+
 export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
   const { requireAuth, assertOrgAccess, textClient } = options;
 
@@ -442,7 +851,8 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
     try {
       const db = getDb(req);
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
-      const orgId = getOrgId(req);
+      const { orgId, mismatchError } = getValidatedOrgId(req);
+      if (mismatchError) return res.status(400).json({ error: mismatchError });
       if (!orgId || orgId === 'all' || !isUuid(orgId)) {
         return res.status(400).json({ error: 'Select a specific workspace.' });
       }
@@ -464,12 +874,23 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         'org.manage',
       ]);
 
-      const { data: myStaffRow } = await db
+      if (canViewOrgWide) {
+        await reconcileLinkedOrgStaffProfiles(db, orgId);
+      }
+
+      const { data: myStaffRow, error: myStaffErr } = await db
         .from('staff_profiles')
         .select('*')
         .eq('organization_id', orgId)
         .eq('auth_user_id', req.user.id)
         .maybeSingle();
+
+      if (myStaffErr && isMissingTableError(myStaffErr)) {
+        return res.status(503).json({
+          error: 'OKR and staff performance database tables require migration.',
+          migrationRequired: true,
+        });
+      }
 
       if (myStaffRow?.employment_status === 'deactivated' && !canViewOrgWide) {
         return res
@@ -506,13 +927,27 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           .limit(20),
       ]);
 
-      const missingErr = [goalsRes.error, objRes.error, krRes.error, kpiRes.error, delivRes.error].find(
-        (e) => e && isMissingTableError(e)
-      );
+      const coreErrors = [
+        goalsRes.error,
+        objRes.error,
+        krRes.error,
+        kpiRes.error,
+        delivRes.error,
+        staffRes.error,
+      ].filter(Boolean);
+
+      const missingErr = coreErrors.find((e) => isMissingTableError(e));
       if (missingErr) {
         return res.status(503).json({
           error: 'OKR and staff performance database tables require migration.',
           migrationRequired: true,
+        });
+      }
+      if (coreErrors.length > 0) {
+        return res.status(503).json({
+          error:
+            coreErrors[0]?.message ||
+            'Unable to load workspace execution summary and staff directory.',
         });
       }
 
@@ -1160,7 +1595,8 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
     try {
       const db = getDb(req);
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
-      const orgId = getOrgId(req);
+      const { orgId, mismatchError } = getValidatedOrgId(req);
+      if (mismatchError) return res.status(400).json({ error: mismatchError });
       if (!orgId || !isUuid(orgId)) return res.status(400).json({ error: 'Select a workspace.' });
       if (
         !(await assertOrgAccess(req, res, orgId, [
@@ -1172,13 +1608,188 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       ) {
         return;
       }
+
+      const reconcileRes = await reconcileLinkedOrgStaffProfiles(db, orgId);
+      if (reconcileRes.error) {
+        if (isMissingTableError(reconcileRes.error)) {
+          return res.status(503).json({
+            error: 'Staff performance database tables require migration.',
+            migrationRequired: true,
+          });
+        }
+        return res.status(400).json({ error: reconcileRes.error.message || 'Unable to load staff.' });
+      }
+
       const { data, error } = await db
         .from('staff_profiles')
         .select('*')
         .eq('organization_id', orgId)
         .order('created_at', { ascending: true });
       if (error) return res.status(400).json({ error: error.message });
-      res.json((data || []).map(mapStaffRow));
+
+      const statusFilter = String(req.query?.status || '').trim().toLowerCase();
+      const rows = (data || []).filter((row: any) => {
+        if (!statusFilter || statusFilter === 'all') return true;
+        return String(row.employment_status || '').toLowerCase() === statusFilter;
+      });
+      res.json(rows.map(mapStaffRow));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/bi/staff/reconcile/candidates', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      const authAdmin = getAuthAdmin(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const { orgId, mismatchError } = getValidatedOrgId(req);
+      if (mismatchError) return res.status(400).json({ error: mismatchError });
+      if (!orgId || !isUuid(orgId)) return res.status(400).json({ error: 'Select a workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
+        return;
+      }
+
+      const inspection = await computeOrgStaffReconciliationCandidates(db, orgId, authAdmin);
+      if (inspection.error) {
+        return res.status(400).json({ error: inspection.error });
+      }
+      return res.json({
+        organizationId: orgId,
+        candidates: inspection.candidates,
+        unlinkedStaffCount: inspection.unlinkedStaffCount,
+        missingMemberCount: inspection.missingMemberCount,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/bi/staff/reconcile', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      const authAdmin = getAuthAdmin(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const { orgId, mismatchError } = getValidatedOrgId(req);
+      if (mismatchError) return res.status(400).json({ error: mismatchError });
+      if (!orgId || !isUuid(orgId)) return res.status(400).json({ error: 'Select a workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
+        return;
+      }
+
+      const selectedUserIds = Array.isArray(req.body?.userIds)
+        ? new Set(req.body.userIds.map((v: any) => String(v || '').trim()).filter(isUuid))
+        : null;
+
+      const linkRes = await reconcileLinkedOrgStaffProfiles(db, orgId);
+      if (linkRes.error) {
+        return res.status(400).json({ error: linkRes.error.message || 'Unable to link staff profiles.' });
+      }
+
+      const inspection = await computeOrgStaffReconciliationCandidates(db, orgId, authAdmin);
+      if (inspection.error) {
+        return res.status(400).json({ error: inspection.error });
+      }
+
+      const { data: currentStaff, error: currentStaffErr } = await db
+        .from('staff_profiles')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: true });
+      if (currentStaffErr) {
+        return res.status(400).json({ error: currentStaffErr.message });
+      }
+
+      const existingAuthIds = new Set<string>(
+        (currentStaff || []).map((s: any) => String(s.auth_user_id || '').trim()).filter(Boolean)
+      );
+      const existingEmails = new Set<string>(
+        (currentStaff || [])
+          .map((s: any) => String(s.email || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const usedUsernames = new Set<string>(
+        (currentStaff || [])
+          .map((s: any) => String(s.username || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+
+      let createdCount = 0;
+      for (const candidate of inspection.candidates) {
+        if (candidate.kind !== 'create_from_member') continue;
+        if (selectedUserIds && !selectedUserIds.has(candidate.userId)) continue;
+        const cleanEmail = String(candidate.email || '').trim().toLowerCase();
+        if (!cleanEmail || existingAuthIds.has(candidate.userId) || existingEmails.has(cleanEmail)) {
+          continue;
+        }
+
+        const { firstName, lastName } = splitFullNameParts(candidate.fullName, cleanEmail);
+        const username = generateUniqueOrgUsername(firstName, lastName, cleanEmail, usedUsernames);
+        const initials = `${firstName[0] || ''}${lastName[0] || ''}`.toUpperCase() || 'ST';
+
+        await db.from('user_profiles').upsert(
+          {
+            id: candidate.userId,
+            email: cleanEmail,
+            full_name: `${firstName} ${lastName}`.trim(),
+            avatar_initials: initials,
+            status: 'active',
+          },
+          { onConflict: 'id' }
+        );
+
+        const { error: insertErr } = await db.from('staff_profiles').insert({
+          organization_id: orgId,
+          auth_user_id: candidate.userId,
+          first_name: firstName,
+          last_name: lastName,
+          username,
+          email: cleanEmail,
+          phone: '',
+          department: candidate.mappedStaffRoleKey === 'client_owner' ? 'Executive' : 'Operations',
+          job_title: staffJobTitleForRoleKey(candidate.mappedStaffRoleKey),
+          employment_status: 'active',
+          role_key: candidate.mappedStaffRoleKey,
+          daily_success_threshold: 85,
+          invite_status: 'active',
+          password_setup_required: false,
+          created_by: req.user.id,
+        });
+
+        if (!insertErr) {
+          existingAuthIds.add(candidate.userId);
+          existingEmails.add(cleanEmail);
+          createdCount += 1;
+        }
+      }
+
+      if (linkRes.linkedCount > 0 || createdCount > 0) {
+        await recordAuditLogDb(db, {
+          organizationId: orgId,
+          actorUserId: req.user.id,
+          actorName: req.user.fullName,
+          action: 'STAFF_PROFILES_RECONCILED',
+          entityType: 'staff_profiles',
+          entityId: orgId,
+          details: `Reconciled staff directory for workspace ${orgId}: linked ${linkRes.linkedCount}, enrolled ${createdCount} active workspace member(s).`,
+        });
+      }
+
+      const { data: updatedStaff, error: reloadErr } = await db
+        .from('staff_profiles')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: true });
+      if (reloadErr) {
+        return res.status(400).json({ error: reloadErr.message });
+      }
+
+      return res.json({
+        linkedCount: linkRes.linkedCount,
+        createdCount,
+        totalReconciled: linkRes.linkedCount + createdCount,
+        staff: (updatedStaff || []).map(mapStaffRow),
+      });
     } catch (err) {
       next(err);
     }
@@ -1189,7 +1800,8 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       const db = getDb(req);
       const authAdmin = getAuthAdmin(req);
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
-      const orgId = getOrgId(req);
+      const { orgId, mismatchError } = getValidatedOrgId(req);
+      if (mismatchError) return res.status(400).json({ error: mismatchError });
       if (!orgId || !isUuid(orgId)) return res.status(400).json({ error: 'Select a workspace.' });
       if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
         return;
@@ -1285,29 +1897,26 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       let freshlyCreatedAuthUserId: string | null = null;
       let inviteStatus: StaffProfileRecord['inviteStatus'] = 'pending';
 
-      const { data: existingProfile, error: profileLookupErr } = await db
-        .from('user_profiles')
-        .select('id, email')
-        .eq('email', email)
-        .maybeSingle();
+      let existingProfile: any = null;
+      const profileQuery = db.from('user_profiles').select('id, email') as any;
+      const { data: exactProfile, error: profileLookupErr } =
+        typeof profileQuery.ilike === 'function'
+          ? await profileQuery.ilike('email', email).maybeSingle()
+          : await profileQuery.eq('email', email).maybeSingle();
       if (profileLookupErr) {
         return res.status(400).json({ error: profileLookupErr.message });
       }
+      existingProfile = exactProfile || null;
 
       if (existingProfile?.id) {
         authUserId = existingProfile.id;
         inviteStatus = 'active';
       } else if (authAdmin?.auth?.admin) {
         const fullName = `${firstName} ${lastName}`.trim();
-        if (typeof authAdmin.auth.admin.listUsers === 'function') {
-          const listed = await authAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
-          const matchedAuthUser = (listed?.data?.users || []).find(
-            (u: any) => String(u.email || '').trim().toLowerCase() === email
-          );
-          if (matchedAuthUser?.id) {
-            authUserId = matchedAuthUser.id;
-            inviteStatus = 'active';
-          }
+        const matchedAuthUser = await findAuthUserByEmail(authAdmin, email);
+        if (matchedAuthUser?.id) {
+          authUserId = matchedAuthUser.id;
+          inviteStatus = 'active';
         }
 
         if (!authUserId) {
@@ -2209,13 +2818,12 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         const byId = await authAdmin.auth.admin.getUserById(authUserId);
         if (!byId.error && byId.data?.user) existingUserObj = byId.data.user;
       }
-      if (!existingUserObj && typeof authAdmin.auth.admin.listUsers === 'function') {
-        const listed = await authAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
-        existingUserObj =
-          (listed?.data?.users || []).find(
-            (u: any) => String(u.email || '').trim().toLowerCase() === targetEmail
-          ) || null;
-        if (existingUserObj?.id) authUserId = existingUserObj.id;
+      if (!existingUserObj) {
+        const matchedUser = await findAuthUserByEmail(authAdmin, targetEmail);
+        if (matchedUser?.id) {
+          existingUserObj = matchedUser;
+          authUserId = matchedUser.id;
+        }
       }
 
       if (existingUserObj?.id) {

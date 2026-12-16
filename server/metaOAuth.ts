@@ -12,7 +12,12 @@ import {
 } from './supabaseRepo.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
-type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string) => Promise<boolean>;
+type OrgAuthorizer = (
+  req: any,
+  res: Response,
+  orgId: string,
+  permission?: string | string[]
+) => Promise<boolean>;
 
 export interface MetaOAuthRateLimitConfig {
   windowMs?: number;

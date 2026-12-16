@@ -641,7 +641,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             userId: m.user_id,
             roleKey: rk,
             roleLabel: m.organization_roles?.name || rk.replace(/_/g, ' '),
-            permissions: resolveRolePermissions(rk),
+            permissions: m.membership_status === 'active' ? resolveRolePermissions(rk) : [],
             status: m.membership_status,
           };
         });
@@ -2794,6 +2794,77 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         if (error) return res.status(400).json({ error: error.message });
 
         await incrementUsageCounterLive(db, orgId, { seats: 1 });
+
+        // Keep Active Staff directory synchronized when an existing Auth/profile user is added directly
+        try {
+          const { data: orgStaffRows } = await db
+            .from('staff_profiles')
+            .select('id, auth_user_id, email, username')
+            .eq('organization_id', orgId);
+
+          const rows = orgStaffRows || [];
+          const hasMatchingStaff = rows.some(
+            (s: any) =>
+              s.auth_user_id === existingProfile.id ||
+              String(s.email || '').trim().toLowerCase() === cleanEmail
+          );
+
+          if (!hasMatchingStaff) {
+            const displayName = String(existingProfile.full_name || fullName || '').trim();
+            const parts = displayName.split(/\s+/).filter(Boolean);
+            const firstName = parts[0] || cleanEmail.split('@')[0] || 'Team';
+            const lastName = parts.slice(1).join(' ') || 'Member';
+            const usedUsernames = new Set(
+              rows.map((s: any) => String(s.username || '').trim().toLowerCase()).filter(Boolean)
+            );
+            const rawBase =
+              `${firstName}.${lastName}`.toLowerCase().replace(/[^a-z0-9._-]+/g, '') || 'staff.member';
+            const base = rawBase.length >= 2 ? rawBase.slice(0, 56) : `u.${rawBase}`.slice(0, 56);
+            let username = base;
+            let suffix = 2;
+            while (usedUsernames.has(username)) {
+              username = `${base.slice(0, 52)}.${suffix}`;
+              suffix += 1;
+            }
+
+            const staffRoleKey =
+              safeRoleKey === 'org_owner' || safeRoleKey === 'client_owner' || safeRoleKey === 'agency_owner'
+                ? 'client_owner'
+                : safeRoleKey === 'org_admin' || safeRoleKey === 'client_admin' || safeRoleKey === 'agency_admin'
+                ? 'client_admin'
+                : safeRoleKey === 'org_manager' || safeRoleKey === 'client_manager' || safeRoleKey === 'team_lead'
+                ? 'client_manager'
+                : 'client_staff';
+
+            await db.from('staff_profiles').insert({
+              organization_id: orgId,
+              auth_user_id: existingProfile.id,
+              first_name: firstName,
+              last_name: lastName,
+              username,
+              email: cleanEmail,
+              phone: '',
+              department: staffRoleKey === 'client_owner' ? 'Executive' : 'Operations',
+              job_title:
+                staffRoleKey === 'client_owner'
+                  ? 'Workspace Owner'
+                  : staffRoleKey === 'client_admin'
+                  ? 'Workspace Admin'
+                  : staffRoleKey === 'client_manager'
+                  ? 'Manager'
+                  : 'Team Member',
+              employment_status: 'active',
+              role_key: staffRoleKey,
+              daily_success_threshold: 85,
+              invite_status: 'active',
+              password_setup_required: false,
+              created_by: req.user!.id,
+            });
+          }
+        } catch {
+          // Non-blocking staff sync
+        }
+
         await recordAuditLogDb(db, {
           organizationId: orgId,
           actorUserId: req.user!.id,

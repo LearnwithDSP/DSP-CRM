@@ -25,6 +25,11 @@ const USER_ORG_ADMIN_STALE_PERMS = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
 const USER_CLIENT_SALESPERSON = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4';
 const USER_CLIENT_VIEWER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5';
 const USER_ORG_B_OWNER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+const USER_INTEGRATIONS_MGR = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6';
+const USER_AGENCY_ADMIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7';
+const USER_MULTI_ORG = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8';
+const USER_SUSPENDED_ADMIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9';
+const USER_DEACTIVATED_STAFF = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa10';
 
 interface MockMemberRecord {
   organization_id: string;
@@ -97,7 +102,87 @@ function createPermissionTestDb() {
         isPlatformSuperAdmin: false,
       },
     ],
+    [
+      USER_INTEGRATIONS_MGR,
+      {
+        id: USER_INTEGRATIONS_MGR,
+        fullName: 'Org A Integrations Manager',
+        email: 'integrations@orga.test',
+        avatarInitials: 'IM',
+        isPlatformSuperAdmin: false,
+      },
+    ],
+    [
+      USER_AGENCY_ADMIN,
+      {
+        id: USER_AGENCY_ADMIN,
+        fullName: 'Org A Agency Admin',
+        email: 'agency-admin@orga.test',
+        avatarInitials: 'AA',
+        isPlatformSuperAdmin: false,
+      },
+    ],
+    [
+      USER_MULTI_ORG,
+      {
+        id: USER_MULTI_ORG,
+        fullName: 'Multi Org User',
+        email: 'multi@example.test',
+        avatarInitials: 'MO',
+        isPlatformSuperAdmin: false,
+      },
+    ],
+    [
+      USER_SUSPENDED_ADMIN,
+      {
+        id: USER_SUSPENDED_ADMIN,
+        fullName: 'Suspended Admin',
+        email: 'suspended@orga.test',
+        avatarInitials: 'SA',
+        isPlatformSuperAdmin: false,
+      },
+    ],
+    [
+      USER_DEACTIVATED_STAFF,
+      {
+        id: USER_DEACTIVATED_STAFF,
+        fullName: 'Deactivated Staff Admin',
+        email: 'deactivated@orga.test',
+        avatarInitials: 'DA',
+        isPlatformSuperAdmin: false,
+      },
+    ],
   ]);
+
+  const organizations = [
+    {
+      id: ORG_A,
+      name: 'Alpha Organization',
+      status: 'active',
+      settings: {},
+      owner_user_id: USER_CLIENT_OWNER,
+      organization_type: 'client',
+      deleted_at: null,
+    },
+    {
+      id: ORG_B,
+      name: 'Beta Organization',
+      status: 'active',
+      settings: {},
+      owner_user_id: USER_ORG_B_OWNER,
+      organization_type: 'client',
+      deleted_at: null,
+    },
+  ];
+
+  const staffProfiles = [
+    {
+      id: 'staff-deactivated-a',
+      organization_id: ORG_A,
+      auth_user_id: USER_DEACTIVATED_STAFF,
+      employment_status: 'deactivated',
+    },
+  ];
 
   const members: MockMemberRecord[] = [
     {
@@ -149,6 +234,54 @@ function createPermissionTestDb() {
       role_key: 'client_owner',
       permissions: [],
     },
+    {
+      organization_id: ORG_A,
+      user_id: USER_INTEGRATIONS_MGR,
+      role_id: 'role-a-integrations-mgr',
+      membership_status: 'active',
+      role_key: 'integrations_manager',
+      permissions: [],
+    },
+    {
+      organization_id: ORG_A,
+      user_id: USER_AGENCY_ADMIN,
+      role_id: 'role-a-agency-admin',
+      membership_status: 'active',
+      role_key: 'agency_admin',
+      permissions: [],
+    },
+    {
+      organization_id: ORG_A,
+      user_id: USER_MULTI_ORG,
+      role_id: 'role-a-multi-owner',
+      membership_status: 'active',
+      role_key: 'org_owner',
+      permissions: [],
+    },
+    {
+      organization_id: ORG_B,
+      user_id: USER_MULTI_ORG,
+      role_id: 'role-b-multi-staff',
+      membership_status: 'active',
+      role_key: 'client_salesperson',
+      permissions: ['crm.read', 'crm.write'],
+    },
+    {
+      organization_id: ORG_A,
+      user_id: USER_SUSPENDED_ADMIN,
+      role_id: 'role-a-suspended',
+      membership_status: 'suspended',
+      role_key: 'client_admin',
+      permissions: [],
+    },
+    {
+      organization_id: ORG_A,
+      user_id: USER_DEACTIVATED_STAFF,
+      role_id: 'role-a-deactivated',
+      membership_status: 'active',
+      role_key: 'client_admin',
+      permissions: [],
+    },
   ];
 
 const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
@@ -170,6 +303,44 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
 
   const supabase: any = {
     from(table: string) {
+      if (table === 'organizations') {
+        const filters: Record<string, any> = {};
+        return {
+          select() {
+            return this;
+          },
+          eq(col: string, val: any) {
+            filters[col] = val;
+            return this;
+          },
+          maybeSingle: async () => {
+            const match = organizations.find((o) =>
+              Object.entries(filters).every(([k, v]) => (o as any)[k] === v)
+            );
+            return { data: match ? { ...match } : null, error: null };
+          },
+        };
+      }
+
+      if (table === 'staff_profiles') {
+        const filters: Record<string, any> = {};
+        return {
+          select() {
+            return this;
+          },
+          eq(col: string, val: any) {
+            filters[col] = val;
+            return this;
+          },
+          maybeSingle: async () => {
+            const match = staffProfiles.find((s) =>
+              Object.entries(filters).every(([k, v]) => (s as any)[k] === v)
+            );
+            return { data: match ? { ...match } : null, error: null };
+          },
+        };
+      }
+
       if (table === 'organization_members') {
         const filters: Record<string, any> = {};
         return {
@@ -291,6 +462,31 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
         };
       }
 
+      if (
+        table === 'provider_oauth_states' ||
+        table === 'email_sender_profiles' ||
+        table === 'whatsapp_phone_mappings'
+      ) {
+        return {
+          select() {
+            return this;
+          },
+          eq() {
+            return this;
+          },
+          order() {
+            return this;
+          },
+          insert: async (payload: any) => {
+            oauthStates.push(payload);
+            return { error: null };
+          },
+          then(resolve: any) {
+            resolve({ data: [], error: null });
+          },
+        };
+      }
+
       throw new Error(`Unexpected table query: ${table}`);
     },
     rpc: async (fn: string, args: Record<string, any>) => {
@@ -393,6 +589,16 @@ function makeIntegrationAuthHarness() {
       recordAuditLog: async () => {},
       fetchImpl: fetchMock,
       rateLimit: { windowMs: 60_000, startMax: 50, callbackMax: 50 },
+    },
+    providerConnections: {
+      serviceDb: supabase,
+      requireAuth,
+      assertOrgAccess,
+      canUserAccessOrg: canUserAccessOrganizationDb,
+      getUserPermissionsForOrg: getUserPermissionsForOrgDb,
+      recordAuditLog: async () => {},
+      fetchImpl: fetchMock,
+      stateSecret: 'integration_test_state_secret_123456',
     },
   });
 
@@ -601,6 +807,100 @@ test('Tenant isolation blocks Org A client_owner/client_admin from Org B integra
       body: JSON.stringify({ accountId: '100200300400' }),
     });
     assert.equal(reverseCrossTenantSelect.status, 403);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test('integrations_manager, agency_admin, multi-org roles, provider connections (Meta Social & WhatsApp), and suspended/deactivated enforcement work securely', async () => {
+  const harness = makeIntegrationAuthHarness();
+  const baseUrl = await harness.start();
+  try {
+    // 1. integrations_manager and agency_admin can start Meta Ads, Meta Social & WhatsApp OAuth
+    for (const userId of [USER_INTEGRATIONS_MGR, USER_AGENCY_ADMIN]) {
+      const adsStart = await fetch(`${baseUrl}/api/integrations/meta/oauth/start?organizationId=${ORG_A}`, {
+        headers: {
+          Authorization: `Bearer test-user-${userId}`,
+          'X-Organization-Id': ORG_A,
+        },
+      });
+      assert.equal(adsStart.status, 200);
+
+      const socialStart = await fetch(
+        `${baseUrl}/api/integrations/meta/meta_social/oauth/start?organizationId=${ORG_A}`,
+        {
+          headers: {
+            Authorization: `Bearer test-user-${userId}`,
+            'X-Organization-Id': ORG_A,
+          },
+        }
+      );
+      assert.equal(socialStart.status, 200);
+
+      const waStart = await fetch(
+        `${baseUrl}/api/integrations/meta/whatsapp/oauth/start?organizationId=${ORG_A}`,
+        {
+          headers: {
+            Authorization: `Bearer test-user-${userId}`,
+            'X-Organization-Id': ORG_A,
+          },
+        }
+      );
+      assert.equal(waStart.status, 200);
+    }
+
+    // 2. Multi-org user: org_owner in Org A (allowed) vs client_salesperson in Org B (denied 403)
+    const multiAllowed = await fetch(
+      `${baseUrl}/api/integrations/meta/meta_social/oauth/start?organizationId=${ORG_A}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_MULTI_ORG}`,
+          'X-Organization-Id': ORG_A,
+        },
+      }
+    );
+    assert.equal(multiAllowed.status, 200);
+
+    const multiDeniedOrgB = await fetch(
+      `${baseUrl}/api/integrations/meta/meta_social/oauth/start?organizationId=${ORG_B}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_MULTI_ORG}`,
+          'X-Organization-Id': ORG_B,
+        },
+      }
+    );
+    assert.equal(multiDeniedOrgB.status, 403);
+
+    // 3. Org header / query mismatch rejected with 400 before Meta OAuth start
+    const mismatchRes = await fetch(
+      `${baseUrl}/api/integrations/meta/meta_social/oauth/start?organizationId=${ORG_B}`,
+      {
+        headers: {
+          Authorization: `Bearer test-user-${USER_CLIENT_OWNER}`,
+          'X-Organization-Id': ORG_A,
+        },
+      }
+    );
+    assert.equal(mismatchRes.status, 400);
+
+    // 4. Suspended membership & deactivated staff profile are denied even if role_key is client_admin
+    for (const blockedUserId of [USER_SUSPENDED_ADMIN, USER_DEACTIVATED_STAFF]) {
+      assert.equal(
+        await canUserAccessOrganizationDb(harness.supabase, harness.users.get(blockedUserId)!, ORG_A, false),
+        false
+      );
+      const blockedRes = await fetch(
+        `${baseUrl}/api/integrations/meta/oauth/start?organizationId=${ORG_A}`,
+        {
+          headers: {
+            Authorization: `Bearer test-user-${blockedUserId}`,
+            'X-Organization-Id': ORG_A,
+          },
+        }
+      );
+      assert.equal(blockedRes.status, 403);
+    }
   } finally {
     await harness.stop();
   }

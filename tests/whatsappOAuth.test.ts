@@ -221,10 +221,11 @@ test('WhatsApp & Meta Social OAuth uses identical canonical redirect_uri, enforc
         req.user = userMap[uid];
         next();
       },
-      assertOrgAccess: async (req: any, res, orgId: string, perm?: string) => {
+      assertOrgAccess: async (req: any, res, orgId: string, perm?: string | string[]) => {
         const u = users.get(req.user?.id);
         const perms = u?.orgs?.[orgId] || [];
-        if (!perms.length || (perm && !perms.includes(perm))) {
+        const required = Array.isArray(perm) ? perm : perm ? [perm] : [];
+        if (!perms.length || (required.length > 0 && !required.some((p) => perms.includes(p)))) {
           res.status(403).json({ error: 'Forbidden' });
           return false;
         }
@@ -253,12 +254,18 @@ test('WhatsApp & Meta Social OAuth uses identical canonical redirect_uri, enforc
     const cfg = JSON.parse(cfgText);
     assert.equal(cfg.redirectUri, 'https://crm.example.com/api/integrations/meta/callback');
 
-    // 2. Permission check: viewer without integrations.write gets 403
+    // 2. Permission check: viewer without integrations.write gets 403 on write routes
     const viewerStart = await fetch(
       `${baseUrl}/api/integrations/meta/whatsapp/oauth/start?organizationId=${ORG_A}`,
       { headers: { 'x-test-user': USER_VIEWER, 'X-Organization-Id': ORG_A } }
     );
     assert.equal(viewerStart.status, 403);
+
+    // Admin can read provider connections
+    const adminList = await fetch(`${baseUrl}/api/provider-connections`, {
+      headers: { 'x-test-user': USER_ADMIN, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(adminList.status, 200);
 
     // 3. Cross-workspace check: Org B rejected for Org A admin
     const crossOrgStart = await fetch(

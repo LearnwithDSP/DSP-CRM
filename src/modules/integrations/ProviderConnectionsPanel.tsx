@@ -56,7 +56,10 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   canManage,
   showToast,
 }) => {
-  const { metaOAuthNotice, dismissMetaOAuthNotice } = useApp();
+  const { metaOAuthNotice, dismissMetaOAuthNotice, hasPermission } = useApp();
+  const canViewConnections =
+    canManage || hasPermission('integrations.read') || hasPermission('integrations.write');
+  const canManageEmailProfile = hasPermission('crm.write');
   const [connections, setConnections] = useState<Connection[]>([]);
   const [configuration, setConfiguration] = useState<{
     metaSocial: boolean;
@@ -87,15 +90,18 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
 
   const load = async () => {
     if (!organizationId || organizationId === 'all') return;
+    if (!canViewConnections && !(area === 'crm' && canManageEmailProfile)) return;
     setLoading(true);
     try {
-      const result = await apiRequest<{
-        connections: Connection[];
-        configuration: typeof configuration;
-      }>('/api/provider-connections', { headers: { 'X-Organization-Id': organizationId } });
-      setConnections((result.connections || []).filter((item) => item.provider_key !== 'resend'));
-      setConfiguration(result.configuration || configuration);
-      if (area === 'crm') {
+      if (canViewConnections) {
+        const result = await apiRequest<{
+          connections: Connection[];
+          configuration: typeof configuration;
+        }>('/api/provider-connections', { headers: { 'X-Organization-Id': organizationId } });
+        setConnections((result.connections || []).filter((item) => item.provider_key !== 'resend'));
+        setConfiguration(result.configuration || configuration);
+      }
+      if (area === 'crm' && canManageEmailProfile) {
         const email = await apiRequest<any>('/api/email/sender-profile', {
           headers: { 'X-Organization-Id': organizationId },
         });
@@ -113,7 +119,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
 
   useEffect(() => {
     void load();
-  }, [organizationId]);
+  }, [organizationId, canViewConnections, canManageEmailProfile]);
 
   const connected = (key: string) =>
     connections.find((item) => item.provider_key === key && item.status === 'connected');

@@ -163,6 +163,17 @@ const TEMPLATE_ROLE_FALLBACKS: Record<string, PlatformRoleKey> = {
   viewer: 'client_viewer',
 };
 
+const INTEGRATION_MANAGER_PERMISSIONS = [
+  'crm.read',
+  'marketing.read',
+  'content.read',
+  'ads.read',
+  'inbox.read',
+  'integrations.read',
+  'integrations.write',
+  'reports.read',
+];
+
 export function resolveRolePermissions(roleKey?: string | null): string[] {
   if (!roleKey) return [...ROLE_PERMISSIONS.client_viewer];
   if (roleKey in ROLE_PERMISSIONS) {
@@ -171,6 +182,9 @@ export function resolveRolePermissions(roleKey?: string | null): string[] {
   const mappedKey = TEMPLATE_ROLE_FALLBACKS[roleKey];
   if (mappedKey) {
     return [...ROLE_PERMISSIONS[mappedKey]];
+  }
+  if (roleKey === 'integrations_manager' || roleKey === 'integration_manager') {
+    return [...INTEGRATION_MANAGER_PERMISSIONS];
   }
   return [...ROLE_PERMISSIONS.client_viewer];
 }

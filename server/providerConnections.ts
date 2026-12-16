@@ -19,7 +19,12 @@ import {
 } from './metaOAuthConfig.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
-type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string) => Promise<boolean>;
+type OrgAuthorizer = (
+  req: any,
+  res: Response,
+  orgId: string,
+  permission?: string | string[]
+) => Promise<boolean>;
 
 export interface ProviderRoutesOptions {
   serviceDb: SupabaseClient | null;
@@ -43,11 +48,35 @@ const META_SOCIAL_REQUIRED_SCOPES = [
   'instagram_content_publish',
 ];
 
+function resolveActiveProviderOrg(req: any): { orgId: string; error?: string } {
+  const header = typeof req.headers?.['x-organization-id'] === 'string'
+    ? req.headers['x-organization-id'].trim()
+    : '';
+  const ctxOrg = typeof req.organizationId === 'string' ? req.organizationId.trim() : '';
+  const query = typeof req.query?.organizationId === 'string' ? req.query.organizationId.trim() : '';
+  const bodyOrg =
+    req.body && typeof req.body === 'object' && typeof req.body.organizationId === 'string'
+      ? req.body.organizationId.trim()
+      : '';
+
+  if (ctxOrg && header && ctxOrg.toLowerCase() !== header.toLowerCase()) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+  const active = ctxOrg || header;
+  if (!active || active === 'all' || !UUID.test(active)) {
+    return { orgId: '', error: 'Select one active workspace.' };
+  }
+  if (query && query.toLowerCase() !== active.toLowerCase()) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+  if (bodyOrg && bodyOrg.toLowerCase() !== active.toLowerCase()) {
+    return { orgId: '', error: 'Workspace context mismatch.' };
+  }
+  return { orgId: active };
+}
+
 function activeOrg(req: Request): string {
-  const header = req.header('x-organization-id') || '';
-  const query = typeof req.query.organizationId === 'string' ? req.query.organizationId : '';
-  if (!header || header === 'all' || !UUID.test(header) || (query && query !== header)) return '';
-  return header;
+  return resolveActiveProviderOrg(req).orgId;
 }
 
 function safeText(value: unknown, max = 500): string {
@@ -507,9 +536,9 @@ export function registerProviderConnectionRoutes(
 
   app.get('/api/provider-connections', requireAuth, async (req: any, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const orgId = activeOrg(req);
-    if (!orgId) return res.status(400).json({ error: 'Select one active workspace.' });
-    if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+    const { orgId, error: orgError } = resolveActiveProviderOrg(req);
+    if (!orgId) return res.status(400).json({ error: orgError || 'Select one active workspace.' });
+    if (!(await assertOrgAccess(req, res, orgId, ['integrations.read', 'integrations.write']))) return;
     if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
     const keys = ['meta_social', 'whatsapp_business', 'resend'];
     const rows = await Promise.all(keys.map((key) => readConnection(serviceDb, orgId, key)));
@@ -600,8 +629,8 @@ export function registerProviderConnectionRoutes(
 
   app.get('/api/provider-connections/meta-config', requireAuth, async (req: any, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const orgId = activeOrg(req);
-    if (!orgId) return res.status(400).json({ error: 'Select one active workspace.' });
+    const { orgId, error: orgError } = resolveActiveProviderOrg(req);
+    if (!orgId) return res.status(400).json({ error: orgError || 'Select one active workspace.' });
     if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
     try {
       const cfg = resolveProviderMetaConfig('whatsapp', { requireSecret: false });
@@ -623,9 +652,11 @@ export function registerProviderConnectionRoutes(
 
   app.get('/api/integrations/meta/:provider/oauth/start', requireAuth, async (req: any, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const orgId = activeOrg(req);
+    const { orgId, error: orgError } = resolveActiveProviderOrg(req);
     const provider = parseProviderSlug(req.params.provider);
-    if (!provider || !orgId) return res.status(400).json({ error: 'Invalid provider or active workspace.' });
+    if (!provider || !orgId) {
+      return res.status(400).json({ error: orgError || 'Invalid provider or active workspace.' });
+    }
     if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
     if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
     if (!req.user?.id || !UUID.test(req.user.id)) {
@@ -792,9 +823,11 @@ export function registerProviderConnectionRoutes(
 
   app.post('/api/integrations/meta/:provider/complete', requireAuth, async (req: any, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const orgId = activeOrg(req);
+    const { orgId, error: orgError } = resolveActiveProviderOrg(req);
     const provider = parseProviderSlug(req.params.provider);
-    if (!provider || !orgId) return res.status(400).json({ error: 'Invalid provider or workspace.' });
+    if (!provider || !orgId) {
+      return res.status(400).json({ error: orgError || 'Invalid provider or workspace.' });
+    }
     if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
     if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
 
