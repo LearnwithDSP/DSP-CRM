@@ -34,7 +34,7 @@ function parseSimpleCsv(raw: string): Record<string, string>[] {
     lastname: 'lastName', surname: 'lastName', familyname: 'lastName', emailaddress: 'email', email: 'email', mail: 'email',
     phone: 'phone', phonenumber: 'phone', mobile: 'phone', mobilenumber: 'phone', telephone: 'phone', whatsapp: 'phone',
     company: 'company', organization: 'company', organisation: 'company', business: 'company', position: 'position', jobtitle: 'position', title: 'position',
-    country: 'country', city: 'city', location: 'city', leadsource: 'leadSource', source: 'leadSource', id: 'id', tags: 'tags', tag: 'tags', segment: 'tags', audience: 'tags', audience segment: 'tags',
+    country: 'country', city: 'city', location: 'city', leadsource: 'leadSource', source: 'leadSource', id: 'id', tags: 'tags', tag: 'tags', segment: 'tags', audience: 'tags' , audiencesegment: 'tags',
   };
   const headers = splitLine(lines[0]).map((h) => {
     const cleaned = h.replace(/^\"|\"$/g, '').trim();
