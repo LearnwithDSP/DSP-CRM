@@ -64,6 +64,7 @@ const DspSmartShell: React.FC = () => {
     toastMessage,
     activeOrganization,
     supabaseRecoveryMode,
+    workspace,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -73,6 +74,24 @@ const DspSmartShell: React.FC = () => {
   const [isStaffInviteRoute, setIsStaffInviteRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/staff-invite')
   );
+
+  const sectionPermissions: Record<string, string[]> = {
+    dashboard: ['reports.read','crm.read','org.manage'], clients: ['org.manage','clients.read'],
+    crm: ['crm.read','crm.write'], engagement: ['marketing.read','marketing.write'],
+    intelligence: ['reports.read','okr.read','okr.review','org.manage'], marketing: ['marketing.read','marketing.write'],
+    content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.reply'],
+    programmatic: ['programmatic.read','programmatic.write'], publishers: ['publishers.read','publishers.write'],
+    inventory: ['inventory.read','inventory.write'], supply: ['supply.read','supply.write'], ai: ['ai.use'],
+    automation: ['automation.read','automation.write'], students: ['students.read','students.write'],
+    finance: ['finance.read','finance.write'], contracts: ['contracts.read','contracts.write'],
+    integrations: ['integrations.read','integrations.write'], imports: ['imports.write','crm.write'],
+    team: ['team.manage','staff.manage','approvals.review'], billing: ['billing.read','org.manage'],
+    reports: ['reports.read'], settings: ['org.manage','settings.manage'],
+  };
+  const sectionAllowed = (section: string) =>
+    section === 'staff_portal' || section === 'upgrade' || Boolean(user?.isPlatformSuperAdmin) ||
+    (sectionPermissions[section] || []).some((permission) => hasPermission(permission));
+
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -184,7 +203,14 @@ const DspSmartShell: React.FC = () => {
     );
   }
 
+  useEffect(() => {
+    if (user && currentSection !== 'staff_portal' && !sectionAllowed(currentSection)) {
+      setCurrentSection('staff_portal');
+    }
+  }, [user, currentSection, workspace?.permissions.join('|')]);
+
   const renderSection = () => {
+    if (!sectionAllowed(currentSection)) return <StaffPortalModule />;
     switch (currentSection) {
       case 'dashboard':
         return <CommandCentreModule />;
