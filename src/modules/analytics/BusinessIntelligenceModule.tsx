@@ -66,6 +66,7 @@ interface WorkspaceOkrSummary {
   canManagePlans: boolean;
   canReviewPerformance: boolean;
   canManageStaff: boolean;
+  canApproveSalary?: boolean;
   myStaffProfile: StaffProfileRecord | null;
   objectives: OkrObjective[];
   keyResults: OkrKeyResult[];
@@ -443,6 +444,7 @@ export const BusinessIntelligenceModule: React.FC = () => {
           canManageAppraisals={Boolean(
             hasPermission('appraisal.manage') || hasPermission('org.manage') || canReview
           )}
+          canApproveSalary={Boolean(okrSummary?.canApproveSalary || hasPermission('salary.approve'))}
           onNotify={showToast}
         />
       )}

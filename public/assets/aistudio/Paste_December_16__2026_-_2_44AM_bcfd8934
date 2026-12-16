@@ -1,0 +1,732 @@
+# DSP SMART — SECURITY HARDENING, STAFF DASHBOARD ACCESS & WHATSAPP OAUTH REPAIR
+
+You are working on the existing **DSP SMART CRM** application in this repository:
+
+https://github.com/LearnwithDSP/DSP-CRM
+
+Your task is to perform a careful security-hardening and functionality-correction exercise on the existing OKR Execution, Workforce Management, Daily Reporting and Performance Appraisal System, implement a secure staff dashboard access-link feature, and repair the WhatsApp connection OAuth error in CRM & Sales Pipeline.
+
+This is an existing live application. Do not rebuild it, replace its architecture, or make unrelated changes.
+
+## NON-NEGOTIABLE SAFETY INSTRUCTIONS
+
+1. Preserve all existing working functionality.
+2. Preserve the current React, TypeScript, Express, Supabase and Vercel architecture.
+3. Preserve the existing authentication, tenant isolation, role permissions and RLS protections.
+4. Do not delete existing tables, records, users, organisations, integrations or business data.
+5. The OKR migration has already been executed successfully in the Supabase environment. Staff creation has also been tested successfully in the live application.
+6. Do not rerun the original migration as a fresh deployment operation.
+7. If database changes are necessary, create a new, additive, idempotent migration. Do not execute SQL against production.
+8. Do not modify or deploy to Vercel automatically.
+9. Do not expose Supabase service-role keys, Meta app secrets, WhatsApp access tokens, OAuth codes, invitation tokens or other secrets in frontend code, logs or error messages.
+10. Do not connect this project to Davejoe systems or any unrelated project.
+11. Do not remove existing CRM, Marketing, Business Intelligence, Paddy AI, Content Studio, Finance, integrations or other modules.
+12. Before making changes, inspect the existing implementation and understand its relationships. Do not assume that earlier audit observations are automatically correct without verifying them against the current source.
+
+Your objective is to fix the identified weaknesses while retaining the existing product behaviour.
+
+---
+
+# PART 1 — SECURITY HARDENING OF THE OKR AND WORKFORCE SYSTEM
+
+First inspect these existing files and any related authorization, database and frontend files:
+
+- `supabase/migrations/20261216010000_bi_okr_staff_performance_system.sql`
+- `server/okrRoutes.ts`
+- `server/okrPerformanceEngine.ts`
+- `server.ts`
+- `server/dataStore.ts`
+- `server/supabaseRepo.ts`
+- `tests/biOkrStaffPerformance.test.ts`
+- Relevant organization membership, permission, authentication and RLS implementations.
+
+Do not limit your investigation to these files. Follow the actual authorization and data-access flow.
+
+## 1.1 Fix organization-specific staff deactivation
+
+A significant issue was identified in the staff deactivation implementation.
+
+The current implementation uses a Supabase Auth ban operation similar to:
+
+`auth.admin.updateUserById(existing.auth_user_id, { ban_duration: '876000h' })`
+
+This is dangerous in a multi-tenant application because Supabase Auth users can belong to multiple organizations.
+
+Deactivating a staff member in one organization must NOT globally suspend that person's Supabase Auth account or prevent them from accessing another organization where they remain an active member.
+
+Implement the following:
+
+- Deactivation must affect only the staff membership/profile within the selected organization.
+- Use organization-specific membership status and staff employment status.
+- Enforce membership status on every relevant staff portal request.
+- An inactive staff membership must not access that organization's staff dashboard, deliverables, reports, appraisals or organization-specific resources.
+- A user who belongs to another organization must retain access to that other organization if their membership there is still active.
+- Reactivation must restore access only to the relevant organization.
+- Do not globally ban or unban the Supabase Auth account for an organization-specific staff action.
+
+Inspect the existing membership model before choosing the correct fields and implementation.
+
+Add tests covering a single authenticated user who belongs to two different organizations.
+
+Expected behaviour:
+
+- Organization A deactivates the staff member.
+- The staff member loses access to Organization A.
+- The same user can still access Organization B if their membership remains active.
+- Reactivating the Organization A membership restores access to Organization A.
+
+## 1.2 Strengthen staff provisioning and account management
+
+Inspect the existing staff creation, invitation, role-update and deactivation workflows.
+
+The current implementation performs several operations separately:
+
+- Supabase Auth user creation or invitation.
+- User profile updates.
+- Organization membership creation or updates.
+- Staff profile creation or updates.
+
+A failure between these operations can leave incomplete records.
+
+Improve the workflow so that it is reliable and recoverable.
+
+Requirements:
+
+1. Validate the organization and the acting administrator's permissions before provisioning.
+2. Normalize and validate email addresses.
+3. Prevent duplicate staff accounts within the same organization.
+4. Do not accidentally create duplicate Supabase Auth users.
+5. Use an atomic database transaction or a carefully designed Supabase RPC for related database operations where possible.
+6. Where Auth operations cannot participate in the database transaction, implement explicit compensation or recovery logic.
+7. Check every database and Auth operation for errors.
+8. Do not report success if an essential operation failed.
+9. Ensure that retrying a failed operation does not create duplicate users or memberships.
+10. Record important staff account actions in the existing audit system.
+
+Apply the same reliability principles to role changes and deactivation.
+
+Never silently ignore a failed update.
+
+## 1.3 Strengthen appraisal and salary approval governance
+
+Inspect the current appraisal workflow.
+
+The system must distinguish:
+
+- Draft appraisal.
+- Manager review.
+- Appraisal shared with staff.
+- Final appraisal approval.
+- Salary recommendation.
+- Human salary approval.
+
+A manager who can edit an appraisal must not automatically have the authority to approve a salary recommendation.
+
+Implement a separate permission for salary approval.
+
+Requirements:
+
+- Only explicitly authorized users can approve salary recommendations.
+- Separate appraisal editing from salary approval.
+- Do not treat AI-generated recommendations as approved decisions.
+- Require an explicit human action for salary approval.
+- Record the approving user's ID, organization ID, timestamp and decision.
+- Record any approval or rejection notes.
+- Prevent unauthorized users from modifying approval fields directly through API requests.
+- Prevent staff members from approving their own salary recommendations.
+- Prevent approval data from being overwritten silently after finalization.
+- Preserve historical appraisal records.
+
+Create an auditable approval process.
+
+Where appropriate, create a dedicated salary approval record/table using a new additive migration.
+
+Do not simply hide buttons in the frontend. Enforce these restrictions on the backend and database.
+
+## 1.4 Strengthen database-level approval protection
+
+Review:
+
+`public.guard_approved_performance_records()`
+
+The existing trigger contains:
+
+`IF auth.uid() IS NULL THEN RETURN NEW;`
+
+This bypasses its approval restrictions when the database operation has no authenticated user context.
+
+Investigate how this interacts with the server's privileged service-role client.
+
+Implement a safe authorization design that:
+
+- Does not trust a missing `auth.uid()` as proof of a legitimate administrator.
+- Does not break legitimate trusted server operations.
+- Prevents ordinary staff from modifying approved or superseded reports.
+- Prevents staff from changing their own verified or approved scores.
+- Prevents unauthorized status transitions.
+- Preserves legitimate manager review and correction workflows.
+- Uses an explicit, verifiable authorization mechanism for trusted server-side operations.
+
+Do not introduce a client-controllable bypass flag or accept an arbitrary request parameter as proof of authorization.
+
+Ensure the database safeguards remain effective even when a request bypasses ordinary frontend controls.
+
+## 1.5 Strengthen relational integrity
+
+Review the relationships between:
+
+- `business_goals`
+- `okr_objectives`
+- `okr_key_results`
+- `okr_kpis`
+- `okr_goal_assignments`
+- `daily_deliverables`
+- `daily_performance_reports`
+- `staff_profiles`
+- `performance_appraisals`
+- `deliverable_evidence_attachments`
+
+The database should prevent cross-organization relationships.
+
+For example:
+
+- A key result must belong to an objective within the same organization.
+- A KPI must belong to a key result within the same organization.
+- The goal associated with a key result or KPI must match the objective/key result hierarchy.
+- A deliverable must reference a valid goal and, where supplied, valid objective, key result, KPI and assigned staff member within the same organization.
+- Evidence must belong to a deliverable and staff member within the same organization.
+- Appraisals and reports must belong to valid staff profiles within their organization.
+
+Use composite foreign keys or other appropriate database constraints where possible.
+
+Before introducing constraints, check for existing inconsistent records. Do not delete or silently rewrite existing data. Produce a safe remediation strategy if inconsistent records exist.
+
+## 1.6 Improve notification reliability
+
+Inspect:
+
+- `GET /api/notifications`
+- `PATCH /api/notifications/:id/read`
+- `POST /api/notifications/read-all`
+
+Requirements:
+
+- Every notification query must be restricted to the authenticated recipient and active organization.
+- Organization administrators may only have access to notification data explicitly permitted by the product's authorization rules.
+- A user must not mark another user's notification as read.
+- Check Supabase update errors before returning success.
+- Never return `{ updated: true }` when the update actually failed.
+- Ensure read timestamps are updated consistently.
+- Make the operations safe to retry.
+- Return appropriate HTTP status codes and non-sensitive error messages.
+
+## 1.7 Improve AI evidence quality and reliability
+
+Inspect:
+
+`server/okrPerformanceEngine.ts`
+
+The AI execution planner uses CRM, Finance, Advertising and Content data to create evidence-based plans or forecasts.
+
+Preserve this functionality, but strengthen its evidence validation.
+
+Requirements:
+
+1. Evaluate each data source independently.
+2. Do not allow several records from one data source to falsely satisfy the historical evidence requirement for the entire business plan.
+3. Establish sensible minimum evidence requirements for each metric and its source.
+4. Check date ranges, missing values, duplicate records and stale data.
+5. Check every database query for errors.
+6. Do not silently treat a failed query as an empty dataset.
+7. If a source is unavailable or a query fails, identify the affected source.
+8. Clearly distinguish:
+   - Verified historical evidence.
+   - Insufficient historical evidence.
+   - AI forecast.
+   - Manually supplied assumptions.
+9. Never present a forecast as actual business performance.
+10. Retain the existing editable draft and human approval workflow.
+
+The interface must explain why the system selected evidence-based or forecast mode.
+
+---
+
+# PART 2 — UNIQUE STAFF DASHBOARD ACCESS LINKS
+
+Implement a complete feature that allows an authorized organization administrator to generate a unique dashboard access/invitation link for each staff member.
+
+This must be integrated into the existing Workforce Management and Staff Management interface.
+
+## 2.1 Administrator experience
+
+Inside the staff management interface, add a clear action for each staff member:
+
+**Generate Staff Access Link**
+
+When clicked, the administrator should be able to:
+
+- Generate a unique access/invitation link.
+- Copy the link.
+- Share it with the staff member through their preferred communication channel.
+- View the link's expiry date.
+- See whether the invitation is pending, accepted, expired, revoked or used.
+- Regenerate a link when necessary.
+- Revoke an existing unused invitation.
+- See when the invitation was last generated.
+- See when the staff member accepted it.
+
+The action must be available only to users with the appropriate organization-level staff management permission.
+
+Do not expose access tokens in the staff listing or general API responses.
+
+## 2.2 Secure invitation-link architecture
+
+Do not create a permanent password-free login link.
+
+Implement a secure invitation mechanism.
+
+Each staff invitation must:
+
+- Be unique.
+- Be cryptographically random.
+- Be associated with exactly one staff profile and one organization.
+- Have a configurable expiry period.
+- Be stored securely.
+- Be revocable.
+- Be single-use for account activation.
+- Be invalidated when regenerated.
+- Be invalidated when revoked.
+- Be invalidated when expired.
+- Never expose another organization's data.
+- Never permit a staff member to choose their own organization or role through the invitation URL.
+
+Store only a cryptographic hash of the invitation token in the database, not the raw token.
+
+The raw token should be displayed or returned only when the authorized administrator generates the link.
+
+Use an appropriate secure random generator on the server.
+
+Use a new additive migration if the current schema does not support this securely.
+
+Suggested data structure:
+
+`staff_access_invitations`
+
+Possible fields:
+
+- `id`
+- `organization_id`
+- `staff_id`
+- `token_hash`
+- `expires_at`
+- `used_at`
+- `revoked_at`
+- `created_by`
+- `created_at`
+- `last_sent_at`
+
+Adapt this to the existing database conventions.
+
+Do not create unnecessary duplicate tables if an existing invitation model can safely support the feature.
+
+## 2.3 Staff invitation experience
+
+When a staff member opens their unique link:
+
+1. Validate the invitation securely on the server.
+2. Confirm that the invitation exists and is not expired, revoked or already consumed.
+3. Confirm that the associated staff profile still exists and is eligible for activation.
+4. Display the correct DSP SMART staff onboarding page.
+5. Confirm the invitation's associated email address.
+6. Allow the staff member to establish or complete their Supabase Auth account securely.
+7. Where an Auth account already exists, use the appropriate secure account linking or sign-in process.
+8. Never create a second Auth account for an existing user simply because a new invitation was generated.
+9. Do not allow the staff member to alter their assigned organization, permissions, role or staff identity.
+10. After successful account setup, consume the invitation atomically.
+11. Link the authenticated user to the correct staff profile and organization membership.
+12. Redirect the user to their staff dashboard.
+
+If the staff member already has a valid authenticated session, handle the invitation safely without accidentally linking the wrong account.
+
+If the authenticated email does not match the invited email, require a secure account recovery or administrator-approved correction process. Do not silently link the invitation to the wrong person.
+
+## 2.4 Staff dashboard access
+
+The dashboard should be accessible through a stable application route, for example:
+
+`/staff-portal`
+
+The invitation URL should be separate from the permanent dashboard URL.
+
+After authentication, staff should be able to access only their own:
+
+- Assigned objectives.
+- Key results.
+- KPIs.
+- Daily deliverables.
+- Reporting forms.
+- Evidence submissions.
+- Daily performance history.
+- Approved appraisal information.
+- Notifications.
+- Relevant profile information.
+
+Staff must not access:
+
+- Other staff members' private reports.
+- Other staff members' appraisals.
+- Organization-wide management controls.
+- Salary approval controls.
+- Administrator-only OKR planning.
+- Other organizations' data.
+
+Every request must verify the authenticated user, staff profile, active organization membership and relevant permission.
+
+Do not rely on a frontend route guard alone.
+
+## 2.5 Invitation security tests
+
+Add tests for:
+
+- Valid invitation.
+- Expired invitation.
+- Revoked invitation.
+- Already-used invitation.
+- Regenerated invitation invalidating the previous token.
+- Invitation for a deactivated staff member.
+- Wrong email account attempting to accept an invitation.
+- Cross-organization invitation access.
+- Staff member attempting to change their role.
+- Staff member attempting to change their organization.
+- Unauthorized administrator attempting to generate an invitation.
+- Invitation token not appearing in logs.
+- Invitation token not being returned in ordinary staff listing responses.
+- Repeated activation requests and race conditions.
+
+---
+
+# PART 3 — REPAIR WHATSAPP CONNECTION IN CRM & SALES PIPELINE
+
+There is an existing WhatsApp connection feature in the CRM & Sales Pipeline section.
+
+When attempting to connect WhatsApp, the application displays:
+
+`Error validating verification code. Please make sure your redirect_uri is identical to the one you used in the OAuth dialog request`
+
+This must be investigated and repaired in the existing Meta OAuth / WhatsApp Embedded Signup implementation.
+
+Do not replace the integration with a different WhatsApp provider.
+
+Do not remove existing Meta integrations or permissions.
+
+## 3.1 Trace the entire OAuth process
+
+Inspect all relevant files, including:
+
+- Meta OAuth route files.
+- WhatsApp Embedded Signup components.
+- CRM & Sales Pipeline integration components.
+- Frontend OAuth initiation logic.
+- Backend OAuth callback and code-exchange logic.
+- Meta app configuration references.
+- Environment variable handling.
+- Webhook and WhatsApp Cloud API integration.
+- Existing provider connection and integration storage logic.
+
+Trace the complete flow:
+
+1. User clicks Connect WhatsApp.
+2. Frontend starts the Meta authorization or Embedded Signup flow.
+3. Meta opens the OAuth dialog.
+4. Meta returns an authorization code.
+5. The frontend receives the result.
+6. The code is sent to the backend.
+7. The backend exchanges the code for the relevant access token.
+8. The resulting WhatsApp Business Account and phone number information are stored.
+9. The organization integration status is updated.
+
+Identify exactly where the redirect URI changes or becomes inconsistent.
+
+## 3.2 Enforce exact redirect URI consistency
+
+The redirect URI used during the initial OAuth request must be identical to the redirect URI used during the authorization-code exchange.
+
+Inspect:
+
+- Protocol (`https` versus `http`).
+- Hostname and subdomain.
+- Callback path.
+- Trailing slash.
+- URL encoding.
+- Query parameters.
+- URL construction logic.
+- Production and preview deployment domains.
+- Environment-specific callback URLs.
+
+Do not construct the callback URL independently in multiple components.
+
+Implement one centralized, server-controlled canonical redirect URI configuration.
+
+The frontend should obtain or use the approved OAuth configuration from the application rather than inventing its own callback URL.
+
+Ensure the exact same URI is used for the initial authorization request and the backend token exchange.
+
+Do not accept an arbitrary redirect URI supplied by the browser during code exchange.
+
+Do not solve the problem by disabling redirect validation.
+
+## 3.3 Meta configuration verification
+
+Inspect the existing Meta app integration configuration.
+
+Check that the callback URI is compatible with the configured Meta app and its Valid OAuth Redirect URIs.
+
+Do not invent a callback URI.
+
+Identify the actual callback URI currently implemented in the repository.
+
+Provide the exact URI that the administrator should confirm in Meta App Dashboard, including the complete protocol, domain and path.
+
+If the Meta dashboard requires a configuration change, explain that clearly rather than pretending the code alone can change Meta's external settings.
+
+Preserve the existing Meta app ID, app secret, configuration ID and approved permissions.
+
+Do not replace the current configuration ID unless there is verified evidence that it is incorrect.
+
+## 3.4 WhatsApp Embedded Signup considerations
+
+Inspect whether this integration uses:
+
+- Standard Facebook Login OAuth.
+- WhatsApp Embedded Signup.
+- A Meta Login for Business configuration.
+- A combination of the above.
+
+Do not mix the callback and code-exchange requirements of different flows.
+
+If Embedded Signup returns an authorization code and additional signup information through its JavaScript message or event callbacks, preserve the existing correct event-handling flow.
+
+Verify that:
+
+- The authorization code is received correctly.
+- The code is exchanged server-side.
+- The correct redirect URI is supplied when required by the selected flow.
+- The code is exchanged only once.
+- The app secret remains server-side.
+- The token is not exposed to the browser unnecessarily.
+- The correct WABA ID and phone number ID are captured.
+- The correct organization is associated with the integration.
+- The connected account is not accidentally attached to another organization.
+
+If the selected Meta flow does not require a redirect URI in the same way as standard OAuth, follow the actual documented requirements of that flow. Do not force a standard OAuth callback implementation onto Embedded Signup.
+
+## 3.5 OAuth error handling and diagnostics
+
+Improve error handling so the system provides useful diagnostic information without exposing secrets.
+
+For example:
+
+- Redirect URI mismatch.
+- Invalid authorization code.
+- Expired authorization code.
+- Authorization code already used.
+- Meta app configuration mismatch.
+- Missing permissions.
+- User cancelled authorization.
+- Missing WhatsApp Business Account information.
+- Missing phone number ID.
+- Token exchange failure.
+
+Log only safe diagnostic information.
+
+Never log:
+
+- Authorization codes.
+- App secrets.
+- Access tokens.
+- Client secrets.
+- Full invitation tokens.
+
+Provide an administrator-friendly error message and preserve enough server-side diagnostic information to troubleshoot failures.
+
+## 3.6 WhatsApp integration regression tests
+
+Add tests for:
+
+- Exact redirect URI consistency.
+- Different trailing slash rejection.
+- Different hostname rejection.
+- HTTP/HTTPS mismatch.
+- Invalid or missing authorization code.
+- Duplicate code exchange.
+- Missing Meta configuration.
+- Organization isolation.
+- Failed token exchange.
+- Successful connection.
+- Cancelled signup.
+
+Mock Meta API responses in automated tests. Do not make real external OAuth requests from test suites.
+
+---
+
+# PART 4 — FRONTEND AND USER EXPERIENCE
+
+Implement the new functionality in the existing design system.
+
+Do not create a disconnected or visually inconsistent interface.
+
+## Administrator experience
+
+The Workforce Management area should provide a clear view of:
+
+- Staff members.
+- Staff employment status.
+- Invitation status.
+- Dashboard access status.
+- Assigned objectives.
+- Daily reporting status.
+- Performance review status.
+
+The staff access-link action should be easy to locate beside the appropriate staff member.
+
+Provide clear confirmation when:
+
+- A link is generated.
+- A link is copied.
+- An invitation is revoked.
+- An invitation expires.
+- A staff member accepts an invitation.
+
+Do not display raw token hashes or sensitive authentication data.
+
+## Staff experience
+
+Create a clean, mobile-responsive staff dashboard.
+
+It should prioritize:
+
+1. Today's assigned deliverables.
+2. Due dates and priorities.
+3. Completion status.
+4. Submission of work and evidence.
+5. Blockers and assistance requests.
+6. Daily reporting.
+7. Personal performance history.
+8. Relevant approved appraisal information.
+9. Notifications.
+
+Staff should not see administrator-only controls.
+
+The experience must be usable on mobile phones, including smaller screens.
+
+Preserve the existing visual design system, light/dark theme and responsive behaviour.
+
+---
+
+# PART 5 — AUTOMATED TESTING AND VERIFICATION
+
+After implementation, run all relevant checks.
+
+At minimum:
+
+- TypeScript: `tsc --noEmit`
+- Production build.
+- OKR/workforce test suite.
+- Business Intelligence AI test suite.
+- Authentication tests.
+- Permission tests.
+- Integration tests.
+- New invitation-link tests.
+- New WhatsApp OAuth tests.
+
+Run the full existing test suite.
+
+Do not hide or delete pre-existing failing tests to make the test count appear successful.
+
+Identify whether failures are newly introduced or pre-existing.
+
+Pay particular attention to:
+
+- Cross-tenant data access.
+- Multi-organization users.
+- Organization-specific staff deactivation.
+- Staff invitation token lifecycle.
+- Role escalation.
+- Appraisal approval.
+- Salary approval.
+- Approved performance record immutability.
+- Service-role access controls.
+- WhatsApp OAuth callback consistency.
+
+If a test cannot be run, clearly state why.
+
+Do not claim a feature works in production based only on unit tests or a successful build.
+
+---
+
+# PART 6 — IMPLEMENTATION RULES
+
+Work in a disciplined sequence:
+
+**Phase 1:** Inspect the existing implementation and document the actual problems.
+
+**Phase 2:** Correct backend authorization, tenant isolation and database safeguards.
+
+**Phase 3:** Implement secure staff invitation links and dashboard onboarding.
+
+**Phase 4:** Repair the WhatsApp OAuth flow.
+
+**Phase 5:** Update the frontend and user experience.
+
+**Phase 6:** Add and run automated tests.
+
+**Phase 7:** Review the final changes for regressions and security weaknesses.
+
+If a proposed change requires a new database migration:
+
+- Create a new timestamped migration.
+- Make it additive and idempotent.
+- Preserve existing records.
+- Avoid dropping or renaming existing production columns.
+- Include rollback considerations.
+- Do not execute the migration against production.
+
+Do not make speculative changes to the Meta configuration.
+
+Do not weaken security to make a feature work.
+
+Do not introduce a permanent authentication bypass for staff dashboard access.
+
+Do not make unrelated UI redesigns or modify other modules.
+
+---
+
+# FINAL REPORT REQUIRED
+
+When implementation is complete, provide a detailed report with:
+
+1. Files inspected.
+2. Security issues confirmed.
+3. Issues corrected.
+4. New database migration files created.
+5. Staff invitation-link architecture.
+6. How administrators generate and revoke staff links.
+7. How staff accept invitations and access their dashboards.
+8. How multi-organization access is protected.
+9. How the appraisal and salary approval workflow is protected.
+10. How the WhatsApp OAuth mismatch was diagnosed.
+11. The exact redirect URI implemented in the code.
+12. Any Meta App Dashboard setting that still requires manual verification or configuration.
+13. Tests executed and their results.
+14. TypeScript and production build results.
+15. Any remaining limitations or unresolved risks.
+
+Clearly distinguish:
+
+- Implemented and verified in tests.
+- Implemented but not tested.
+- Requires manual Meta configuration.
+- Requires a new database migration.
+- Requires production deployment.
+
+**Do not deploy the application or execute production SQL. Stop after completing the code changes, tests and final report.**

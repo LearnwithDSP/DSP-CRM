@@ -20,7 +20,7 @@ import {
 } from './server/dataStore.ts';
 import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAuth.ts';
 import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
-import { registerProviderConnectionRoutes } from './server/providerConnections.ts';
+import { registerProviderConnectionRoutes, type ProviderRoutesOptions } from './server/providerConnections.ts';
 import { registerCentralEmailRoutes } from './server/centralEmail.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
@@ -489,6 +489,7 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
 
 export interface CreateApiAppOptions {
   metaOAuth?: Partial<MetaOAuthOptions>;
+  providerConnections?: Partial<ProviderRoutesOptions>;
   whatsappWebhook?: { serviceDb?: SupabaseClient | null; verifyToken?: string; appSecret?: string };
   metaReporting?: Partial<MetaReportingOptions>;
   paddy?: Partial<PaddyRoutesOptions>;
@@ -4481,10 +4482,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     assertOrgAccess: options.metaOAuth?.assertOrgAccess ?? assertOrgAccess,
   });
 
+  const providerServiceDb =
+    options.providerConnections?.serviceDb !== undefined
+      ? options.providerConnections.serviceDb
+      : metaServiceDb;
+
   registerProviderConnectionRoutes(app, {
-    serviceDb: metaServiceDb,
-    requireAuth,
-    assertOrgAccess,
+    ...options.providerConnections,
+    serviceDb: providerServiceDb,
+    requireAuth: options.providerConnections?.requireAuth ?? requireAuth,
+    assertOrgAccess: options.providerConnections?.assertOrgAccess ?? assertOrgAccess,
   });
 
   registerCentralEmailRoutes(app, {

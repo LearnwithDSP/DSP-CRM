@@ -53,10 +53,12 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   const markRead = async (id: string) => {
     try {
-      await apiRequest(`/api/notifications/${id}/read`, { method: 'PATCH' });
+      const headers: Record<string, string> =
+        activeOrgId && activeOrgId !== 'all' ? { 'X-Organization-Id': activeOrgId } : {};
+      await apiRequest(`/api/notifications/${id}/read`, { method: 'PATCH', headers });
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-    } catch {
-      // ignore
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to mark notification as read.');
     }
   };
 
@@ -64,11 +66,16 @@ export const Topbar: React.FC<TopbarProps> = ({
     try {
       const headers: Record<string, string> =
         activeOrgId && activeOrgId !== 'all' ? { 'X-Organization-Id': activeOrgId } : {};
-      await apiRequest('/api/notifications/read-all', { method: 'POST', headers });
+      const result = await apiRequest<{ updated: boolean; count?: number }>('/api/notifications/read-all', {
+        method: 'POST',
+        headers,
+      });
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-      showToast('All notifications marked read.');
-    } catch {
-      // ignore
+      showToast(
+        result?.count ? `Marked ${result.count} notification(s) as read.` : 'All notifications marked read.'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to mark notifications as read.');
     }
   };
 

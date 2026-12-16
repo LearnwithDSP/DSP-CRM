@@ -424,6 +424,45 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
             )}
           </div>
 
+          {evidence?.modeReason && (
+            <p className="text-xs text-[#33453a] mb-2">{evidence.modeReason}</p>
+          )}
+
+          {evidence?.erroredSources && evidence.erroredSources.length > 0 && (
+            <div className="rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-2.5 text-[11px] text-[#991b1b] mb-2.5">
+              <b>Unavailable analytics sources (not treated as zero):</b>{' '}
+              {evidence.erroredSources.map((s) => `${s.source} (${s.message})`).join('; ')}. Retry KPI sync or check workspace data access before relying on automated baselines.
+            </div>
+          )}
+
+          {evidence?.sourceStatus && evidence.sourceStatus.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-2.5">
+              {evidence.sourceStatus.map((entry) => (
+                <StatusLabel
+                  key={entry.module}
+                  label={`${entry.module}: ${
+                    entry.status === 'verified'
+                      ? 'Verified data'
+                      : entry.status === 'error'
+                      ? 'Query failed'
+                      : entry.status === 'insufficient'
+                      ? 'Insufficient/stale'
+                      : 'No records'
+                  }`}
+                  tone={
+                    entry.status === 'verified'
+                      ? 'success'
+                      : entry.status === 'error'
+                      ? 'danger'
+                      : entry.status === 'insufficient'
+                      ? 'warning'
+                      : 'neutral'
+                  }
+                />
+              ))}
+            </div>
+          )}
+
           {evidence?.metricsAvailable && evidence.metricsAvailable.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2">
               {evidence.metricsAvailable.map((m, i) => (

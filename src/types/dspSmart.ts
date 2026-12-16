@@ -1688,6 +1688,16 @@ export interface BiEvidenceSummary {
   assumptionsMade: string[];
   additionalInformationRequired: string[];
   forecastLabel?: string | null;
+  modeReason?: string;
+  erroredSources?: Array<{ source: string; message: string }>;
+  sourceStatus?: Array<{
+    module: string;
+    source: string;
+    status: 'verified' | 'insufficient' | 'empty' | 'error';
+    recordCount: number;
+    recentRecordCount?: number;
+    detail: string;
+  }>;
 }
 
 export interface BiForecastData {
@@ -1879,6 +1889,29 @@ export interface PerformanceAppraisal {
   approvedBy: string | null;
   approvedAt: string | null;
   createdAt: string;
+}
+
+export interface AppraisalSalaryDecision {
+  id: string;
+  organizationId: string;
+  appraisalId: string;
+  staffId: string;
+  decision: 'approved' | 'rejected' | 'deferred';
+  decidedBy: string;
+  decidedAt: string;
+  notes: string;
+}
+
+export interface StaffAccessInvitationSummary {
+  id: string;
+  staffId: string;
+  organizationId: string;
+  email: string;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  expiresAt: string;
+  lastGeneratedAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
 }
 
 export interface InAppNotification {

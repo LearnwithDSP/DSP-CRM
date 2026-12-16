@@ -351,11 +351,49 @@ export async function getAccessibleOrganizationsDb(
     .eq('staff_user_id', user.id).eq('status', 'active');
   for (const assignment of staffRes.data || []) orgIds.add(assignment.client_organization_id);
 
+  // Exclude only organizations where the user's org-scoped staff profile was deactivated
+  try {
+    const deactivatedRes = await supabase
+      .from('staff_profiles')
+      .select('organization_id, employment_status')
+      .eq('auth_user_id', user.id);
+    if (!deactivatedRes.error && Array.isArray(deactivatedRes.data)) {
+      for (const sp of deactivatedRes.data) {
+        if (sp.employment_status === 'deactivated' && sp.organization_id) {
+          orgIds.delete(sp.organization_id);
+        }
+      }
+    }
+  } catch {
+    // Non-fatal in minimal test mocks without staff_profiles table
+  }
+
   if (orgIds.size === 0) return [];
   const { data } = await supabase.from('organizations').select('*')
     .in('id', Array.from(orgIds)).is('deleted_at', null).neq('status', 'archived')
     .order('created_at', { ascending: true });
   return (data || []).map(mapOrgRow);
+}
+
+async function isOrgStaffDeactivated(
+  supabase: SupabaseClient,
+  userId: string,
+  orgId: string
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('staff_profiles')
+      .select('employment_status')
+      .eq('organization_id', orgId)
+      .eq('auth_user_id', userId)
+      .maybeSingle();
+    if (!error && data && data.employment_status === 'deactivated') {
+      return true;
+    }
+  } catch {
+    // Minimal test mock without staff_profiles
+  }
+  return false;
 }
 
 export async function canUserAccessOrganizationDb(
@@ -379,6 +417,10 @@ export async function canUserAccessOrganizationDb(
   )) return false;
   if (orgSettings.additional_workspace === true && targetOrg?.status !== 'active') return false;
 
+  if (await isOrgStaffDeactivated(supabase, user.id, orgId)) {
+    return false;
+  }
+
   const [memRes, staffRes] = await Promise.all([
     supabase.from('organization_members').select('id')
       .eq('organization_id', orgId).eq('user_id', user.id)
@@ -397,6 +439,10 @@ export async function getUserPermissionsForOrgDb(
   isPlatformAdmin: boolean
 ): Promise<string[]> {
   if (!isUuid(orgId)) return [];
+
+  if (await isOrgStaffDeactivated(supabase, user.id, orgId)) {
+    return [];
+  }
 
   const { data: mem } = await supabase
     .from('organization_members')

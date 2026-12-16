@@ -5,6 +5,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
+import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
 import { PublicHomepage } from './modules/marketing/PublicHomepage';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
@@ -69,11 +70,15 @@ const DspSmartShell: React.FC = () => {
   const [globalSearch, setGlobalSearch] = useState('');
   const [quickActionOpen, setQuickActionOpen] = useState(false);
   const [publicView, setPublicView] = useState<PublicView>(resolveInitialPublicView);
+  const [isStaffInviteRoute, setIsStaffInviteRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/staff-invite')
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPopState = () => {
       setPublicView(resolveInitialPublicView());
+      setIsStaffInviteRoute(window.location.pathname.toLowerCase().startsWith('/staff-invite'));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -144,6 +149,10 @@ const DspSmartShell: React.FC = () => {
         </div>
       </div>
     );
+  }
+
+  if (isStaffInviteRoute) {
+    return <StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />;
   }
 
   if (supabaseRecoveryMode) {

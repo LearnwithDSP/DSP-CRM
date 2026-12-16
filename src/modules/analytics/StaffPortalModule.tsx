@@ -160,13 +160,13 @@ export const StaffPortalModule: React.FC = () => {
         title={staff ? `Welcome, ${staff.firstName}` : 'My Execution Portal'}
         subtitle="Track your assigned goals, complete weighted daily deliverables, attach proof of work, and submit your daily performance report."
         actions={
-          <label className="text-xs font-semibold text-[#52635a] flex items-center gap-2">
-            Execution date
+          <label className="text-xs font-semibold text-[#52635a] flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+            <span>Execution date</span>
             <input
               type="date"
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
-              className="border border-[#dfe7e1] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+              className="w-full sm:w-auto border border-[#dfe7e1] rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
             />
           </label>
         }
@@ -293,12 +293,12 @@ export const StaffPortalModule: React.FC = () => {
                       )}
 
                       {!locked && (
-                        <div className="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-[#eef2ef]">
+                        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 mt-3 pt-2.5 border-t border-[#eef2ef]">
                           <button
                             type="button"
                             disabled={updatingId === d.id}
                             onClick={() => updateDeliverable(d, 'completed')}
-                            className="rounded-lg bg-[#16834b] text-white px-3 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-50"
+                            className="w-full sm:w-auto rounded-lg bg-[#16834b] text-white px-3.5 py-2 sm:py-1.5 text-xs font-bold cursor-pointer disabled:opacity-50"
                           >
                             <CheckCircle2 className="inline w-3.5 h-3.5 mr-1" />
                             Mark completed
@@ -306,7 +306,7 @@ export const StaffPortalModule: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setExpandedId(expanded ? null : d.id)}
-                            className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                            className="w-full sm:w-auto rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 sm:py-1.5 text-xs font-semibold cursor-pointer"
                           >
                             <Paperclip className="inline w-3.5 h-3.5 mr-1" />
                             {expanded ? 'Hide details' : 'Partial / Blocker / Evidence'}
@@ -465,7 +465,7 @@ export const StaffPortalModule: React.FC = () => {
                       />
                     </label>
                   </div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <span className="text-xs text-[#647168]">
                       Calculated weighted score: <b>{score?.reportedPercentage ?? 0}%</b> (Target:{' '}
                       <b>{score?.expectedThreshold ?? staff.dailySuccessThreshold}%</b>)
@@ -473,7 +473,7 @@ export const StaffPortalModule: React.FC = () => {
                     <button
                       type="submit"
                       disabled={submittingReport}
-                      className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+                      className="w-full sm:w-auto rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2.5 sm:py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
                     >
                       <Send className="inline w-3.5 h-3.5 mr-1.5" />
                       {submittingReport

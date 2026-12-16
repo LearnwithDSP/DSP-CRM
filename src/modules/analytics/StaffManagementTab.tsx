@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { UserPlus, KeyRound, UserCheck, UserX, Target } from 'lucide-react';
+import { UserPlus, KeyRound, UserCheck, UserX, Target, Link2, Copy, RotateCcw, Ban, Check } from 'lucide-react';
 import { apiRequest } from '../../services/apiClient';
-import type { StaffProfileRecord } from '../../types/dspSmart';
+import type { StaffAccessInvitationSummary, StaffProfileRecord } from '../../types/dspSmart';
 import { ModalShell, StatusLabel } from '../../components/ui/DataPrimitives';
 
 interface StaffManagementTabProps {
@@ -27,6 +27,12 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   const [assignRole, setAssignRole] = useState<'owner' | 'contributor' | 'reviewer'>('contributor');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [linkTarget, setLinkTarget] = useState<StaffProfileRecord | null>(null);
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkSummary, setLinkSummary] = useState<StaffAccessInvitationSummary | null>(null);
+  const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     firstName: '',
@@ -137,6 +143,88 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
     }
   };
 
+  const openAccessLinkModal = async (member: StaffProfileRecord) => {
+    setLinkTarget(member);
+    setLinkSummary(null);
+    setGeneratedUrl(null);
+    setCopiedUrl(false);
+    setLinkError(null);
+    setLinkLoading(true);
+    try {
+      const res = await apiRequest<{ invitation: StaffAccessInvitationSummary | null }>(
+        `/api/bi/staff/${member.id}/access-link`,
+        { headers: { 'X-Organization-Id': orgId } }
+      );
+      setLinkSummary(res.invitation || null);
+    } catch (err: any) {
+      setLinkError(err?.message || 'Unable to inspect access link status.');
+    } finally {
+      setLinkLoading(false);
+    }
+  };
+
+  const handleGenerateAccessLink = async () => {
+    if (!linkTarget) return;
+    setLinkLoading(true);
+    setLinkError(null);
+    setCopiedUrl(false);
+    try {
+      const res = await apiRequest<{
+        invitation: StaffAccessInvitationSummary;
+        inviteUrl: string;
+        expiresAt: string;
+      }>(`/api/bi/staff/${linkTarget.id}/access-link`, {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({ organizationId: orgId, expiresInHours: 72 }),
+      });
+      setLinkSummary(res.invitation);
+      setGeneratedUrl(res.inviteUrl);
+      await onRefresh();
+      onNotify(`One-time access link generated for ${linkTarget.fullName}.`);
+    } catch (err: any) {
+      setLinkError(err?.message || 'Unable to generate access link.');
+    } finally {
+      setLinkLoading(false);
+    }
+  };
+
+  const handleRevokeAccessLink = async () => {
+    if (!linkTarget) return;
+    setLinkLoading(true);
+    setLinkError(null);
+    try {
+      await apiRequest(`/api/bi/staff/${linkTarget.id}/access-link/revoke`, {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({ organizationId: orgId }),
+      });
+      setGeneratedUrl(null);
+      const res = await apiRequest<{ invitation: StaffAccessInvitationSummary | null }>(
+        `/api/bi/staff/${linkTarget.id}/access-link`,
+        { headers: { 'X-Organization-Id': orgId } }
+      );
+      setLinkSummary(res.invitation || null);
+      await onRefresh();
+      onNotify(`Pending access link revoked for ${linkTarget.fullName}.`);
+    } catch (err: any) {
+      setLinkError(err?.message || 'Unable to revoke access link.');
+    } finally {
+      setLinkLoading(false);
+    }
+  };
+
+  const handleCopyInviteUrl = async () => {
+    if (!generatedUrl) return;
+    try {
+      await navigator.clipboard.writeText(generatedUrl);
+      setCopiedUrl(true);
+      onNotify('Access link copied to clipboard.');
+    } catch {
+      onNotify('Copy failed — select and copy the link manually.');
+    }
+  };
+
   return (
     <div className="space-y-4">
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
@@ -215,6 +303,15 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                     {canManageStaff && (
                       <td className="py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void openAccessLinkModal(m)}
+                            title="Generate or manage unique staff onboarding link"
+                            className="px-2 py-1 rounded border border-[#dcebe1] bg-[#f5faf6] text-[#16834b] hover:bg-[#eaf5ee] text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Link2 className="inline w-3 h-3 mr-1" />
+                            Access Link
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -458,6 +555,125 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
             </button>
           </div>
         </form>
+      </ModalShell>
+
+      <ModalShell
+        isOpen={Boolean(linkTarget)}
+        title={`Staff Access Link · ${linkTarget?.fullName || ''}`}
+        subtitle="Generate a single-use, time-limited onboarding link for this staff member's Execution Portal."
+        onClose={() => {
+          setLinkTarget(null);
+          setGeneratedUrl(null);
+          setLinkError(null);
+        }}
+      >
+        <div className="space-y-3 text-xs">
+          {linkError && (
+            <p role="alert" className="rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-2.5 text-[#b34848]">
+              {linkError}
+            </p>
+          )}
+
+          {linkLoading && !linkSummary && !generatedUrl ? (
+            <p className="text-[#718078]">Checking access link status…</p>
+          ) : (
+            <div className="rounded-lg border border-[#e6ece8] bg-[#fafcfb] p-3 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[#52635a]">Latest link status</span>
+                <StatusLabel
+                  label={linkSummary ? linkSummary.status : 'none issued'}
+                  tone={
+                    linkSummary?.status === 'pending'
+                      ? 'warning'
+                      : linkSummary?.status === 'accepted'
+                      ? 'success'
+                      : linkSummary?.status === 'revoked' || linkSummary?.status === 'expired'
+                      ? 'danger'
+                      : 'neutral'
+                  }
+                />
+              </div>
+              {linkSummary?.expiresAt && (
+                <div className="text-[11px] text-[#718078]">
+                  Expires: {new Date(linkSummary.expiresAt).toLocaleString()}
+                </div>
+              )}
+              {linkSummary?.acceptedAt && (
+                <div className="text-[11px] text-[#16834b]">
+                  Accepted: {new Date(linkSummary.acceptedAt).toLocaleString()}
+                </div>
+              )}
+              {linkSummary?.revokedAt && (
+                <div className="text-[11px] text-[#b34848]">
+                  Revoked: {new Date(linkSummary.revokedAt).toLocaleString()}
+                </div>
+              )}
+            </div>
+          )}
+
+          {generatedUrl && (
+            <div className="rounded-lg border border-[#b7e2c7] bg-[#eefaf2] p-3 space-y-2">
+              <div className="font-bold text-[#14532d]">
+                Copy this one-time access link now
+              </div>
+              <p className="text-[11px] text-[#166534]">
+                For security, the raw token is hashed in the database and will not be shown again once you close this dialog.
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={generatedUrl}
+                  aria-label="One-time staff access URL"
+                  className="min-w-0 flex-1 rounded-md border border-[#b7e2c7] bg-white px-2.5 py-2 text-[11px] font-mono text-[#15221b]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCopyInviteUrl()}
+                  className="shrink-0 inline-flex items-center gap-1 rounded-md bg-[#16834b] text-white px-3 py-2 text-[11px] font-bold cursor-pointer"
+                >
+                  {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedUrl ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#eef2ef]">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={linkLoading || linkTarget?.employmentStatus === 'deactivated'}
+                onClick={() => void handleGenerateAccessLink()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-3.5 py-2 text-xs font-bold disabled:opacity-40 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {linkSummary?.status === 'pending' ? 'Regenerate link' : 'Generate access link'}
+              </button>
+              {linkSummary?.status === 'pending' && (
+                <button
+                  type="button"
+                  disabled={linkLoading}
+                  onClick={() => void handleRevokeAccessLink()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#f2c9c9] bg-[#fff5f5] text-[#b34848] px-3 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  Revoke active link
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setLinkTarget(null);
+                setGeneratedUrl(null);
+                setLinkError(null);
+              }}
+              className="rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-semibold cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </ModalShell>
     </div>
   );

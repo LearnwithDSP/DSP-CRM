@@ -8,6 +8,7 @@ interface AppraisalsTabProps {
   orgId: string;
   staff: StaffProfileRecord[];
   canManageAppraisals: boolean;
+  canApproveSalary: boolean;
   onNotify: (msg: string) => void;
 }
 
@@ -15,12 +16,14 @@ export const AppraisalsTab: React.FC<AppraisalsTabProps> = ({
   orgId,
   staff,
   canManageAppraisals,
+  canApproveSalary,
   onNotify,
 }) => {
   const [appraisals, setAppraisals] = useState<PerformanceAppraisal[]>([]);
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
 
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 8)}01`;
@@ -93,6 +96,31 @@ export const AppraisalsTab: React.FC<AppraisalsTabProps> = ({
       onNotify('Appraisal updated.');
     } catch (err: any) {
       onNotify(err?.message || 'Could not update appraisal.');
+    }
+  };
+
+  const submitSalaryDecision = async (
+    appraisal: PerformanceAppraisal,
+    decision: 'approved' | 'rejected' | 'deferred'
+  ) => {
+    try {
+      await apiRequest(`/api/bi/appraisals/${appraisal.id}/salary-decision`, {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          organizationId: orgId,
+          decision,
+          notes: (decisionNotes[appraisal.id] || '').trim(),
+        }),
+      });
+      await loadAppraisals();
+      onNotify(
+        decision === 'approved'
+          ? 'Human salary review approval recorded.'
+          : `Salary review marked as ${decision}.`
+      );
+    } catch (err: any) {
+      onNotify(err?.message || 'Could not record salary review decision.');
     }
   };
 
@@ -193,38 +221,71 @@ export const AppraisalsTab: React.FC<AppraisalsTabProps> = ({
                     </p>
                   )}
 
-                  {canManageAppraisals && (
-                    <div className="flex flex-wrap items-center justify-end gap-2 mt-3 pt-2.5 border-t border-[#eef2ef]">
-                      {a.salaryReviewStatus === 'recommended_for_review' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateAppraisalStatus(a, { salaryReviewStatus: 'approved_by_human' })
-                          }
-                          className="rounded-lg border border-[#16834b] text-[#16834b] px-3 py-1.5 text-[11px] font-bold cursor-pointer"
-                        >
-                          <ShieldCheck className="inline w-3.5 h-3.5 mr-1" />
-                          Human sign-off: approve salary review
-                        </button>
-                      )}
-                      {a.status === 'draft' && (
-                        <button
-                          type="button"
-                          onClick={() => updateAppraisalStatus(a, { status: 'shared_with_staff' })}
-                          className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-[11px] font-semibold cursor-pointer"
-                        >
-                          <Send className="inline w-3 h-3 mr-1" />
-                          Share with staff
-                        </button>
-                      )}
-                      {a.status !== 'finalized' && (
-                        <button
-                          type="button"
-                          onClick={() => updateAppraisalStatus(a, { status: 'finalized' })}
-                          className="rounded-lg bg-[#10251a] text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer"
-                        >
-                          Finalize appraisal
-                        </button>
+                  {(canManageAppraisals || canApproveSalary) && (
+                    <div className="space-y-2 mt-3 pt-2.5 border-t border-[#eef2ef]">
+                      {a.salaryReviewStatus === 'recommended_for_review' &&
+                        a.status !== 'finalized' &&
+                        (canApproveSalary ? (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-[#dcebe1] bg-[#f5faf6] p-2.5">
+                            <input
+                              value={decisionNotes[a.id] || ''}
+                              onChange={(e) =>
+                                setDecisionNotes((prev) => ({ ...prev, [a.id]: e.target.value }))
+                              }
+                              placeholder="Optional compensation decision note…"
+                              className="min-w-0 flex-1 rounded-md border border-[#dfe7e1] bg-white px-2.5 py-1.5 text-[11px]"
+                            />
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void submitSalaryDecision(a, 'approved')}
+                                className="rounded-lg bg-[#16834b] text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                              >
+                                <ShieldCheck className="inline w-3.5 h-3.5 mr-1" />
+                                Approve salary review
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void submitSalaryDecision(a, 'deferred')}
+                                className="rounded-lg border border-[#dfe7e1] bg-white px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Defer
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void submitSalaryDecision(a, 'rejected')}
+                                className="rounded-lg border border-[#f2c9c9] bg-[#fff5f5] text-[#b34848] px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-[#718078]">
+                            Pending human compensation approval (requires organization owner / salary.approve permission).
+                          </p>
+                        ))}
+
+                      {canManageAppraisals && a.status !== 'finalized' && (
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {a.status === 'draft' && (
+                            <button
+                              type="button"
+                              onClick={() => updateAppraisalStatus(a, { status: 'shared_with_staff' })}
+                              className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Send className="inline w-3 h-3 mr-1" />
+                              Share with staff
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => updateAppraisalStatus(a, { status: 'finalized' })}
+                            className="rounded-lg bg-[#10251a] text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            Finalize appraisal
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}

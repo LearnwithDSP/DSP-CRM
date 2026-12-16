@@ -7,7 +7,9 @@ import {
 } from '../lib/supabase';
 import {
   parseMetaOAuthCallbackSearch,
+  parseProviderOAuthCallbackSearch,
   stripMetaOAuthQueryParams,
+  stripProviderOAuthQueryParams,
   type MetaOAuthNotice,
 } from '../modules/integrations/metaOAuthFeedback';
 import type {
@@ -114,6 +116,7 @@ interface AppContextValue {
   openUpgradePrompt: (prompt: UpgradePromptContext | null) => void;
   switchOrganization: (orgId: string) => Promise<void>;
   refreshWorkspace: () => Promise<void>;
+  hydrateWithToken: (token: string, preferredOrgId?: string) => Promise<void>;
   hasPermission: (perm: string) => boolean;
   showToast: (msg: string) => void;
   login: (email: string, password: string) => Promise<void>;
@@ -140,6 +143,7 @@ function resolveInitialSectionFromPath(): NavSectionKey {
   const path = window.location.pathname.toLowerCase();
   if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'platform_admin';
   if (path.startsWith('/upgrade')) return 'upgrade';
+  if (path.startsWith('/staff-portal')) return 'staff_portal';
   return 'dashboard';
 }
 
@@ -175,11 +179,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setCurrentSection = useCallback((section: NavSectionKey) => {
     setCurrentSectionState(section);
     if (typeof window !== 'undefined') {
+      if (window.location.pathname.toLowerCase().startsWith('/staff-invite')) return;
       const targetPath =
         section === 'platform_admin'
           ? '/admin-dashboard'
           : section === 'upgrade'
           ? '/upgrade'
+          : section === 'staff_portal'
+          ? '/staff-portal'
           : dashboardPathForUser(user, isPlatformAdmin);
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
@@ -220,6 +227,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (typeof window === 'undefined' || loading || !user) return;
+    const providerNotice = parseProviderOAuthCallbackSearch(window.location.search);
+    if (providerNotice) {
+      const cleanedUrl = stripProviderOAuthQueryParams(window.location);
+      window.history.replaceState({}, document.title, cleanedUrl);
+      setMetaOAuthNotice(providerNotice);
+      setCurrentSectionState(providerNotice.provider === 'social' ? 'content' : 'crm');
+      showToast(providerNotice.message);
+      return;
+    }
     const notice = parseMetaOAuthCallbackSearch(window.location.search);
     if (!notice) return;
     const cleanedUrl = stripMetaOAuthQueryParams(window.location);
@@ -535,6 +551,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openUpgradePrompt: setUpgradePrompt,
         switchOrganization,
         refreshWorkspace,
+        hydrateWithToken: hydrateAfterAuth,
         hasPermission,
         showToast,
         login,

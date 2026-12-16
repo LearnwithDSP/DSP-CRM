@@ -174,6 +174,8 @@ function createOkrMockDb(seedRichData = true) {
     daily_performance_reports: [],
     deliverable_evidence_attachments: [],
     performance_appraisals: [],
+    appraisal_salary_approvals: [],
+    staff_access_invitations: [],
     in_app_notifications: [],
     user_profiles: [],
     organization_members: [
@@ -196,6 +198,7 @@ function createOkrMockDb(seedRichData = true) {
           'okr.review',
           'reports.read',
           'appraisal.manage',
+          'salary.approve',
           'approvals.review',
           'ai.use',
         ],
@@ -210,6 +213,7 @@ function createOkrMockDb(seedRichData = true) {
           'deliverables.read',
           'deliverables.review',
           'staff.read',
+          'appraisal.manage',
           'approvals.review',
           'ai.use',
         ],
@@ -236,6 +240,7 @@ function createOkrMockDb(seedRichData = true) {
         'okr.review',
         'reports.read',
         'appraisal.manage',
+        'salary.approve',
         'approvals.review',
         'ai.use',
       ].map((permission_key) => ({ role_id: 'r_owner', permission_key })),
@@ -246,6 +251,7 @@ function createOkrMockDb(seedRichData = true) {
         'deliverables.read',
         'deliverables.review',
         'staff.read',
+        'appraisal.manage',
         'approvals.review',
         'ai.use',
       ].map((permission_key) => ({ role_id: 'r_mgr', permission_key })),
@@ -281,6 +287,7 @@ function createOkrMockDb(seedRichData = true) {
 
   const authInvites: any[] = [];
   const authCreatedUsers: any[] = [];
+  const authDeletedUsers: any[] = [];
   const authResets: any[] = [];
   const authBans: any[] = [];
 
@@ -448,11 +455,15 @@ function createOkrMockDb(seedRichData = true) {
           authBans.push({ userId, params });
           return { data: { user: { id: userId } }, error: null };
         },
+        async deleteUser(userId: string) {
+          authDeletedUsers.push(userId);
+          return { data: {}, error: null };
+        },
       },
     },
   };
 
-  return { db, tables, authInvites, authCreatedUsers, authResets, authBans };
+  return { db, tables, authInvites, authCreatedUsers, authDeletedUsers, authResets, authBans };
 }
 
 function createHarness(seedRichData = true) {
@@ -478,6 +489,7 @@ function createHarness(seedRichData = true) {
           'okr.review',
           'reports.read',
           'appraisal.manage',
+          'salary.approve',
           'approvals.review',
           'ai.use',
         ],
@@ -499,6 +511,7 @@ function createHarness(seedRichData = true) {
           'deliverables.read',
           'deliverables.review',
           'staff.read',
+          'appraisal.manage',
           'approvals.review',
           'ai.use',
         ],
@@ -1152,9 +1165,28 @@ test('End-to-end BI OKR workflow: plan draft/approve gate, staff auth provisioni
     });
     assert.equal(deactRes.status, 200);
     assert.equal(deactRes.json.employmentStatus, 'deactivated');
-    assert.equal(authBans.length, 1);
+    // Tenant deactivation MUST NOT issue a global Supabase Auth ban
+    assert.equal(authBans.length, 0);
 
-    // 13. Appraisal creation from real metrics + human-gated salary sign-off
+    // Duplicate email & username in same workspace are rejected BEFORE Auth creation
+    const dupEmailRes = await reqJson(srv.baseUrl, '/api/bi/staff', {
+      method: 'POST',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: {
+        organizationId: ORG_A,
+        firstName: 'Duplicate',
+        lastName: 'User',
+        username: 'unique.handle',
+        email: 'ngozi@alpha.test',
+        department: 'Content',
+        jobTitle: 'Writer',
+        roleKey: 'client_staff',
+      },
+    });
+    assert.equal(dupEmailRes.status, 409);
+
+    // 13. Appraisal creation from real metrics + strict salary.approve separation + finalized lock
     const appRes = await reqJson(srv.baseUrl, '/api/bi/appraisals', {
       method: 'POST',
       userId: USER_ADMIN_A,
@@ -1180,19 +1212,71 @@ test('End-to-end BI OKR workflow: plan draft/approve gate, staff auth provisioni
     assert.equal(appRes.json.daysMeetingThreshold, 1);
     assert.equal(appRes.json.salaryReviewStatus, 'recommended_for_review');
 
-    const signoffRes = await reqJson(srv.baseUrl, `/api/bi/appraisals/${appRes.json.id}`, {
+    // Direct PATCH cannot set approved_by_human anymore
+    const bypassSalaryPatch = await reqJson(srv.baseUrl, `/api/bi/appraisals/${appRes.json.id}`, {
       method: 'PATCH',
       userId: USER_ADMIN_A,
       orgId: ORG_A,
-      body: {
-        organizationId: ORG_A,
-        salaryReviewStatus: 'approved_by_human',
-        status: 'finalized',
-      },
+      body: { organizationId: ORG_A, salaryReviewStatus: 'approved_by_human' },
     });
-    assert.equal(signoffRes.status, 200);
-    assert.equal(signoffRes.json.salaryReviewStatus, 'approved_by_human');
-    assert.equal(signoffRes.json.status, 'finalized');
+    assert.equal(bypassSalaryPatch.status, 403);
+
+    // Manager with appraisal.manage (but without salary.approve) cannot decide salary review
+    const mgrSalaryRes = await reqJson(
+      srv.baseUrl,
+      `/api/bi/appraisals/${appRes.json.id}/salary-decision`,
+      {
+        method: 'POST',
+        userId: USER_MANAGER_A,
+        orgId: ORG_A,
+        body: { organizationId: ORG_A, decision: 'approved', notes: 'Attempt without salary.approve' },
+      }
+    );
+    assert.equal(mgrSalaryRes.status, 403);
+
+    // Owner with explicit salary.approve records immutable human salary approval
+    const ownerSalaryRes = await reqJson(
+      srv.baseUrl,
+      `/api/bi/appraisals/${appRes.json.id}/salary-decision`,
+      {
+        method: 'POST',
+        userId: USER_ADMIN_A,
+        orgId: ORG_A,
+        body: { organizationId: ORG_A, decision: 'approved', notes: 'Approved by owner for Q1 merit' },
+      }
+    );
+    assert.equal(ownerSalaryRes.status, 200);
+    assert.equal(ownerSalaryRes.json.salaryReviewStatus, 'approved_by_human');
+    assert.equal(tables.appraisal_salary_approvals.length, 1);
+
+    // Finalizing appraisal succeeds, then subsequent modifications return 409
+    const finalizeRes = await reqJson(srv.baseUrl, `/api/bi/appraisals/${appRes.json.id}`, {
+      method: 'PATCH',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: { organizationId: ORG_A, status: 'finalized' },
+    });
+    assert.equal(finalizeRes.status, 200);
+    assert.equal(finalizeRes.json.status, 'finalized');
+
+    const postFinalizeEdit = await reqJson(srv.baseUrl, `/api/bi/appraisals/${appRes.json.id}`, {
+      method: 'PATCH',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: { organizationId: ORG_A, managerNotes: 'Tampering after finalization' },
+    });
+    assert.equal(postFinalizeEdit.status, 409);
+
+    // Notifications read-all scopes to active org and returns count
+    const notifReadAllRes = await reqJson(srv.baseUrl, '/api/notifications/read-all', {
+      method: 'POST',
+      userId: USER_STAFF_A,
+      orgId: ORG_A,
+      body: {},
+    });
+    assert.equal(notifReadAllRes.status, 200);
+    assert.equal(notifReadAllRes.json.updated, true);
+    assert.equal(typeof notifReadAllRes.json.count, 'number');
 
     // Pure unit check on computeAppraisalMetricsFromRecords
     const agg = computeAppraisalMetricsFromRecords({
@@ -1217,5 +1301,111 @@ test('End-to-end BI OKR workflow: plan draft/approve gate, staff auth provisioni
     assert.equal(agg.avgDailyApprovedScore, 100);
   } finally {
     await srv.close();
+  }
+});
+
+test('AI evidence engine surfaces database query errors honestly instead of silently treating them as zero', async () => {
+  const failingDb: any = {
+    from(table: string) {
+      const chain: any = {
+        select() { return chain; },
+        eq() { return chain; },
+        neq() { return chain; },
+        limit() { return chain; },
+        maybeSingle: async () => ({ data: null, error: { message: `${table} failed` } }),
+        then(resolve: any) {
+          return Promise.resolve({ data: null, error: { message: `${table} query error` } }).then(resolve);
+        },
+      };
+      return chain;
+    },
+  };
+  const { evidence } = await collectBiBusinessEvidence(failingDb, ORG_A);
+  assert.equal(evidence.evidenceMode, 'forecast');
+  assert.ok((evidence.erroredSources || []).length >= 4);
+  assert.ok((evidence.sourceStatus || []).every((s) => s.status === 'error'));
+});
+
+test('Staff provisioning rolls back freshly created Auth user if DB insertion fails', async () => {
+  const { db, authDeletedUsers } = createOkrMockDb(true);
+  const origFrom = db.from.bind(db);
+  const failDb: any = {
+    ...db,
+    from(table: string) {
+      const qb = origFrom(table);
+      if (table === 'staff_profiles') {
+        const origInsert = qb.insert.bind(qb);
+        qb.insert = (data: any) => {
+          const inner = origInsert(data);
+          inner.single = async () => ({ data: null, error: { message: 'Simulated DB insert constraint failure' } });
+          return inner;
+        };
+      }
+      return qb;
+    },
+  };
+
+  const authUsers: Record<string, { user: UserProfile; perms: Record<string, string[]> }> = {
+    [USER_ADMIN_A]: {
+      user: {
+        id: USER_ADMIN_A,
+        fullName: 'Alpha Admin',
+        email: 'admin@alpha.test',
+        avatarInitials: 'AA',
+        isPlatformSuperAdmin: false,
+      },
+      perms: { [ORG_A]: ['org.manage', 'staff.manage', 'team.manage'] },
+    },
+  };
+
+  const app = createApiApp({
+    okr: {
+      serviceDb: failDb,
+      authAdminDb: failDb,
+      requireAuth: (req: any, res, next) => {
+        const uid = String(req.headers['x-test-user'] || '');
+        if (!authUsers[uid]) return res.status(401).json({ error: 'Unauthorized' });
+        req.user = authUsers[uid].user;
+        next();
+      },
+      assertOrgAccess: async (req: any, res, orgId: string, perm?: string | string[]) => {
+        const uid = req.user?.id;
+        const p = authUsers[uid]?.perms[orgId] || [];
+        const required = Array.isArray(perm) ? perm : perm ? [perm] : [];
+        if (!p.length || (required.length > 0 && !required.some((r) => p.includes(r)))) {
+          res.status(403).json({ error: 'Forbidden' });
+          return false;
+        }
+        return true;
+      },
+    },
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const res = await fetch(`${baseUrl}/api/bi/staff`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-test-user': USER_ADMIN_A,
+        'X-Organization-Id': ORG_A,
+      },
+      body: JSON.stringify({
+        organizationId: ORG_A,
+        firstName: 'Rollback',
+        lastName: 'Tester',
+        username: 'rollback.tester',
+        email: 'rollback@alpha.test',
+        department: 'Ops',
+        jobTitle: 'Analyst',
+        roleKey: 'client_staff',
+      }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal(authDeletedUsers.length, 1);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
   }
 });

@@ -24,12 +24,15 @@ import {
   syncLiveKpisFromDb,
 } from './okrPerformanceEngine.ts';
 import {
+  canUserAccessOrganizationDb,
+  getAccessibleOrganizationsDb,
   getUserPermissionsForOrgDb,
   isMissingTableError,
   isUuid,
   recordAuditLogDb,
   resolveOrgRoleId,
 } from './supabaseRepo.ts';
+import { normalizeEnvValue } from './dataStore.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
@@ -335,6 +338,61 @@ async function insertNotification(
   }
 }
 
+function hashInviteToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+function generateRawInviteToken(): string {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+function resolveCanonicalAppOrigin(): string {
+  const candidates = [
+    normalizeEnvValue(process.env.APP_URL),
+    normalizeEnvValue(process.env.FRONTEND_URL),
+  ].filter(Boolean);
+  for (const raw of candidates) {
+    try {
+      const parsed = new URL(raw);
+      const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (parsed.protocol === 'https:' || isLocal) {
+        return parsed.origin;
+      }
+    } catch {
+      // skip invalid URL
+    }
+  }
+  return 'http://localhost:3000';
+}
+
+function isValidStaffEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(email) && email.length <= 254;
+}
+
+function isMissingRpcError(error: any): boolean {
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '').toLowerCase();
+  return code === '42883' || code === 'PGRST202' || msg.includes('could not find the function');
+}
+
+function mapStaffAccessInvitation(row: any) {
+  const nowMs = Date.now();
+  const expiresMs = row.expires_at ? new Date(row.expires_at).getTime() : 0;
+  const effectiveStatus =
+    row.status === 'pending' && expiresMs > 0 && expiresMs <= nowMs ? 'expired' : row.status;
+  return {
+    id: row.id,
+    staffId: row.staff_id,
+    organizationId: row.organization_id,
+    email: row.email,
+    status: effectiveStatus,
+    expiresAt: row.expires_at,
+    lastGeneratedAt: row.last_generated_at || row.created_at,
+    acceptedAt: row.accepted_at || null,
+    revokedAt: row.revoked_at || null,
+  };
+}
+
 async function callerHasAnyOrgPermission(
   db: SupabaseClient,
   req: any,
@@ -350,6 +408,22 @@ async function callerHasAnyOrgPermission(
   );
   if (userPerms.includes('*')) return true;
   return perms.some((p) => userPerms.includes(p));
+}
+
+async function callerHasStrictPermission(
+  db: SupabaseClient,
+  req: any,
+  orgId: string,
+  perm: string
+): Promise<boolean> {
+  if (req.isPlatformAdmin) return true;
+  const userPerms = await getUserPermissionsForOrgDb(
+    db,
+    req.user,
+    orgId,
+    Boolean(req.isPlatformAdmin)
+  );
+  return userPerms.includes('*') || userPerms.includes(perm);
 }
 
 export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
@@ -397,6 +471,14 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         .eq('auth_user_id', req.user.id)
         .maybeSingle();
 
+      if (myStaffRow?.employment_status === 'deactivated' && !canViewOrgWide) {
+        return res
+          .status(403)
+          .json({ error: 'Your staff access for this workspace has been deactivated.' });
+      }
+      const activeMyStaffRow =
+        myStaffRow && myStaffRow.employment_status !== 'deactivated' ? myStaffRow : null;
+
       const [goalsRes, objRes, krRes, kpiRes, delivRes, staffRes, notifRes] = await Promise.all([
         db.from('business_goals').select('*, business_goal_actions(*)').eq('organization_id', orgId),
         db.from('okr_objectives').select('*').eq('organization_id', orgId),
@@ -404,17 +486,17 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         db.from('okr_kpis').select('*').eq('organization_id', orgId),
         canViewOrgWide
           ? db.from('daily_deliverables').select('*').eq('organization_id', orgId)
-          : myStaffRow
+          : activeMyStaffRow
           ? db
               .from('daily_deliverables')
               .select('*')
               .eq('organization_id', orgId)
-              .eq('assigned_staff_id', myStaffRow.id)
+              .eq('assigned_staff_id', activeMyStaffRow.id)
               .eq('plan_status', 'approved')
           : Promise.resolve({ data: [], error: null }),
         canViewOrgWide
           ? db.from('staff_profiles').select('*').eq('organization_id', orgId).order('created_at')
-          : Promise.resolve({ data: myStaffRow ? [myStaffRow] : [], error: null }),
+          : Promise.resolve({ data: activeMyStaffRow ? [activeMyStaffRow] : [], error: null }),
         db
           .from('in_app_notifications')
           .select('*')
@@ -446,7 +528,8 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           'staff.manage',
           'team.manage',
         ]),
-        myStaffProfile: myStaffRow ? mapStaffRow(myStaffRow) : null,
+        canApproveSalary: await callerHasStrictPermission(db, req, orgId, 'salary.approve'),
+        myStaffProfile: activeMyStaffRow ? mapStaffRow(activeMyStaffRow) : null,
         goals: goalsRes.data || [],
         objectives: (objRes.data || []).map(mapObjectiveRow),
         keyResults: (krRes.data || []).map(mapKrRow),
@@ -1118,18 +1201,23 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       const email = String(body.email || '').trim().toLowerCase();
       const username = String(
         body.username || `${firstName}.${lastName}`.toLowerCase().replace(/[^a-z0-9._-]+/g, '')
-      ).trim();
+      )
+        .trim()
+        .toLowerCase();
       const roleKey = String(body.roleKey || 'client_staff');
       const threshold = Number(body.dailySuccessThreshold ?? 85);
       const initialPassword =
-        typeof body.initialPassword === 'string' && body.initialPassword.length >= 8
-          ? body.initialPassword
+        typeof body.initialPassword === 'string' && body.initialPassword.trim().length > 0
+          ? body.initialPassword.trim()
           : null;
 
-      if (!firstName || !lastName || !email.includes('@') || username.length < 2) {
-        return res
-          .status(400)
-          .json({ error: 'Provide valid first name, last name, email, and username.' });
+      if (!firstName || !lastName || !isValidStaffEmail(email) || !/^[a-z0-9._-]{2,64}$/.test(username)) {
+        return res.status(400).json({
+          error: 'Provide valid first name, last name, work email address, and username (2-64 letters/numbers/._-).',
+        });
+      }
+      if (initialPassword && initialPassword.length < 8) {
+        return res.status(400).json({ error: 'Initial password must be at least 8 characters long.' });
       }
       if (!['client_owner', 'client_admin', 'client_manager', 'client_staff'].includes(roleKey)) {
         return res.status(400).json({ error: 'Invalid staff role selected.' });
@@ -1140,68 +1228,94 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           .json({ error: 'Daily success threshold must be between 1 and 100.' });
       }
 
+      // Pre-validate workspace role configuration & manager before creating Auth accounts
+      const resolvedRoleId = await resolveOrgRoleId(db, orgId, roleKey);
+      if (!resolvedRoleId) {
+        return res.status(400).json({
+          error: `Workspace role "${roleKey}" is not configured for this workspace.`,
+        });
+      }
+
       if (body.managerStaffId) {
-        const { data: mgr } = await db
+        if (!isUuid(body.managerStaffId)) {
+          return res.status(400).json({ error: 'Invalid manager staff ID.' });
+        }
+        const { data: mgr, error: mgrErr } = await db
           .from('staff_profiles')
           .select('id')
           .eq('id', body.managerStaffId)
           .eq('organization_id', orgId)
           .maybeSingle();
+        if (mgrErr) return res.status(400).json({ error: mgrErr.message });
         if (!mgr) {
           return res.status(400).json({ error: 'Manager must belong to the same workspace.' });
         }
       }
 
-      // Check existing user profile or create Supabase Auth user safely (never store plaintext password)
+      // Prevent duplicate staff creation in the same org BEFORE Auth creation
+      const { data: existingOrgStaff, error: existingOrgErr } = await db
+        .from('staff_profiles')
+        .select('*')
+        .eq('organization_id', orgId);
+      if (existingOrgErr) {
+        return res.status(400).json({ error: existingOrgErr.message });
+      }
+      const duplicateByEmail = (existingOrgStaff || []).find(
+        (s: any) => String(s.email || '').trim().toLowerCase() === email
+      );
+      if (duplicateByEmail) {
+        if (body.idempotencyKey && duplicateByEmail.auth_user_id) {
+          return res.status(200).json(mapStaffRow(duplicateByEmail));
+        }
+        return res.status(409).json({
+          error: `A staff member with email "${email}" already exists in this workspace.`,
+        });
+      }
+      const duplicateByUsername = (existingOrgStaff || []).find(
+        (s: any) => String(s.username || '').trim().toLowerCase() === username
+      );
+      if (duplicateByUsername) {
+        return res.status(409).json({
+          error: `Username "${username}" is already in use in this workspace.`,
+        });
+      }
+
+      // Lookup or provision Supabase Auth user safely (never duplicate Auth accounts, never store plaintext password)
       let authUserId: string | null = null;
+      let freshlyCreatedAuthUserId: string | null = null;
       let inviteStatus: StaffProfileRecord['inviteStatus'] = 'pending';
 
-      const { data: existingProfile } = await db
+      const { data: existingProfile, error: profileLookupErr } = await db
         .from('user_profiles')
-        .select('id')
+        .select('id, email')
         .eq('email', email)
         .maybeSingle();
+      if (profileLookupErr) {
+        return res.status(400).json({ error: profileLookupErr.message });
+      }
 
       if (existingProfile?.id) {
         authUserId = existingProfile.id;
         inviteStatus = 'active';
       } else if (authAdmin?.auth?.admin) {
         const fullName = `${firstName} ${lastName}`.trim();
-        if (initialPassword) {
-          const created = await authAdmin.auth.admin.createUser({
-            email,
-            password: initialPassword,
-            email_confirm: true,
-            user_metadata: {
-              full_name: fullName,
-              username,
-              password_setup_required: true,
-              organization_id: orgId,
-            },
-          });
-          if (created.error && !String(created.error.message || '').toLowerCase().includes('already')) {
-            return res.status(400).json({ error: created.error.message });
+        if (typeof authAdmin.auth.admin.listUsers === 'function') {
+          const listed = await authAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
+          const matchedAuthUser = (listed?.data?.users || []).find(
+            (u: any) => String(u.email || '').trim().toLowerCase() === email
+          );
+          if (matchedAuthUser?.id) {
+            authUserId = matchedAuthUser.id;
+            inviteStatus = 'active';
           }
-          authUserId = created.data?.user?.id || null;
-          inviteStatus = 'active';
-        } else {
-          const invited = await authAdmin.auth.admin.inviteUserByEmail(email, {
-            data: {
-              full_name: fullName,
-              username,
-              password_setup_required: true,
-              organization_id: orgId,
-            },
-          });
-          if (!invited.error && invited.data?.user?.id) {
-            authUserId = invited.data.user.id;
-            inviteStatus = 'invited';
-          } else {
-            const tempSecret = crypto.randomBytes(24).toString('base64url');
+        }
+
+        if (!authUserId) {
+          if (initialPassword) {
             const created = await authAdmin.auth.admin.createUser({
               email,
-              password: tempSecret,
-              email_confirm: false,
+              password: initialPassword,
+              email_confirm: true,
               user_metadata: {
                 full_name: fullName,
                 username,
@@ -1209,70 +1323,163 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
                 organization_id: orgId,
               },
             });
-            if (created.error) {
-              return res.status(400).json({ error: created.error.message });
+            if (created.error || !created.data?.user?.id) {
+              return res.status(400).json({
+                error: created.error?.message || 'Unable to provision authentication user.',
+              });
             }
-            authUserId = created.data?.user?.id || null;
-            inviteStatus = 'invited';
+            authUserId = created.data.user.id;
+            freshlyCreatedAuthUserId = authUserId;
+            inviteStatus = 'active';
+          } else {
+            const invited = await authAdmin.auth.admin.inviteUserByEmail(email, {
+              data: {
+                full_name: fullName,
+                username,
+                password_setup_required: true,
+                organization_id: orgId,
+              },
+            });
+            if (!invited.error && invited.data?.user?.id) {
+              authUserId = invited.data.user.id;
+              freshlyCreatedAuthUserId = authUserId;
+              inviteStatus = 'invited';
+            } else {
+              const tempSecret = crypto.randomBytes(24).toString('base64url');
+              const created = await authAdmin.auth.admin.createUser({
+                email,
+                password: tempSecret,
+                email_confirm: false,
+                user_metadata: {
+                  full_name: fullName,
+                  username,
+                  password_setup_required: true,
+                  organization_id: orgId,
+                },
+              });
+              if (created.error || !created.data?.user?.id) {
+                return res.status(400).json({
+                  error:
+                    created.error?.message ||
+                    invited.error?.message ||
+                    'Unable to create Supabase Auth staff user.',
+                });
+              }
+              authUserId = created.data.user.id;
+              freshlyCreatedAuthUserId = authUserId;
+              inviteStatus = 'invited';
+            }
           }
         }
       }
 
-      if (authUserId) {
-        const initials = `${firstName[0] || ''}${lastName[0] || ''}`.toUpperCase() || 'ST';
-        await db.from('user_profiles').upsert(
-          {
-            id: authUserId,
-            email,
-            full_name: `${firstName} ${lastName}`.trim(),
-            avatar_initials: initials,
-            status: 'active',
-          },
-          { onConflict: 'id' }
-        );
+      const rollbackFreshAuthUser = async () => {
+        if (freshlyCreatedAuthUserId && authAdmin?.auth?.admin?.deleteUser) {
+          try {
+            await authAdmin.auth.admin.deleteUser(freshlyCreatedAuthUserId);
+          } catch {
+            console.error('[Staff Provisioning] Compensating auth rollback failed.');
+          }
+        }
+      };
 
-        const roleId = await resolveOrgRoleId(db, orgId, roleKey);
-        if (roleId) {
-          await db.from('organization_members').upsert(
+      const employmentStatus = inviteStatus === 'invited' ? 'invited' : 'active';
+      let staffRow: any = null;
+      let usedTxRpc = false;
+
+      if (authUserId && typeof db.rpc === 'function') {
+        const rpcRes = await db.rpc('provision_staff_member_tx', {
+          p_organization_id: orgId,
+          p_auth_user_id: authUserId,
+          p_first_name: firstName,
+          p_last_name: lastName,
+          p_username: username,
+          p_email: email,
+          p_phone: String(body.phone || '').trim(),
+          p_department: String(body.department || 'Operations').trim(),
+          p_job_title: String(body.jobTitle || 'Team Member').trim(),
+          p_staff_code: body.staffCode ? String(body.staffCode).trim() : null,
+          p_employment_status: employmentStatus,
+          p_role_key: roleKey,
+          p_manager_staff_id: body.managerStaffId || null,
+          p_start_date: body.startDate || null,
+          p_daily_success_threshold: threshold,
+          p_invite_status: inviteStatus,
+          p_created_by: req.user.id,
+        });
+        if (!rpcRes.error && rpcRes.data) {
+          staffRow = rpcRes.data;
+          usedTxRpc = true;
+        } else if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+          await rollbackFreshAuthUser();
+          return res.status(400).json({ error: rpcRes.error.message });
+        }
+      }
+
+      if (!usedTxRpc) {
+        if (authUserId) {
+          const initials = `${firstName[0] || ''}${lastName[0] || ''}`.toUpperCase() || 'ST';
+          const { error: upProfileErr } = await db.from('user_profiles').upsert(
+            {
+              id: authUserId,
+              email,
+              full_name: `${firstName} ${lastName}`.trim(),
+              avatar_initials: initials,
+              status: 'active',
+            },
+            { onConflict: 'id' }
+          );
+          if (upProfileErr) {
+            await rollbackFreshAuthUser();
+            return res.status(400).json({ error: upProfileErr.message });
+          }
+
+          const { error: memberErr } = await db.from('organization_members').upsert(
             {
               organization_id: orgId,
               user_id: authUserId,
-              role_id: roleId,
+              role_id: resolvedRoleId,
               membership_status: 'active',
             },
             { onConflict: 'organization_id,user_id' }
           );
+          if (memberErr) {
+            await rollbackFreshAuthUser();
+            return res.status(400).json({ error: memberErr.message });
+          }
         }
-      }
 
-      const { data: staffRow, error: insertErr } = await db
-        .from('staff_profiles')
-        .insert({
-          organization_id: orgId,
-          auth_user_id: authUserId,
-          first_name: firstName,
-          last_name: lastName,
-          username,
-          email,
-          phone: String(body.phone || '').trim(),
-          department: String(body.department || 'Operations').trim(),
-          job_title: String(body.jobTitle || 'Team Member').trim(),
-          staff_code: body.staffCode ? String(body.staffCode).trim() : null,
-          employment_status: inviteStatus === 'invited' ? 'invited' : 'active',
-          role_key: roleKey,
-          manager_staff_id: body.managerStaffId || null,
-          start_date: body.startDate || null,
-          daily_success_threshold: threshold,
-          invite_status: inviteStatus,
-          last_invited_at: inviteStatus === 'invited' ? new Date().toISOString() : null,
-          password_setup_required: true,
-          created_by: req.user.id,
-        })
-        .select('*')
-        .single();
+        const { data: insertedStaff, error: insertErr } = await db
+          .from('staff_profiles')
+          .insert({
+            organization_id: orgId,
+            auth_user_id: authUserId,
+            first_name: firstName,
+            last_name: lastName,
+            username,
+            email,
+            phone: String(body.phone || '').trim(),
+            department: String(body.department || 'Operations').trim(),
+            job_title: String(body.jobTitle || 'Team Member').trim(),
+            staff_code: body.staffCode ? String(body.staffCode).trim() : null,
+            employment_status: employmentStatus,
+            role_key: roleKey,
+            manager_staff_id: body.managerStaffId || null,
+            start_date: body.startDate || null,
+            daily_success_threshold: threshold,
+            invite_status: inviteStatus,
+            last_invited_at: inviteStatus === 'invited' ? new Date().toISOString() : null,
+            password_setup_required: true,
+            created_by: req.user.id,
+          })
+          .select('*')
+          .single();
 
-      if (insertErr || !staffRow) {
-        return res.status(400).json({ error: insertErr?.message || 'Could not create staff member.' });
+        if (insertErr || !insertedStaff) {
+          await rollbackFreshAuthUser();
+          return res.status(400).json({ error: insertErr?.message || 'Could not create staff member.' });
+        }
+        staffRow = insertedStaff;
       }
 
       await insertNotification(db, {
@@ -1305,7 +1512,6 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
   app.patch('/api/bi/staff/:staffId', requireAuth, async (req: any, res, next) => {
     try {
       const db = getDb(req);
-      const authAdmin = getAuthAdmin(req);
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
       const orgId = getOrgId(req);
       const { staffId } = req.params;
@@ -1316,12 +1522,13 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         return;
       }
 
-      const { data: existing } = await db
+      const { data: existing, error: fetchErr } = await db
         .from('staff_profiles')
         .select('*')
         .eq('id', staffId)
         .eq('organization_id', orgId)
         .maybeSingle();
+      if (fetchErr) return res.status(400).json({ error: fetchErr.message });
       if (!existing) return res.status(404).json({ error: 'Staff profile not found.' });
 
       const body = req.body || {};
@@ -1346,12 +1553,18 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         patch.role_key = body.roleKey;
         if (existing.auth_user_id) {
           const roleId = await resolveOrgRoleId(db, orgId, body.roleKey);
-          if (roleId) {
-            await db
-              .from('organization_members')
-              .update({ role_id: roleId })
-              .eq('organization_id', orgId)
-              .eq('user_id', existing.auth_user_id);
+          if (!roleId) {
+            return res.status(400).json({
+              error: `Workspace role "${body.roleKey}" is not configured for this workspace.`,
+            });
+          }
+          const { error: roleUpdateErr } = await db
+            .from('organization_members')
+            .update({ role_id: roleId })
+            .eq('organization_id', orgId)
+            .eq('user_id', existing.auth_user_id);
+          if (roleUpdateErr) {
+            return res.status(400).json({ error: roleUpdateErr.message });
           }
         }
       }
@@ -1369,29 +1582,39 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         patch.employment_status = body.employmentStatus;
         if (body.employmentStatus === 'deactivated') {
           patch.invite_status = 'deactivated';
+          // Strictly org-scoped deactivation: suspend only THIS org membership (never ban Auth globally)
           if (existing.auth_user_id) {
-            await db
+            const { error: suspendErr } = await db
               .from('organization_members')
               .update({ membership_status: 'suspended' })
               .eq('organization_id', orgId)
               .eq('user_id', existing.auth_user_id);
-            if (authAdmin?.auth?.admin?.updateUserById) {
-              await authAdmin.auth.admin
-                .updateUserById(existing.auth_user_id, { ban_duration: '876000h' })
-                .catch(() => {});
+            if (suspendErr) {
+              return res.status(400).json({ error: suspendErr.message });
             }
+          }
+          const { error: revokeInvErr } = await db
+            .from('staff_access_invitations')
+            .update({
+              status: 'revoked',
+              revoked_at: new Date().toISOString(),
+              revoked_by: req.user.id,
+            })
+            .eq('organization_id', orgId)
+            .eq('staff_id', staffId)
+            .eq('status', 'pending');
+          if (revokeInvErr && !isMissingTableError(revokeInvErr)) {
+            return res.status(400).json({ error: revokeInvErr.message });
           }
         } else if (body.employmentStatus === 'active' && existing.auth_user_id) {
           patch.invite_status = 'active';
-          await db
+          const { error: activateErr } = await db
             .from('organization_members')
             .update({ membership_status: 'active' })
             .eq('organization_id', orgId)
             .eq('user_id', existing.auth_user_id);
-          if (authAdmin?.auth?.admin?.updateUserById) {
-            await authAdmin.auth.admin
-              .updateUserById(existing.auth_user_id, { ban_duration: 'none' })
-              .catch(() => {});
+          if (activateErr) {
+            return res.status(400).json({ error: activateErr.message });
           }
         }
       }
@@ -1409,10 +1632,15 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         organizationId: orgId,
         actorUserId: req.user.id,
         actorName: req.user.fullName,
-        action: 'STAFF_PROFILE_UPDATED',
+        action:
+          body.employmentStatus === 'deactivated'
+            ? 'STAFF_PROFILE_DEACTIVATED'
+            : body.employmentStatus === 'active'
+            ? 'STAFF_PROFILE_REACTIVATED'
+            : 'STAFF_PROFILE_UPDATED',
         entityType: 'staff_profiles',
         entityId: staffId,
-        details: `Updated staff fields: ${Object.keys(patch).join(', ')}`,
+        details: `Updated staff fields in workspace: ${Object.keys(patch).join(', ')}`,
       });
 
       res.json(mapStaffRow(updated));
@@ -1453,11 +1681,14 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         }
       }
 
-      await db
+      const { error: resetUpdateErr } = await db
         .from('staff_profiles')
         .update({ password_setup_required: true, last_invited_at: new Date().toISOString() })
         .eq('id', staffId)
         .eq('organization_id', orgId);
+      if (resetUpdateErr) {
+        return res.status(400).json({ error: resetUpdateErr.message });
+      }
 
       await recordAuditLogDb(db, {
         organizationId: orgId,
@@ -1470,6 +1701,597 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       });
 
       res.json({ sent: true, email: staff.email });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3B. UNIQUE STAFF DASHBOARD ACCESS LINKS (ONBOARDING & REVOCATION)
+  // ---------------------------------------------------------------------------
+  app.get('/api/bi/staff/:staffId/access-link', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const orgId = getOrgId(req);
+      const { staffId } = req.params;
+      if (!orgId || !isUuid(orgId) || !isUuid(staffId)) {
+        return res.status(400).json({ error: 'Invalid workspace or staff ID.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
+        return;
+      }
+
+      const { data: rows, error } = await db
+        .from('staff_access_invitations')
+        .select('id, organization_id, staff_id, email, status, expires_at, last_generated_at, accepted_at, revoked_at, created_at')
+        .eq('organization_id', orgId)
+        .eq('staff_id', staffId)
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (error) {
+        if (isMissingTableError(error)) {
+          return res.status(503).json({
+            error: 'Staff access invitation table requires migration.',
+            migrationRequired: true,
+          });
+        }
+        return res.status(400).json({ error: error.message });
+      }
+
+      const latest = rows?.[0] || null;
+      res.json({
+        invitation: latest ? mapStaffAccessInvitation(latest) : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/bi/staff/:staffId/access-link', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const orgId = getOrgId(req);
+      const { staffId } = req.params;
+      if (!orgId || !isUuid(orgId) || !isUuid(staffId)) {
+        return res.status(400).json({ error: 'Invalid workspace or staff ID.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
+        return;
+      }
+
+      const { data: staff, error: staffErr } = await db
+        .from('staff_profiles')
+        .select('*')
+        .eq('id', staffId)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (staffErr) return res.status(400).json({ error: staffErr.message });
+      if (!staff) return res.status(404).json({ error: 'Staff member not found.' });
+      if (staff.employment_status === 'deactivated') {
+        return res.status(409).json({
+          error: 'Reactivate this staff member before generating a new access link.',
+        });
+      }
+
+      const rawHours = Number(req.body?.expiresInHours ?? 72);
+      const expiresInHours = Number.isFinite(rawHours) ? Math.min(720, Math.max(1, Math.round(rawHours))) : 72;
+      const nowIso = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000).toISOString();
+
+      // Revoke any previously pending access tokens for this staff member
+      const { error: revokeErr } = await db
+        .from('staff_access_invitations')
+        .update({ status: 'revoked', revoked_at: nowIso, revoked_by: req.user.id })
+        .eq('organization_id', orgId)
+        .eq('staff_id', staffId)
+        .eq('status', 'pending');
+      if (revokeErr) {
+        if (isMissingTableError(revokeErr)) {
+          return res.status(503).json({
+            error: 'Staff access invitation table requires migration.',
+            migrationRequired: true,
+          });
+        }
+        return res.status(400).json({ error: revokeErr.message });
+      }
+
+      const rawToken = generateRawInviteToken();
+      const tokenHash = hashInviteToken(rawToken);
+
+      const { data: created, error: insertErr } = await db
+        .from('staff_access_invitations')
+        .insert({
+          organization_id: orgId,
+          staff_id: staffId,
+          email: String(staff.email || '').trim().toLowerCase(),
+          token_hash: tokenHash,
+          status: 'pending',
+          expires_at: expiresAt,
+          created_by: req.user.id,
+          last_generated_at: nowIso,
+        })
+        .select('id, organization_id, staff_id, email, status, expires_at, last_generated_at, accepted_at, revoked_at, created_at')
+        .single();
+
+      if (insertErr || !created) {
+        return res.status(400).json({ error: insertErr?.message || 'Could not generate access link.' });
+      }
+
+      await db
+        .from('staff_profiles')
+        .update({
+          last_invited_at: nowIso,
+          invite_status: staff.invite_status === 'active' ? 'active' : 'invited',
+        })
+        .eq('id', staffId)
+        .eq('organization_id', orgId);
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user.id,
+        actorName: req.user.fullName,
+        action: 'STAFF_ACCESS_LINK_GENERATED',
+        entityType: 'staff_access_invitations',
+        entityId: created.id,
+        details: `Generated one-time access link for staff ${staffId} expiring at ${expiresAt}.`,
+      });
+
+      const inviteUrl = `${resolveCanonicalAppOrigin()}/staff-invite?token=${encodeURIComponent(rawToken)}`;
+      res.status(201).json({
+        invitation: mapStaffAccessInvitation(created),
+        inviteUrl,
+        expiresAt,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/bi/staff/:staffId/access-link/revoke', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const orgId = getOrgId(req);
+      const { staffId } = req.params;
+      if (!orgId || !isUuid(orgId) || !isUuid(staffId)) {
+        return res.status(400).json({ error: 'Invalid workspace or staff ID.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: revokedRows, error } = await db
+        .from('staff_access_invitations')
+        .update({ status: 'revoked', revoked_at: nowIso, revoked_by: req.user.id })
+        .eq('organization_id', orgId)
+        .eq('staff_id', staffId)
+        .eq('status', 'pending')
+        .select('id');
+
+      if (error) return res.status(400).json({ error: error.message });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user.id,
+        actorName: req.user.fullName,
+        action: 'STAFF_ACCESS_LINK_REVOKED',
+        entityType: 'staff_profiles',
+        entityId: staffId,
+        details: `Revoked ${(revokedRows || []).length} pending staff access link(s).`,
+      });
+
+      res.json({ revoked: true, count: (revokedRows || []).length });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  async function validateStaffInvitationToken(db: SupabaseClient, rawToken: string) {
+    const clean = String(rawToken || '').trim();
+    if (!/^[A-Za-z0-9_-]{20,160}$/.test(clean)) {
+      return { ok: false as const, status: 400, code: 'invalid', error: 'Malformed access link token.' };
+    }
+    const tokenHash = hashInviteToken(clean);
+    const { data: invite, error: invErr } = await db
+      .from('staff_access_invitations')
+      .select('*')
+      .eq('token_hash', tokenHash)
+      .maybeSingle();
+
+    if (invErr) {
+      if (isMissingTableError(invErr)) {
+        return { ok: false as const, status: 503, code: 'migration_required', error: 'Invitation storage unavailable.' };
+      }
+      return { ok: false as const, status: 400, code: 'error', error: invErr.message };
+    }
+    if (!invite) {
+      return { ok: false as const, status: 404, code: 'invalid', error: 'This staff access link is invalid.' };
+    }
+    if (invite.status === 'revoked') {
+      return { ok: false as const, status: 410, code: 'revoked', error: 'This staff access link has been revoked by an administrator.' };
+    }
+    if (invite.status === 'accepted') {
+      return { ok: false as const, status: 410, code: 'used', error: 'This staff access link has already been used.' };
+    }
+    if (invite.status === 'expired' || new Date(invite.expires_at).getTime() <= Date.now()) {
+      if (invite.status === 'pending') {
+        await db
+          .from('staff_access_invitations')
+          .update({ status: 'expired' })
+          .eq('id', invite.id);
+      }
+      return { ok: false as const, status: 410, code: 'expired', error: 'This staff access link has expired. Ask your workspace admin to generate a new one.' };
+    }
+
+    const [{ data: staff }, { data: org }] = await Promise.all([
+      db
+        .from('staff_profiles')
+        .select('id, organization_id, auth_user_id, first_name, last_name, email, job_title, department, role_key, employment_status, password_setup_required')
+        .eq('id', invite.staff_id)
+        .eq('organization_id', invite.organization_id)
+        .maybeSingle(),
+      db
+        .from('organizations')
+        .select('id, name, status')
+        .eq('id', invite.organization_id)
+        .maybeSingle(),
+    ]);
+
+    if (!staff || !org) {
+      return { ok: false as const, status: 404, code: 'invalid', error: 'Associated staff profile or workspace was not found.' };
+    }
+    if (staff.employment_status === 'deactivated' || org.status === 'archived') {
+      return { ok: false as const, status: 403, code: 'deactivated', error: 'Staff access for this workspace is deactivated.' };
+    }
+    return { ok: true as const, invite, staff, org, tokenHash };
+  }
+
+  async function finalizeStaffInvitationConsumption(params: {
+    db: SupabaseClient;
+    invite: any;
+    staff: any;
+    tokenHash: string;
+    userId: string;
+    verifiedEmail: string;
+  }) {
+    const { db, invite, staff, tokenHash, userId, verifiedEmail } = params;
+    const cleanEmail = verifiedEmail.trim().toLowerCase();
+    if (
+      cleanEmail !== String(invite.email || '').trim().toLowerCase() ||
+      cleanEmail !== String(staff.email || '').trim().toLowerCase()
+    ) {
+      return {
+        ok: false as const,
+        status: 403,
+        error: 'Your signed-in account email does not match the invited staff email address.',
+      };
+    }
+
+    if (typeof db.rpc === 'function') {
+      const rpcRes = await db.rpc('consume_staff_access_invitation', {
+        p_token_hash: tokenHash,
+        p_user_id: userId,
+        p_user_email: cleanEmail,
+      });
+      if (!rpcRes.error && rpcRes.data) {
+        return { ok: true as const };
+      }
+      if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+        return { ok: false as const, status: 409, error: rpcRes.error.message };
+      }
+    }
+
+    const roleId = await resolveOrgRoleId(db, invite.organization_id, staff.role_key);
+    if (!roleId) {
+      return { ok: false as const, status: 400, error: 'Workspace role configuration is missing.' };
+    }
+
+    // Conditionally consume pending token (one-time lock in non-RPC fallback)
+    const nowIso = new Date().toISOString();
+    const { data: consumedRow, error: consumeErr } = await db
+      .from('staff_access_invitations')
+      .update({
+        status: 'accepted',
+        accepted_at: nowIso,
+        accepted_by_user_id: userId,
+      })
+      .eq('id', invite.id)
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle();
+
+    if (consumeErr) {
+      return { ok: false as const, status: 400, error: consumeErr.message };
+    }
+    if (!consumedRow) {
+      return { ok: false as const, status: 409, error: 'This staff access link has already been used or revoked.' };
+    }
+
+    const initials =
+      `${String(staff.first_name || '')[0] || ''}${String(staff.last_name || '')[0] || ''}`.toUpperCase() ||
+      'ST';
+    const { error: upErr } = await db.from('user_profiles').upsert(
+      {
+        id: userId,
+        email: cleanEmail,
+        full_name: `${staff.first_name} ${staff.last_name}`.trim(),
+        avatar_initials: initials,
+        status: 'active',
+      },
+      { onConflict: 'id' }
+    );
+    if (upErr) return { ok: false as const, status: 400, error: upErr.message };
+
+    const { error: memErr } = await db.from('organization_members').upsert(
+      {
+        organization_id: invite.organization_id,
+        user_id: userId,
+        role_id: roleId,
+        membership_status: 'active',
+      },
+      { onConflict: 'organization_id,user_id' }
+    );
+    if (memErr) return { ok: false as const, status: 400, error: memErr.message };
+
+    const { error: spErr } = await db
+      .from('staff_profiles')
+      .update({
+        auth_user_id: userId,
+        employment_status: staff.employment_status === 'invited' ? 'active' : staff.employment_status,
+        invite_status: 'active',
+        password_setup_required: false,
+      })
+      .eq('id', staff.id)
+      .eq('organization_id', invite.organization_id);
+    if (spErr) return { ok: false as const, status: 400, error: spErr.message };
+
+    return { ok: true as const };
+  }
+
+  app.get('/api/staff-invitations/validate', async (req: any, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const check = await validateStaffInvitationToken(db, String(req.query?.token || ''));
+      if (!check.ok) {
+        return res.status(check.status).json({
+          valid: false,
+          status: check.code,
+          error: check.error,
+        });
+      }
+      const { invite, staff, org } = check;
+      const { data: existingProfile } = await db
+        .from('user_profiles')
+        .select('id')
+        .eq('email', String(invite.email).toLowerCase())
+        .maybeSingle();
+
+      res.json({
+        valid: true,
+        status: 'pending',
+        invitation: {
+          organizationId: org.id,
+          organizationName: org.name,
+          staffId: staff.id,
+          firstName: staff.first_name,
+          lastName: staff.last_name,
+          fullName: `${staff.first_name} ${staff.last_name}`.trim(),
+          email: invite.email,
+          jobTitle: staff.job_title,
+          department: staff.department,
+          expiresAt: invite.expires_at,
+          hasExistingAccount: Boolean(existingProfile?.id) && !staff.password_setup_required,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/staff-invitations/accept', requireAuth, async (req: any, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const check = await validateStaffInvitationToken(db, String(req.body?.token || ''));
+      if (!check.ok) {
+        return res.status(check.status).json({ error: check.error });
+      }
+      const result = await finalizeStaffInvitationConsumption({
+        db,
+        invite: check.invite,
+        staff: check.staff,
+        tokenHash: check.tokenHash,
+        userId: req.user.id,
+        verifiedEmail: String(req.user.email || ''),
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+
+      await recordAuditLogDb(db, {
+        organizationId: check.invite.organization_id,
+        actorUserId: req.user.id,
+        actorName: req.user.fullName || check.staff.email,
+        action: 'STAFF_ACCESS_LINK_ACCEPTED',
+        entityType: 'staff_access_invitations',
+        entityId: check.invite.id,
+        details: `Staff member ${check.staff.id} accepted onboarding access link.`,
+      });
+
+      res.json({
+        accepted: true,
+        organizationId: check.invite.organization_id,
+        staffId: check.staff.id,
+        email: check.invite.email,
+        redirectPath: '/staff-portal',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/staff-invitations/complete', async (req: any, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const db = getDb(req);
+      const authAdmin = getAuthAdmin(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+
+      const check = await validateStaffInvitationToken(db, String(req.body?.token || ''));
+      if (!check.ok) {
+        return res.status(check.status).json({ error: check.error });
+      }
+      const { invite, staff, tokenHash } = check;
+      const targetEmail = String(invite.email || '').trim().toLowerCase();
+
+      // If caller already sends a Bearer JWT, verify signed-in email strictly matches invitation email
+      const authHeader = String(req.headers?.authorization || '');
+      if (authHeader.startsWith('Bearer ') && authAdmin?.auth?.getUser) {
+        const jwt = authHeader.slice(7).trim();
+        const { data: callerData } = await authAdmin.auth.getUser(jwt);
+        if (callerData?.user?.id) {
+          const callerEmail = String(callerData.user.email || '').trim().toLowerCase();
+          if (callerEmail !== targetEmail) {
+            return res.status(403).json({
+              error: `You are currently signed in as ${callerEmail}. Sign out first before claiming an invite for ${targetEmail}.`,
+            });
+          }
+          const consumed = await finalizeStaffInvitationConsumption({
+            db,
+            invite,
+            staff,
+            tokenHash,
+            userId: callerData.user.id,
+            verifiedEmail: callerEmail,
+          });
+          if (!consumed.ok) return res.status(consumed.status).json({ error: consumed.error });
+          await recordAuditLogDb(db, {
+            organizationId: invite.organization_id,
+            actorUserId: callerData.user.id,
+            actorName: `${staff.first_name} ${staff.last_name}`.trim(),
+            action: 'STAFF_ACCESS_LINK_ACCEPTED',
+            entityType: 'staff_access_invitations',
+            entityId: invite.id,
+            details: `Staff member ${staff.id} accepted onboarding access link via active session.`,
+          });
+          return res.json({
+            accepted: true,
+            organizationId: invite.organization_id,
+            staffId: staff.id,
+            email: targetEmail,
+            redirectPath: '/staff-portal',
+          });
+        }
+      }
+
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!password || password.length < 8) {
+        return res.status(400).json({
+          error: 'Provide a strong password (at least 8 characters) or sign in with your existing account.',
+        });
+      }
+
+      if (!authAdmin?.auth?.admin) {
+        return res.status(503).json({ error: 'Authentication provisioning service unavailable.' });
+      }
+
+      let authUserId: string | null = staff.auth_user_id || null;
+      let existingUserObj: any = null;
+
+      if (authUserId && typeof authAdmin.auth.admin.getUserById === 'function') {
+        const byId = await authAdmin.auth.admin.getUserById(authUserId);
+        if (!byId.error && byId.data?.user) existingUserObj = byId.data.user;
+      }
+      if (!existingUserObj && typeof authAdmin.auth.admin.listUsers === 'function') {
+        const listed = await authAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
+        existingUserObj =
+          (listed?.data?.users || []).find(
+            (u: any) => String(u.email || '').trim().toLowerCase() === targetEmail
+          ) || null;
+        if (existingUserObj?.id) authUserId = existingUserObj.id;
+      }
+
+      if (existingUserObj?.id) {
+        // Guard existing multi-org or previously activated user accounts from password overwrite
+        const hasSignedInBefore = Boolean(existingUserObj.last_sign_in_at);
+        const alreadyActiveUser =
+          Boolean(existingUserObj.email_confirmed_at) && !staff.password_setup_required;
+        if (hasSignedInBefore || alreadyActiveUser) {
+          return res.status(409).json({
+            requiresSignIn: true,
+            email: targetEmail,
+            error:
+              'An account already exists for this email. Please sign in with your existing password on this page to activate access.',
+          });
+        }
+        const updatedAuth = await authAdmin.auth.admin.updateUserById(existingUserObj.id, {
+          password,
+          email_confirm: true,
+          user_metadata: {
+            ...(existingUserObj.user_metadata || {}),
+            full_name: `${staff.first_name} ${staff.last_name}`.trim(),
+            password_setup_required: false,
+          },
+        });
+        if (updatedAuth.error) {
+          return res.status(400).json({ error: updatedAuth.error.message });
+        }
+        authUserId = existingUserObj.id;
+      } else {
+        const createdAuth = await authAdmin.auth.admin.createUser({
+          email: targetEmail,
+          password,
+          email_confirm: true,
+          user_metadata: {
+            full_name: `${staff.first_name} ${staff.last_name}`.trim(),
+            password_setup_required: false,
+            organization_id: invite.organization_id,
+          },
+        });
+        if (createdAuth.error || !createdAuth.data?.user?.id) {
+          return res.status(400).json({
+            error: createdAuth.error?.message || 'Unable to create your staff login.',
+          });
+        }
+        authUserId = createdAuth.data.user.id;
+      }
+
+      const consumed = await finalizeStaffInvitationConsumption({
+        db,
+        invite,
+        staff,
+        tokenHash,
+        userId: authUserId!,
+        verifiedEmail: targetEmail,
+      });
+      if (!consumed.ok) {
+        return res.status(consumed.status).json({ error: consumed.error });
+      }
+
+      await recordAuditLogDb(db, {
+        organizationId: invite.organization_id,
+        actorUserId: authUserId!,
+        actorName: `${staff.first_name} ${staff.last_name}`.trim(),
+        action: 'STAFF_ACCESS_LINK_ACCEPTED',
+        entityType: 'staff_access_invitations',
+        entityId: invite.id,
+        details: `Staff member ${staff.id} completed access link onboarding.`,
+      });
+
+      res.json({
+        accepted: true,
+        organizationId: invite.organization_id,
+        staffId: staff.id,
+        email: targetEmail,
+        redirectPath: '/staff-portal',
+      });
     } catch (err) {
       next(err);
     }
@@ -1582,12 +2404,19 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           ? req.query.date
           : todayIsoDate();
 
-      const { data: staffRow } = await db
+      const { data: staffRow, error: staffErr } = await db
         .from('staff_profiles')
         .select('*')
         .eq('organization_id', orgId)
         .eq('auth_user_id', req.user.id)
         .maybeSingle();
+
+      if (staffErr) return res.status(400).json({ error: staffErr.message });
+      if (staffRow && staffRow.employment_status === 'deactivated') {
+        return res
+          .status(403)
+          .json({ error: 'Your staff access for this workspace has been deactivated.' });
+      }
 
       if (!staffRow) {
         return res.json({
@@ -1736,13 +2565,13 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       ]);
       const { data: myStaff } = await db
         .from('staff_profiles')
-        .select('id')
+        .select('id, employment_status')
         .eq('organization_id', orgId)
         .eq('auth_user_id', req.user.id)
         .maybeSingle();
 
-      if (!isManager && (!myStaff || deliv.assigned_staff_id !== myStaff.id)) {
-        return res.status(403).json({ error: 'You can only update deliverables assigned to you.' });
+      if (!isManager && (!myStaff || myStaff.employment_status === 'deactivated' || deliv.assigned_staff_id !== myStaff.id)) {
+        return res.status(403).json({ error: 'Active workspace staff access is required for your assigned deliverables.' });
       }
 
       if (!isManager && deliv.review_status === 'approved') {
@@ -1887,6 +2716,10 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         .eq('auth_user_id', req.user.id)
         .maybeSingle();
 
+      if (myStaff && myStaff.employment_status === 'deactivated') {
+        return res.status(403).json({ error: 'Your staff access for this workspace has been deactivated.' });
+      }
+
       const staffId = isUuid(body.staffId) ? body.staffId : myStaff?.id;
       if (!staffId) {
         return res.status(400).json({ error: 'No staff profile found for this user in workspace.' });
@@ -1904,6 +2737,9 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         .eq('organization_id', orgId)
         .maybeSingle();
       if (!staffRow) return res.status(404).json({ error: 'Staff profile not found.' });
+      if (staffRow.employment_status === 'deactivated') {
+        return res.status(403).json({ error: 'Deactivated staff cannot submit daily reports.' });
+      }
 
       // Check existing active report for same staff & date
       const { data: existingReport } = await db
@@ -1929,11 +2765,26 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         }
         revisionNumber = Number(existingReport.revision_number || 1) + 1;
         previousReportId = existingReport.id;
-        await db
-          .from('daily_performance_reports')
-          .update({ status: 'superseded' })
-          .eq('id', existingReport.id)
-          .eq('organization_id', orgId);
+        let supersededViaRpc = false;
+        if (typeof db.rpc === 'function') {
+          const supRpc = await db.rpc('supersede_returned_daily_report', {
+            p_organization_id: orgId,
+            p_report_id: existingReport.id,
+          });
+          if (!supRpc.error) {
+            supersededViaRpc = true;
+          } else if (!isMissingRpcError(supRpc.error)) {
+            return res.status(400).json({ error: supRpc.error.message });
+          }
+        }
+        if (!supersededViaRpc) {
+          const { error: supErr } = await db
+            .from('daily_performance_reports')
+            .update({ status: 'superseded' })
+            .eq('id', existingReport.id)
+            .eq('organization_id', orgId);
+          if (supErr) return res.status(400).json({ error: supErr.message });
+        }
       }
 
       const { data: delivRows } = await db
@@ -2584,19 +3435,35 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       if (!orgId || !isUuid(orgId) || !isUuid(appraisalId)) {
         return res.status(400).json({ error: 'Invalid workspace or appraisal ID.' });
       }
-      if (!(await assertOrgAccess(req, res, orgId, ['appraisal.manage', 'org.manage']))) {
+      if (!(await assertOrgAccess(req, res, orgId, ['appraisal.manage', 'okr.review', 'org.manage']))) {
         return;
       }
 
-      const { data: existing } = await db
+      const { data: existing, error: fetchErr } = await db
         .from('performance_appraisals')
         .select('*')
         .eq('id', appraisalId)
         .eq('organization_id', orgId)
         .maybeSingle();
+      if (fetchErr) return res.status(400).json({ error: fetchErr.message });
       if (!existing) return res.status(404).json({ error: 'Appraisal not found.' });
 
+      if (existing.status === 'finalized') {
+        return res.status(409).json({ error: 'Finalized appraisals are locked and cannot be edited.' });
+      }
+
       const body = req.body || {};
+      if (
+        body.salaryReviewStatus === 'approved_by_human' ||
+        body.approvedBy !== undefined ||
+        body.approvedAt !== undefined
+      ) {
+        return res.status(403).json({
+          error:
+            'Salary approval and approval timestamps can only be set through the dedicated human salary-decision endpoint by an authorized approver.',
+        });
+      }
+
       const patch: Record<string, any> = {};
 
       if (typeof body.managerNotes === 'string') patch.manager_notes = body.managerNotes.trim();
@@ -2610,11 +3477,7 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       ) {
         patch.recommended_action = body.recommendedAction;
       }
-      if (
-        ['not_applicable', 'recommended_for_review', 'approved_by_human', 'deferred'].includes(
-          body.salaryReviewStatus
-        )
-      ) {
+      if (['not_applicable', 'recommended_for_review', 'deferred'].includes(body.salaryReviewStatus)) {
         patch.salary_review_status = body.salaryReviewStatus;
       }
 
@@ -2641,10 +3504,6 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
 
       if (['draft', 'shared_with_staff', 'finalized'].includes(body.status)) {
         patch.status = body.status;
-        if (body.status === 'finalized') {
-          patch.approved_by = req.user.id;
-          patch.approved_at = new Date().toISOString();
-        }
       }
 
       const { data: updated, error } = await db
@@ -2694,23 +3553,199 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
     }
   });
 
-  // ---------------------------------------------------------------------------
-  // 6. IN-APP NOTIFICATIONS
-  // ---------------------------------------------------------------------------
-  app.get('/api/notifications', requireAuth, async (req: any, res, next) => {
+  app.post('/api/bi/appraisals/:id/salary-decision', requireAuth, async (req: any, res, next) => {
     try {
       const db = getDb(req);
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
       const orgId = getOrgId(req);
+      const appraisalId = req.params.id;
+      if (!orgId || !isUuid(orgId) || !isUuid(appraisalId)) {
+        return res.status(400).json({ error: 'Invalid workspace or appraisal ID.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId))) {
+        return;
+      }
+
+      // Dedicated strict permission gate: requires explicit salary.approve (or * / platform admin)
+      const hasSalaryPerm = await callerHasStrictPermission(db, req, orgId, 'salary.approve');
+      if (!hasSalaryPerm) {
+        return res.status(403).json({
+          error: 'Explicit salary.approve permission is required to approve or reject salary reviews.',
+        });
+      }
+
+      const body = req.body || {};
+      const decision = String(body.decision || '').trim();
+      const notes = String(body.notes || '').trim();
+      if (!['approved', 'rejected', 'deferred'].includes(decision)) {
+        return res.status(400).json({ error: 'Decision must be approved, rejected, or deferred.' });
+      }
+
+      const { data: existing, error: fetchErr } = await db
+        .from('performance_appraisals')
+        .select('*')
+        .eq('id', appraisalId)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (fetchErr) return res.status(400).json({ error: fetchErr.message });
+      if (!existing) return res.status(404).json({ error: 'Appraisal not found.' });
+
+      if (existing.status === 'finalized') {
+        return res.status(409).json({
+          error: 'Finalized appraisals are locked and cannot receive salary decision changes.',
+        });
+      }
+
+      const { data: targetStaff } = await db
+        .from('staff_profiles')
+        .select('id, auth_user_id, first_name, last_name')
+        .eq('id', existing.staff_id)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+
+      if (targetStaff?.auth_user_id && targetStaff.auth_user_id === req.user.id) {
+        return res.status(403).json({ error: 'You cannot approve your own salary review.' });
+      }
+
+      const nextSalaryStatus =
+        decision === 'approved'
+          ? 'approved_by_human'
+          : decision === 'rejected'
+          ? 'not_applicable'
+          : 'deferred';
+      const nowIso = new Date().toISOString();
+
+      let updatedAppraisal: any = null;
+      let approvalRecord: any = null;
+      let usedRpc = false;
+
+      if (typeof db.rpc === 'function') {
+        const rpcRes = await db.rpc('approve_appraisal_salary_tx', {
+          p_organization_id: orgId,
+          p_appraisal_id: appraisalId,
+          p_decided_by: req.user.id,
+          p_decision: decision,
+          p_notes: notes,
+        });
+        if (!rpcRes.error && rpcRes.data) {
+          updatedAppraisal = rpcRes.data.appraisal;
+          approvalRecord = rpcRes.data.approval;
+          usedRpc = true;
+        } else if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+          return res.status(400).json({ error: rpcRes.error.message });
+        }
+      }
+
+      if (!usedRpc) {
+        const { data: insertedApproval, error: appErr } = await db
+          .from('appraisal_salary_approvals')
+          .insert({
+            organization_id: orgId,
+            appraisal_id: appraisalId,
+            staff_id: existing.staff_id,
+            decision,
+            decided_by: req.user.id,
+            decided_at: nowIso,
+            notes,
+          })
+          .select('*')
+          .single();
+        if (appErr && !isMissingTableError(appErr)) {
+          return res.status(400).json({ error: appErr.message });
+        }
+        approvalRecord = insertedApproval || {
+          organization_id: orgId,
+          appraisal_id: appraisalId,
+          staff_id: existing.staff_id,
+          decision,
+          decided_by: req.user.id,
+          decided_at: nowIso,
+          notes,
+        };
+
+        const patch: Record<string, any> = {
+          salary_review_status: nextSalaryStatus,
+          ...(notes ? { salary_review_notes: notes } : {}),
+        };
+        if (decision === 'approved') {
+          patch.approved_by = req.user.id;
+          patch.approved_at = nowIso;
+        }
+        const { data: updated, error: updErr } = await db
+          .from('performance_appraisals')
+          .update(patch)
+          .eq('id', appraisalId)
+          .eq('organization_id', orgId)
+          .select('*')
+          .single();
+        if (updErr || !updated) {
+          return res.status(400).json({ error: updErr?.message || 'Could not record salary decision.' });
+        }
+        updatedAppraisal = updated;
+      }
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user.id,
+        actorName: req.user.fullName,
+        action: `APPRAISAL_SALARY_${decision.toUpperCase()}`,
+        entityType: 'performance_appraisals',
+        entityId: appraisalId,
+        details: `Recorded human salary decision="${decision}" for staff ${existing.staff_id}.`,
+      });
+
+      res.json({
+        ...mapAppraisalRow(updatedAppraisal),
+        approval: approvalRecord,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 6. IN-APP NOTIFICATIONS (STRICT ACTIVE ORG + RECIPIENT SCOPING)
+  // ---------------------------------------------------------------------------
+  async function resolveActiveUserOrgIds(db: SupabaseClient, req: any): Promise<string[]> {
+    const orgs = await getAccessibleOrganizationsDb(db, req.user, Boolean(req.isPlatformAdmin));
+    return orgs.map((o) => o.id).filter(isUuid);
+  }
+
+  app.get('/api/notifications', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const requestedOrgId = getOrgId(req);
+
+      let scopedOrgIds: string[] = [];
+      if (requestedOrgId && requestedOrgId !== 'all') {
+        if (!isUuid(requestedOrgId)) {
+          return res.status(400).json({ error: 'Invalid workspace ID.' });
+        }
+        if (!(await assertOrgAccess(req, res, requestedOrgId))) {
+          return;
+        }
+        scopedOrgIds = [requestedOrgId];
+      } else {
+        scopedOrgIds = await resolveActiveUserOrgIds(db, req);
+        if (scopedOrgIds.length === 0) {
+          return res.json([]);
+        }
+      }
+
       let query = db
         .from('in_app_notifications')
         .select('*')
         .eq('recipient_user_id', req.user.id)
         .order('created_at', { ascending: false })
         .limit(30);
-      if (orgId && orgId !== 'all' && isUuid(orgId)) {
-        query = query.eq('organization_id', orgId);
+
+      if (scopedOrgIds.length === 1) {
+        query = query.eq('organization_id', scopedOrgIds[0]);
+      } else {
+        query = query.in('organization_id', scopedOrgIds);
       }
+
       const { data, error } = await query;
       if (error) {
         if (isMissingTableError(error)) return res.json([]);
@@ -2727,11 +3762,40 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       const db = getDb(req);
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
       if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid notification ID.' });
-      const { data, error } = await db
+      const requestedOrgId = getOrgId(req);
+      if (requestedOrgId && requestedOrgId !== 'all' && !isUuid(requestedOrgId)) {
+        return res.status(400).json({ error: 'Invalid workspace ID.' });
+      }
+
+      const { data: existing, error: fetchErr } = await db
         .from('in_app_notifications')
-        .update({ is_read: true, read_at: new Date().toISOString() })
+        .select('*')
         .eq('id', req.params.id)
         .eq('recipient_user_id', req.user.id)
+        .maybeSingle();
+      if (fetchErr) return res.status(400).json({ error: fetchErr.message });
+      if (!existing) return res.status(404).json({ error: 'Notification not found.' });
+
+      if (requestedOrgId && requestedOrgId !== 'all' && existing.organization_id !== requestedOrgId) {
+        return res.status(403).json({ error: 'Notification does not belong to the selected workspace.' });
+      }
+      const canAccess = await canUserAccessOrganizationDb(
+        db,
+        req.user,
+        existing.organization_id,
+        Boolean(req.isPlatformAdmin)
+      );
+      if (!canAccess) {
+        return res.status(403).json({ error: 'Workspace access is inactive for this notification.' });
+      }
+
+      const readAt = existing.read_at || new Date().toISOString();
+      const { data, error } = await db
+        .from('in_app_notifications')
+        .update({ is_read: true, read_at: readAt })
+        .eq('id', req.params.id)
+        .eq('recipient_user_id', req.user.id)
+        .eq('organization_id', existing.organization_id)
         .select('*')
         .maybeSingle();
       if (error) return res.status(400).json({ error: error.message });
@@ -2746,17 +3810,41 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
     try {
       const db = getDb(req);
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
-      const orgId = getOrgId(req);
+      const requestedOrgId = getOrgId(req);
+
+      let scopedOrgIds: string[] = [];
+      if (requestedOrgId && requestedOrgId !== 'all') {
+        if (!isUuid(requestedOrgId)) {
+          return res.status(400).json({ error: 'Invalid workspace ID.' });
+        }
+        if (!(await assertOrgAccess(req, res, requestedOrgId))) {
+          return;
+        }
+        scopedOrgIds = [requestedOrgId];
+      } else {
+        scopedOrgIds = await resolveActiveUserOrgIds(db, req);
+        if (scopedOrgIds.length === 0) {
+          return res.json({ updated: true, count: 0 });
+        }
+      }
+
       let query = db
         .from('in_app_notifications')
         .update({ is_read: true, read_at: new Date().toISOString() })
         .eq('recipient_user_id', req.user.id)
         .eq('is_read', false);
-      if (orgId && orgId !== 'all' && isUuid(orgId)) {
-        query = query.eq('organization_id', orgId);
+
+      if (scopedOrgIds.length === 1) {
+        query = query.eq('organization_id', scopedOrgIds[0]);
+      } else {
+        query = query.in('organization_id', scopedOrgIds);
       }
-      await query;
-      res.json({ updated: true });
+
+      const { data, error } = await query.select('id');
+      if (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      res.json({ updated: true, count: Array.isArray(data) ? data.length : 0 });
     } catch (err) {
       next(err);
     }

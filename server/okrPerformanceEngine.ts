@@ -181,6 +181,40 @@ export interface LiveOrgMetrics {
   brandContextSummary: string;
 }
 
+function dedupeById<T extends { id?: string | null }>(rows: T[] | null | undefined): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows || []) {
+    const id = row?.id ? String(row.id) : '';
+    if (id) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+const FRESH_WINDOW_DAYS = 180;
+
+function countRecentRows(rows: Array<{ created_at?: string | null; updated_at?: string | null }>): {
+  withTimestamp: number;
+  recentCount: number;
+} {
+  const cutoffMs = Date.now() - FRESH_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  let withTimestamp = 0;
+  let recentCount = 0;
+  for (const r of rows) {
+    const raw = r.updated_at || r.created_at;
+    if (!raw) continue;
+    const ms = new Date(raw).getTime();
+    if (!Number.isFinite(ms)) continue;
+    withTimestamp += 1;
+    if (ms >= cutoffMs) recentCount += 1;
+  }
+  return { withTimestamp, recentCount };
+}
+
 export async function collectBiBusinessEvidence(
   db: SupabaseClient,
   orgId: string
@@ -206,24 +240,24 @@ export async function collectBiBusinessEvidence(
       .maybeSingle(),
     db
       .from('ai_knowledge_documents')
-      .select('title, category')
+      .select('id, title, category')
       .eq('organization_id', orgId)
       .limit(10),
-    db.from('contacts').select('id, status').eq('organization_id', orgId),
+    db.from('contacts').select('id, status, created_at, updated_at').eq('organization_id', orgId),
     db
       .from('opportunities')
-      .select('id, stage_name, estimated_value_minor, lead_source')
+      .select('id, stage_name, estimated_value_minor, lead_source, created_at, updated_at')
       .eq('organization_id', orgId),
     db
       .from('finance_transactions')
-      .select('id, status, transaction_type, amount_minor')
+      .select('id, status, transaction_type, amount_minor, created_at')
       .eq('organization_id', orgId),
-    db.from('marketing_campaigns').select('id, status').eq('organization_id', orgId),
+    db.from('marketing_campaigns').select('id, status, created_at').eq('organization_id', orgId),
     db
       .from('ad_campaigns')
-      .select('id, status, reported_spend_minor, reported_conversions')
+      .select('id, status, reported_spend_minor, reported_conversions, created_at, updated_at')
       .eq('organization_id', orgId),
-    db.from('content_posts').select('id, status').eq('organization_id', orgId),
+    db.from('content_posts').select('id, status, created_at, updated_at').eq('organization_id', orgId),
     db.from('business_goals').select('id, title, status').eq('organization_id', orgId),
     db
       .from('staff_profiles')
@@ -232,51 +266,84 @@ export async function collectBiBusinessEvidence(
       .neq('employment_status', 'deactivated'),
   ]);
 
-  const org = orgRes.data as any;
-  const brand = brandRes.data as any;
-  const knowledge = (knowledgeRes.data || []) as any[];
-  const contacts = (contactsRes.data || []) as any[];
-  const opps = (oppsRes.data || []) as any[];
-  const finance = (financeRes.data || []) as any[];
-  const marketing = (marketingRes.data || []) as any[];
-  const ads = (adsRes.data || []) as any[];
-  const content = (contentRes.data || []) as any[];
-  const goals = (goalsRes.data || []) as any[];
-  const staff = (staffRes.data || []) as any[];
+  const erroredSources: Array<{ source: string; message: string }> = [];
+  const checkErr = (source: string, err: any) => {
+    if (err) {
+      erroredSources.push({
+        source,
+        message: String(err.message || err.code || 'Query failed'),
+      });
+      return true;
+    }
+    return false;
+  };
+
+  checkErr('organizations', orgRes.error);
+  checkErr('organization_brand_profiles', brandRes.error);
+  checkErr('ai_knowledge_documents', knowledgeRes.error);
+  const contactsErr = checkErr('contacts', contactsRes.error);
+  const oppsErr = checkErr('opportunities', oppsRes.error);
+  const financeErr = checkErr('finance_transactions', financeRes.error);
+  const marketingErr = checkErr('marketing_campaigns', marketingRes.error);
+  const adsErr = checkErr('ad_campaigns', adsRes.error);
+  const contentErr = checkErr('content_posts', contentRes.error);
+  checkErr('business_goals', goalsRes.error);
+  checkErr('staff_profiles', staffRes.error);
+
+  const org = orgRes.error ? null : (orgRes.data as any);
+  const brand = brandRes.error ? null : (brandRes.data as any);
+  const knowledge = knowledgeRes.error ? [] : dedupeById((knowledgeRes.data || []) as any[]);
+  const contacts = contactsErr ? [] : dedupeById((contactsRes.data || []) as any[]);
+  const opps = oppsErr ? [] : dedupeById((oppsRes.data || []) as any[]);
+  const finance = financeErr ? [] : dedupeById((financeRes.data || []) as any[]);
+  const marketing = marketingErr ? [] : dedupeById((marketingRes.data || []) as any[]);
+  const ads = adsErr ? [] : dedupeById((adsRes.data || []) as any[]);
+  const content = contentErr ? [] : dedupeById((contentRes.data || []) as any[]);
+  const goals = goalsRes.error ? [] : dedupeById((goalsRes.data || []) as any[]);
+  const staff = staffRes.error ? [] : dedupeById((staffRes.data || []) as any[]);
 
   const currency = String(org?.currency || 'NGN');
-  const wonOpps = opps.filter((o) => o.stage_name === 'Won');
-  const openOpps = opps.filter((o) => !['Won', 'Lost'].includes(String(o.stage_name || '')));
-  const qualifiedOrWon = opps.filter((o) =>
+  const validOpps = opps.filter((o) => Boolean(String(o.stage_name || '').trim()));
+  const wonOpps = validOpps.filter((o) => o.stage_name === 'Won');
+  const openOpps = validOpps.filter((o) => !['Won', 'Lost'].includes(String(o.stage_name || '')));
+  const qualifiedOrWon = validOpps.filter((o) =>
     ['Qualified', 'Consultation/Demo', 'Proposal Sent', 'Negotiation', 'Won'].includes(
       String(o.stage_name || '')
     )
   );
   const crmWonValueMinor = wonOpps.reduce(
-    (s, o) => s + (Number(o.estimated_value_minor) || 0),
+    (s, o) => s + Math.max(0, Number(o.estimated_value_minor) || 0),
     0
   );
   const crmOpenPipelineMinor = openOpps.reduce(
-    (s, o) => s + (Number(o.estimated_value_minor) || 0),
+    (s, o) => s + Math.max(0, Number(o.estimated_value_minor) || 0),
     0
   );
   const crmConversionPercent =
-    opps.length > 0 ? round2((wonOpps.length / opps.length) * 100) : null;
+    validOpps.length > 0 ? round2((wonOpps.length / validOpps.length) * 100) : null;
 
   const verifiedFinance = finance.filter(
-    (f) => f.status === 'verified' && f.transaction_type !== 'refund'
+    (f) =>
+      f.status === 'verified' &&
+      f.transaction_type !== 'refund' &&
+      Number.isFinite(Number(f.amount_minor)) &&
+      Number(f.amount_minor) > 0
   );
   const financeVerifiedRevenueMinor = verifiedFinance.reduce(
     (s, f) => s + (Number(f.amount_minor) || 0),
     0
   );
 
+  const validAds = ads.filter(
+    (a) =>
+      (Number(a.reported_spend_minor) || 0) > 0 || (Number(a.reported_conversions) || 0) > 0
+  );
   const adsActiveSpendMinor = ads.reduce(
-    (s, a) => s + (Number(a.reported_spend_minor) || 0),
+    (s, a) => s + Math.max(0, Number(a.reported_spend_minor) || 0),
     0
   );
   const adsReportedConversions = ads.reduce(
-    (s, a) => s + (Number(a.reported_conversions) || 0),
+    (s, a) => s + Math.max(0, Number(a.reported_conversions) || 0),
     0
   );
   const contentPublishedCount = content.filter((c) => c.status === 'published').length;
@@ -284,12 +351,38 @@ export async function collectBiBusinessEvidence(
   const modulesAnalyzed: string[] = [];
   const metricsAvailable: BiEvidenceSummary['metricsAvailable'] = [];
   const metricsUnavailable: string[] = [];
+  const sourceStatus: NonNullable<BiEvidenceSummary['sourceStatus']> = [];
+  let verifiedOperationalModules = 0;
 
-  if (contacts.length > 0 || opps.length > 0) {
+  // 1. CRM & Pipeline independent evaluation
+  const crmFreshness = countRecentRows([...contacts, ...validOpps]);
+  const crmStale = crmFreshness.withTimestamp > 0 && crmFreshness.recentCount === 0;
+  const crmTotal = contacts.length + validOpps.length;
+  if (contactsErr && oppsErr) {
+    sourceStatus.push({
+      module: 'CRM & Pipeline',
+      source: 'contacts, opportunities',
+      status: 'error',
+      recordCount: 0,
+      detail: 'CRM queries failed; data unavailable rather than zero.',
+    });
+    metricsUnavailable.push('CRM & Pipeline (query failed — unavailable)');
+  } else if (crmStale) {
+    sourceStatus.push({
+      module: 'CRM & Pipeline',
+      source: 'contacts, opportunities',
+      status: 'insufficient',
+      recordCount: crmTotal,
+      recentRecordCount: crmFreshness.recentCount,
+      detail: `All ${crmTotal} CRM records are older than ${FRESH_WINDOW_DAYS} days.`,
+    });
+    metricsUnavailable.push(`CRM & Pipeline (records older than ${FRESH_WINDOW_DAYS} days)`);
+  } else if (validOpps.length >= 1 || contacts.length >= 2) {
+    verifiedOperationalModules += 1;
     modulesAnalyzed.push('CRM & Pipeline');
     metricsAvailable.push(
       { label: 'CRM Contacts', value: String(contacts.length), source: 'contacts' },
-      { label: 'Pipeline Opportunities', value: String(opps.length), source: 'opportunities' },
+      { label: 'Pipeline Opportunities', value: String(validOpps.length), source: 'opportunities' },
       { label: 'Won Deals', value: String(wonOpps.length), source: 'opportunities' }
     );
     if (crmConversionPercent !== null) {
@@ -299,40 +392,170 @@ export async function collectBiBusinessEvidence(
         source: 'opportunities',
       });
     }
+    sourceStatus.push({
+      module: 'CRM & Pipeline',
+      source: 'contacts, opportunities',
+      status: 'verified',
+      recordCount: crmTotal,
+      recentRecordCount: crmFreshness.withTimestamp > 0 ? crmFreshness.recentCount : crmTotal,
+      detail: `${contacts.length} unique contacts and ${validOpps.length} pipeline opportunities verified.`,
+    });
   } else {
-    metricsUnavailable.push('CRM & Pipeline (no recorded contacts or opportunities yet)');
+    sourceStatus.push({
+      module: 'CRM & Pipeline',
+      source: 'contacts, opportunities',
+      status: crmTotal === 0 ? 'empty' : 'insufficient',
+      recordCount: crmTotal,
+      detail: crmTotal === 0 ? 'No contacts or opportunities recorded.' : 'Insufficient CRM volume for baseline.',
+    });
+    metricsUnavailable.push('CRM & Pipeline (insufficient recorded contacts or opportunities yet)');
   }
 
-  if (verifiedFinance.length > 0) {
+  // 2. Finance independent evaluation
+  const finFreshness = countRecentRows(verifiedFinance);
+  const finStale = finFreshness.withTimestamp > 0 && finFreshness.recentCount === 0;
+  if (financeErr) {
+    sourceStatus.push({
+      module: 'Finance',
+      source: 'finance_transactions',
+      status: 'error',
+      recordCount: 0,
+      detail: 'Finance query failed; data unavailable.',
+    });
+    metricsUnavailable.push('Verified Revenue (query failed — unavailable)');
+  } else if (finStale) {
+    sourceStatus.push({
+      module: 'Finance',
+      source: 'finance_transactions',
+      status: 'insufficient',
+      recordCount: verifiedFinance.length,
+      recentRecordCount: 0,
+      detail: `Verified transactions are older than ${FRESH_WINDOW_DAYS} days.`,
+    });
+    metricsUnavailable.push(`Verified Revenue (no transactions within ${FRESH_WINDOW_DAYS} days)`);
+  } else if (verifiedFinance.length > 0 && financeVerifiedRevenueMinor > 0) {
+    verifiedOperationalModules += 1;
     modulesAnalyzed.push('Finance');
     metricsAvailable.push({
       label: `Verified Revenue (${currency})`,
       value: String(round2(financeVerifiedRevenueMinor / 100)),
       source: 'finance_transactions',
     });
+    sourceStatus.push({
+      module: 'Finance',
+      source: 'finance_transactions',
+      status: 'verified',
+      recordCount: verifiedFinance.length,
+      recentRecordCount: finFreshness.withTimestamp > 0 ? finFreshness.recentCount : verifiedFinance.length,
+      detail: `${verifiedFinance.length} positive verified transaction(s) recorded.`,
+    });
   } else {
+    sourceStatus.push({
+      module: 'Finance',
+      source: 'finance_transactions',
+      status: 'empty',
+      recordCount: 0,
+      detail: 'No positive verified finance transactions recorded.',
+    });
     metricsUnavailable.push('Verified Revenue (no verified finance transactions recorded yet)');
   }
 
-  if (ads.length > 0) {
+  // 3. Paid Ads independent evaluation
+  const adsFreshness = countRecentRows(validAds);
+  const adsStale = adsFreshness.withTimestamp > 0 && adsFreshness.recentCount === 0;
+  if (adsErr) {
+    sourceStatus.push({
+      module: 'Paid Advertising',
+      source: 'ad_campaigns',
+      status: 'error',
+      recordCount: 0,
+      detail: 'Ad campaigns query failed; data unavailable.',
+    });
+    metricsUnavailable.push('Paid Advertising (query failed — unavailable)');
+  } else if (adsStale) {
+    sourceStatus.push({
+      module: 'Paid Advertising',
+      source: 'ad_campaigns',
+      status: 'insufficient',
+      recordCount: validAds.length,
+      recentRecordCount: 0,
+      detail: `Tracked ad campaigns are older than ${FRESH_WINDOW_DAYS} days.`,
+    });
+    metricsUnavailable.push(`Paid Advertising (campaigns older than ${FRESH_WINDOW_DAYS} days)`);
+  } else if (validAds.length > 0) {
+    verifiedOperationalModules += 1;
     modulesAnalyzed.push('Paid Advertising');
     metricsAvailable.push({
       label: 'Tracked Ad Campaigns',
-      value: `${ads.length} campaigns (${adsReportedConversions} tracked conversions)`,
+      value: `${validAds.length} campaigns (${adsReportedConversions} tracked conversions)`,
       source: 'ad_campaigns',
     });
+    sourceStatus.push({
+      module: 'Paid Advertising',
+      source: 'ad_campaigns',
+      status: 'verified',
+      recordCount: validAds.length,
+      recentRecordCount: adsFreshness.withTimestamp > 0 ? adsFreshness.recentCount : validAds.length,
+      detail: `${validAds.length} campaign(s) with spend or conversion metrics.`,
+    });
   } else {
-    metricsUnavailable.push('Paid Advertising (no tracked ad campaigns recorded yet)');
+    sourceStatus.push({
+      module: 'Paid Advertising',
+      source: 'ad_campaigns',
+      status: ads.length === 0 ? 'empty' : 'insufficient',
+      recordCount: ads.length,
+      detail: ads.length === 0 ? 'No ad campaigns recorded.' : 'Ad campaigns have zero tracked spend and conversions.',
+    });
+    metricsUnavailable.push('Paid Advertising (no tracked ad campaigns with spend/conversions yet)');
   }
 
-  if (content.length > 0 || marketing.length > 0) {
+  // 4. Content & Marketing independent evaluation
+  const cmRows = [...content, ...marketing];
+  const cmFreshness = countRecentRows(cmRows);
+  const cmStale = cmFreshness.withTimestamp > 0 && cmFreshness.recentCount === 0;
+  if (contentErr && marketingErr) {
+    sourceStatus.push({
+      module: 'Content & Marketing',
+      source: 'content_posts, marketing_campaigns',
+      status: 'error',
+      recordCount: 0,
+      detail: 'Content & marketing queries failed; data unavailable.',
+    });
+    metricsUnavailable.push('Content & Marketing (query failed — unavailable)');
+  } else if (cmStale) {
+    sourceStatus.push({
+      module: 'Content & Marketing',
+      source: 'content_posts, marketing_campaigns',
+      status: 'insufficient',
+      recordCount: cmRows.length,
+      recentRecordCount: 0,
+      detail: `Content/marketing records are older than ${FRESH_WINDOW_DAYS} days.`,
+    });
+    metricsUnavailable.push(`Content & Marketing (activity older than ${FRESH_WINDOW_DAYS} days)`);
+  } else if (content.length > 0 || marketing.length > 0) {
+    verifiedOperationalModules += 1;
     modulesAnalyzed.push('Content & Marketing');
     metricsAvailable.push({
       label: 'Content & Marketing Activity',
       value: `${contentPublishedCount}/${content.length} published posts, ${marketing.length} campaigns`,
       source: 'content_posts / marketing_campaigns',
     });
+    sourceStatus.push({
+      module: 'Content & Marketing',
+      source: 'content_posts, marketing_campaigns',
+      status: 'verified',
+      recordCount: cmRows.length,
+      recentRecordCount: cmFreshness.withTimestamp > 0 ? cmFreshness.recentCount : cmRows.length,
+      detail: `${content.length} content post(s) and ${marketing.length} marketing campaign(s) verified.`,
+    });
   } else {
+    sourceStatus.push({
+      module: 'Content & Marketing',
+      source: 'content_posts, marketing_campaigns',
+      status: 'empty',
+      recordCount: 0,
+      detail: 'No content posts or marketing campaigns recorded.',
+    });
     metricsUnavailable.push('Content & Marketing (no content posts or marketing campaigns recorded yet)');
   }
 
@@ -342,15 +565,28 @@ export async function collectBiBusinessEvidence(
 
   const operationalSignals =
     contacts.length +
-    opps.length +
+    validOpps.length +
     verifiedFinance.length +
-    ads.length +
+    validAds.length +
     content.length +
     marketing.length;
-  const hasSufficientHistoricalData = operationalSignals >= 3;
+  const hasSufficientHistoricalData =
+    verifiedOperationalModules >= 2 && operationalSignals >= 3;
   const evidenceMode: BiAiExecutionMode = hasSufficientHistoricalData
     ? 'evidence_based'
     : 'forecast';
+
+  let modeReason = '';
+  if (hasSufficientHistoricalData) {
+    modeReason =
+      erroredSources.length > 0
+        ? `Evidence-based plan built from ${verifiedOperationalModules} verified modules (${operationalSignals} valid records); ${erroredSources.length} auxiliary source(s) failed to load and were excluded rather than zeroed.`
+        : `Evidence-based plan verified across ${verifiedOperationalModules} independent workspace modules (${operationalSignals} valid records).`;
+  } else if (erroredSources.length > 0 && verifiedOperationalModules < 2) {
+    modeReason = `Forecast mode active because ${erroredSources.length} workspace data query failed (${erroredSources.map((s) => s.source).join(', ')}) and fewer than 2 verified operational modules passed freshness & quality checks.`;
+  } else {
+    modeReason = `Forecast mode active: only ${verifiedOperationalModules} operational module(s) met minimum quality and recency checks (at least 2 independent modules and 3 valid records required).`;
+  }
 
   const brandParts: string[] = [];
   if (brand?.business_name) brandParts.push(`Brand: ${brand.business_name}`);
@@ -375,7 +611,7 @@ export async function collectBiBusinessEvidence(
     assumptionsMade: hasSufficientHistoricalData
       ? []
       : [
-          'Workspace lacks sufficient historical operational records; baselines are marked unknown/forecast.',
+          'Workspace lacks sufficient verified historical records across multiple modules; baselines are marked unknown/forecast.',
           'Daily targets and weekly milestones are forward-looking projections requiring admin validation.',
         ],
     additionalInformationRequired: hasSufficientHistoricalData
@@ -387,6 +623,9 @@ export async function collectBiBusinessEvidence(
           ...metricsUnavailable,
         ],
     forecastLabel: hasSufficientHistoricalData ? null : AI_FORECAST_LABEL,
+    modeReason,
+    erroredSources,
+    sourceStatus,
   };
 
   return {
@@ -395,7 +634,7 @@ export async function collectBiBusinessEvidence(
       organizationName: String(org?.name || 'Workspace'),
       currency,
       crmTotalContacts: contacts.length,
-      crmTotalOpportunities: opps.length,
+      crmTotalOpportunities: validOpps.length,
       crmQualifiedOrWonLeads: qualifiedOrWon.length,
       crmWonDeals: wonOpps.length,
       crmWonValueMinor,
@@ -403,7 +642,7 @@ export async function collectBiBusinessEvidence(
       crmConversionPercent,
       financeVerifiedRevenueMinor,
       financeVerifiedCount: verifiedFinance.length,
-      adsCount: ads.length,
+      adsCount: validAds.length,
       adsActiveSpendMinor,
       adsReportedConversions,
       marketingCampaignsCount: marketing.length,
