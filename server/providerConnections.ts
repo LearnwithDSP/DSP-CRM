@@ -84,8 +84,8 @@ function safeText(value: unknown, max = 500): string {
 }
 
 function parseProviderSlug(raw: unknown): MetaProviderSlug | null {
-  if (raw === 'social') return 'social';
-  if (raw === 'whatsapp') return 'whatsapp';
+  if (raw === 'social' || raw === 'meta_social') return 'social';
+  if (raw === 'whatsapp' || raw === 'whatsapp_business') return 'whatsapp';
   return null;
 }
 
