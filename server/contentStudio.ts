@@ -2215,6 +2215,16 @@ STRICT RULES:
       if (targets.some((target: any) => !target.id)) return res.status(400).json({ error: 'Each selected social account must have a valid account ID.' });
       const uniqueTargets = Array.from(new Map(targets.map((target: any) => [target.id, target])).values()) as Array<{ platform: ContentPost['platform']; id: string | null; label: string | null }>;
       const metaChannels = await fetchConnectedMetaSocialChannels(db, orgId, fetchImpl);
+      if (requestedTargets.length) {
+        const authorizedTargets = new Map(metaChannels.channels.map((channel) => [channel.id, channel]));
+        const invalidTarget = uniqueTargets.find((target) => {
+          const authorized = authorizedTargets.get(String(target.id));
+          return !authorized || authorized.platform !== target.platform || authorized.label !== target.label;
+        });
+        if (invalidTarget) {
+          return res.status(403).json({ error: 'One or more selected social accounts are not connected to this workspace. Refresh the channel list and try again.' });
+        }
+      }
       const now = new Date().toISOString();
       const scheduledRows: any[] = [];
       for (let index = 0; index < uniqueTargets.length; index += 1) {
