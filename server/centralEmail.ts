@@ -19,6 +19,11 @@ async function centralKey(db:SupabaseClient):Promise<string>{
   if(error||typeof data!=='string'||!data)throw new Error('Central Resend provider is not configured.');
   return data;
 }
+async function userResendKey(db:SupabaseClient,userId:string):Promise<string>{
+  const {data,error}=await db.rpc('get_user_resend_secret',{p_user_id:userId});
+  if(error||typeof data!=='string'||!data)throw new Error('Connect your personal Resend account before sending email.');
+  return data;
+}
 function unsubscribeToken(orgId:string,email:string):string {
   const secret=process.env.EMAIL_UNSUBSCRIBE_SECRET||'';
   if(secret.length<32)throw new Error('EMAIL_UNSUBSCRIBE_SECRET is not configured.');
@@ -61,18 +66,39 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       return res.json({configured:true,sendingDomain:domain,dailyLimit,defaultOrgDailyLimit:orgLimit,monthlyLimit,defaultOrgMonthlyLimit:orgMonthlyLimit});
     }catch(error){console.error('[Central email configuration]',error instanceof Error?error.name:'unknown');return res.status(502).json({error:'Could not securely configure the central email provider.'});}
   });
+  app.get('/api/email/resend-connection',requireAuth,async(req:any,res:Response)=>{
+    if(!serviceDb)return res.status(503).json({error:'Email service unavailable.'});
+    const {data}=await serviceDb.from('user_resend_connections').select('sending_domain,verified_at,created_at,updated_at').eq('user_id',req.user?.id).maybeSingle();
+    return res.setHeader('Cache-Control','no-store').json({connected:Boolean(data?.verified_at),sendingDomain:data?.sending_domain||null,verifiedAt:data?.verified_at||null});
+  });
+  app.put('/api/email/resend-connection',requireAuth,async(req:any,res:Response)=>{
+    if(!serviceDb)return res.status(503).json({error:'Email service unavailable.'});
+    const apiKey=clean(req.body?.apiKey,300),domain=clean(req.body?.sendingDomain,253).toLowerCase().replace(/^@/,'');
+    if(!/^re_[A-Za-z0-9_]+$/.test(apiKey)||!/^([a-z0-9-]+\\.)+[a-z]{2,}$/i.test(domain))return res.status(400).json({error:'Enter a valid Resend API key and sending domain.'});
+    try{
+      const check=await fetch('https://api.resend.com/domains',{headers:{Authorization:`Bearer ${apiKey}`},signal:AbortSignal.timeout(12000)});
+      if(!check.ok)return res.status(422).json({error:'Resend rejected this API key. Check that it is active.'});
+      const payload=await check.json() as {data?:Array<{name?:string;status?:string}>};
+      const verified=(payload.data||[]).some(d=>d.name?.toLowerCase()===domain&&d.status==='verified');
+      if(!verified)return res.status(422).json({error:'This domain is not verified in the Resend account associated with this API key.'});
+      const stored=await serviceDb.rpc('store_user_resend_secret',{p_user_id:req.user.id,p_secret:apiKey});
+      if(stored.error)throw new Error('Secure credential storage failed.');
+      const {error}=await serviceDb.from('user_resend_connections').upsert({user_id:req.user.id,sending_domain:domain,verified_at:new Date().toISOString(),updated_at:new Date().toISOString()},{onConflict:'user_id'});
+      if(error)throw error;
+      return res.setHeader('Cache-Control','no-store').json({connected:true,sendingDomain:domain});
+    }catch(error){console.error('[User Resend connection]',error instanceof Error?error.name:'unknown');return res.status(502).json({error:'Could not securely save your Resend connection.'});}
+  });
   app.get('/api/email/sender-profile',requireAuth,async(req:any,res:Response)=>{
     const orgId=clean(req.header('x-organization-id'),64);
     if(!UUID.test(orgId))return res.status(400).json({error:'Select one active workspace.'});
     if(!(await assertOrgAccess(req,res,orgId,'crm.write')))return;
     if(!serviceDb)return res.status(503).json({error:'Email service unavailable.'});
-    const [{data:profile},{data:usage},{data:settings},{data:secret}]=await Promise.all([
+    const [{data:profile},{data:usage},{data:connection}]=await Promise.all([
       serviceDb.from('email_sender_profiles').select('*').eq('organization_id',orgId).maybeSingle(),
       serviceDb.from('email_usage_daily').select('sent,reserved,failed,usage_date').eq('organization_id',orgId).eq('usage_date',new Date().toISOString().slice(0,10)).maybeSingle(),
-      serviceDb.from('platform_email_settings').select('sending_domain,default_org_daily_limit,default_org_monthly_limit,verified_at').eq('id',true).maybeSingle(),
-      serviceDb.from('platform_provider_secret_references').select('provider_key').eq('provider_key','resend').maybeSingle()
+      serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',req.user?.id).maybeSingle()
     ]);
-    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},isPlatformAdmin:await isPlatformAdmin(serviceDb,req.user?.id),platform:{configured:Boolean(secret)&&Boolean(settings?.verified_at),sendingDomain:settings?.sending_domain||null,dailyLimit:settings?.default_org_daily_limit||0,monthlyLimit:settings?.default_org_monthly_limit||0}});
+    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},isPlatformAdmin:await isPlatformAdmin(serviceDb,req.user?.id),platform:{configured:Boolean(connection?.verified_at),sendingDomain:connection?.sending_domain||null}});
   });
   app.put('/api/email/sender-profile',requireAuth,async(req:any,res:Response)=>{
     const orgId=clean(req.header('x-organization-id'),64);
@@ -81,10 +107,10 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     if(!serviceDb)return res.status(503).json({error:'Email service unavailable.'});
     const senderName=clean(req.body?.senderName,100),replyTo=clean(req.body?.replyToEmail,254).toLowerCase();
     const senderLocal=clean(req.body?.senderLocalPart,64).toLowerCase();
-    const {data:settings}=await serviceDb.from('platform_email_settings').select('sending_domain,verified_at').eq('id',true).maybeSingle();
-    if(!settings?.sending_domain||!settings.verified_at)return res.status(503).json({error:'DSP CRM central email service is not configured yet.'});
+    const {data:connection}=await serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',req.user?.id).maybeSingle();
+    if(!connection?.sending_domain||!connection.verified_at)return res.status(409).json({error:'Connect and verify your personal Resend account first.'});
     if(!senderName||!/^[a-z0-9._+-]+$/.test(senderLocal)|| (replyTo&&!emailPattern.test(replyTo)))return res.status(400).json({error:'Enter a sender name, valid sender address name and optional valid reply-to email.'});
-    const senderEmail=`${senderLocal}@${settings.sending_domain}`;
+    const senderEmail=`${senderLocal}@${connection.sending_domain}`;
     const {data,error}=await serviceDb.from('email_sender_profiles').upsert({organization_id:orgId,sender_name:senderName,sender_email:senderEmail,reply_to_email:replyTo||null,updated_at:new Date().toISOString()},{onConflict:'organization_id'}).select('*').single();
     if(error)return res.status(400).json({error:'Unable to save sender identity.'});
     return res.json({profile:data});
@@ -109,11 +135,13 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     if(!serviceDb)return res.status(503).json({error:'Email service unavailable.'});
     const to=clean(req.body?.to,254).toLowerCase(),subject=clean(req.body?.subject,180),html=clean(req.body?.html,50000),contactId=clean(req.body?.contactId,64);
     if(!emailPattern.test(to)||!subject||!html)return res.status(400).json({error:'A valid recipient, subject and email body are required.'});
-    const [{data:profile},{data:settings}]=await Promise.all([
+    const [{data:profile},{data:settings},{data:connection}]=await Promise.all([
       serviceDb.from('email_sender_profiles').select('*').eq('organization_id',orgId).maybeSingle(),
-      serviceDb.from('platform_email_settings').select('sending_domain,daily_limit,default_org_daily_limit,monthly_limit,default_org_monthly_limit,verified_at').eq('id',true).maybeSingle()
+      serviceDb.from('platform_email_settings').select('daily_limit,default_org_daily_limit,monthly_limit,default_org_monthly_limit').eq('id',true).maybeSingle(),
+      serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',req.user?.id).maybeSingle()
     ]);
-    if(!profile||!settings?.verified_at)return res.status(409).json({error:'Configure the organisation sender profile before sending.'});
+    if(!profile)return res.status(409).json({error:'Configure your organisation sender profile before sending.'});
+    if(!connection?.verified_at||!connection.sending_domain||!profile.sender_email.toLowerCase().endsWith('@'+connection.sending_domain))return res.status(409).json({error:'Connect your personal Resend account and save a sender identity on its verified domain.'});
     if(contactId&&(!process.env.PUBLIC_APP_URL||String(process.env.EMAIL_UNSUBSCRIBE_SECRET||'').length<32))return res.status(503).json({error:'Marketing email unsubscribe configuration is incomplete. Contact the platform administrator.'});
     if(contactId){
       const {data:contact}=await serviceDb.from('contacts').select('id,email,consent_status,consent').eq('id',contactId).eq('organization_id',orgId).maybeSingle();
@@ -123,10 +151,10 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     if(suppressed)return res.status(422).json({error:'This recipient is on the organisation suppression list.'});
     let reservation:string|undefined;
     try{
-      const {data:reserved,error:reserveError}=await serviceDb.rpc('reserve_email_quota',{p_organization_id:orgId,p_org_daily_limit:settings.default_org_daily_limit,p_platform_daily_limit:settings.daily_limit,p_org_monthly_limit:settings.default_org_monthly_limit,p_platform_monthly_limit:settings.monthly_limit});
+      const {data:reserved,error:reserveError}=await serviceDb.rpc('reserve_email_quota',{p_organization_id:orgId,p_org_daily_limit:settings?.default_org_daily_limit||1000,p_platform_daily_limit:settings?.daily_limit||10000,p_org_monthly_limit:settings?.default_org_monthly_limit||10000,p_platform_monthly_limit:settings?.monthly_limit||100000});
       if(reserveError||typeof reserved!=='string')return res.status(429).json({error:reserveError?.message?.includes('platform')?'DSP CRM has reached its daily email capacity. Try again tomorrow.':'This organisation has reached its daily email allowance.'});
       reservation=reserved;
-      const key=await centralKey(serviceDb);
+      const key=await userResendKey(serviceDb,req.user.id);
       const token=contactId?unsubscribeToken(orgId,to):'';
       const unsubscribeUrl=contactId?`${process.env.PUBLIC_APP_URL||''}/api/email/unsubscribe?organizationId=${orgId}&email=${encodeURIComponent(to)}&token=${encodeURIComponent(token)}`:undefined;
       const emailHtml=contactId?`${html}<p style="font-size:12px;color:#777;margin-top:24px"><a href="${unsubscribeUrl}">Unsubscribe</a></p>`:html;
@@ -138,7 +166,7 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       return res.status(202).json({accepted:true,providerMessageId:result.id,status:'accepted_by_provider'});
     }catch(error){
       if(reservation)await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'failed'});
-      console.error('[Central email send]',error instanceof Error?error.name:'unknown');
+      console.error('[User Resend email send]',error instanceof Error?error.name:'unknown');
       return res.status(503).json({error:'Email could not be sent. Check the central email configuration.'});
     }
   });
