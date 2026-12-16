@@ -5,7 +5,7 @@ import {useApp} from '../../contexts/AppContext';
 type Campaign={id:string;name:string;subject:string;status:string;next_run_at:string|null;timezone:string;recurrence_enabled:boolean;recurrence_days:number[];delivery_times:string[];sent_count:number;failed_count:number};
 const weekdays=[{value:1,label:'Mon'},{value:2,label:'Tue'},{value:3,label:'Wed'},{value:4,label:'Thu'},{value:5,label:'Fri'},{value:6,label:'Sat'},{value:7,label:'Sun'}];
 
-export const EmailCampaignPlanner:React.FC=()=>{
+export const EmailCampaignPlanner:React.FC<{contactIds:string[];audienceLabel:string}>=({contactIds:audienceContactIds,audienceLabel})=>{
  const {activeOrgId,hasPermission,showToast}=useApp();
  const editor=useRef<HTMLDivElement>(null);
  const [name,setName]=useState('Email campaign');
@@ -13,7 +13,6 @@ export const EmailCampaignPlanner:React.FC=()=>{
  const [html,setHtml]=useState('');
  const [imageUrl,setImageUrl]=useState('');
  const [segment,setSegment]=useState('All contacts');
- const [contactIds,setContactIds]=useState('');
  const [recurring,setRecurring]=useState(true);
  const [days,setDays]=useState<number[]>([1,3,5]);
  const [times,setTimes]=useState<string[]>(['10:00','17:00']);
@@ -32,7 +31,7 @@ export const EmailCampaignPlanner:React.FC=()=>{
  const toggleTime=(time:string)=>setTimes(old=>old.includes(time)?old.filter(x=>x!==time):[...old,time].sort());
  const save=async()=>{if(!activeOrgId||activeOrgId==='all'){setError('Select one workspace.');return;}if(!canWrite){setError('You do not have permission to schedule campaigns.');return;}
  const body=editor.current?.innerHTML||html;if(!subject.trim()||!body.replace(/<[^>]*>/g,'').trim()){setError('Add an email subject and body.');return;}
- const ids=contactIds.split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);
+ const ids=audienceContactIds;
  if(!ids.length){setError('Paste at least one contact ID from your CRM audience.');return;}
  if(recurring&&(!days.length||!times.length)){setError('Select at least one weekday and delivery time.');return;}
  if(!recurring&&!scheduledAt){setError('Choose a send date and time.');return;}
@@ -48,8 +47,7 @@ export const EmailCampaignPlanner:React.FC=()=>{
    <div className="space-y-3">
     <div><label className="block text-xs font-semibold mb-1">Campaign name</label><input value={name} onChange={e=>setName(e.target.value)} className="w-full border rounded-lg p-2.5 text-sm"/></div>
     <div><label className="block text-xs font-semibold mb-1">Email subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="A clear, engaging subject line" className="w-full border rounded-lg p-2.5 text-sm"/></div>
-    <div><label className="block text-xs font-semibold mb-1">Audience description</label><input value={segment} onChange={e=>setSegment(e.target.value)} className="w-full border rounded-lg p-2.5 text-sm"/></div>
-    <div><label className="block text-xs font-semibold mb-1">Contact IDs (comma-separated)</label><textarea value={contactIds} onChange={e=>setContactIds(e.target.value)} rows={2} placeholder="Paste CRM contact IDs for this audience" className="w-full border rounded-lg p-2.5 text-xs"/></div>
+    <div><label className="block text-xs font-semibold mb-1">Selected CRM audience</label><div className="w-full border rounded-lg p-2.5 text-sm">{audienceLabel} · {audienceContactIds.length} contacts selected</div></div>
     <div><label className="block text-xs font-semibold mb-2">Email content</label>
      <div className="flex flex-wrap gap-1 border border-b-0 rounded-t-lg p-2 bg-[#f8faf8]">
       {['bold','italic','underline','insertUnorderedList','insertOrderedList'].map(cmd=><button key={cmd} type="button" onClick={()=>command(cmd)} className="border rounded px-2 py-1 text-xs">{cmd==='insertUnorderedList'?'• List':cmd==='insertOrderedList'?'1. List':cmd[0].toUpperCase()+cmd.slice(1)}</button>)}
