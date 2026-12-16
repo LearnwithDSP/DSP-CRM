@@ -74,7 +74,7 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
   app.put('/api/email/resend-connection',requireAuth,async(req:any,res:Response)=>{
     if(!serviceDb)return res.status(503).json({error:'Email service unavailable.'});
     const apiKey=clean(req.body?.apiKey,300),domain=clean(req.body?.sendingDomain,253).toLowerCase().replace(/^@/,'');
-    if(!/^re_[A-Za-z0-9_]+$/.test(apiKey)||!/^([a-z0-9-]+\\.)+[a-z]{2,}$/i.test(domain))return res.status(400).json({error:'Enter a valid Resend API key and sending domain.'});
+    if(!/^re_[A-Za-z0-9_]+$/.test(apiKey)||!/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(domain))return res.status(400).json({error:'Enter a valid Resend API key and sending domain.'});
     try{
       const check=await fetch('https://api.resend.com/domains',{headers:{Authorization:`Bearer ${apiKey}`},signal:AbortSignal.timeout(12000)});
       if(!check.ok)return res.status(422).json({error:'Resend rejected this API key. Check that it is active.'});
