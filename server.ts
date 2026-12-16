@@ -2428,6 +2428,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           country: String(r.country || 'Nigeria'),
           city: String(r.city || ''),
           lead_source: String(r.leadSource || r.source || 'CSV Import'),
+          tags: Array.isArray(r.tags) ? r.tags.map((tag: any) => String(tag).trim()).filter(Boolean) : String(r.tags || r.segment || r.audience || '').split(/[;|]/).map((tag: string) => tag.trim()).filter(Boolean),
           assigned_owner_id: req.user!.id,
           consent_status: 'opted_in',
           source_system: 'csv',
