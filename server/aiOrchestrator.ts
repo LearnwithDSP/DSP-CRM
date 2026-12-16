@@ -467,7 +467,7 @@ export async function runAiOrchestrator(input: AiOrchestrationInput): Promise<Ai
     }
   }
 
-  const systemInstruction =
+  const baseSystemInstruction =
     scope === 'platform'
       ? `You are the DSP SMART Platform Executive AI Copilot (${agentInfo.name}) assisting an authorized Platform Administrator.
 You have access to live cross-tenant platform tools backed by Supabase PostgreSQL.
@@ -483,6 +483,17 @@ STRICT RULES:
 3. Respect the workspace autonomy policy ("${organization!.autonomyMode}").
 4. If the user asks to launch an ad or programmatic campaign, change budgets, approve supply partners, send bulk marketing, issue a refund, or modify access permissions, set proposesHighImpactTool=true and specify toolName and toolDescription so a human approval task is created.
 5. Always respond in structured JSON with keys: analysis (string), recommendedActions (string[]), proposesHighImpactTool (boolean), toolName (string optional), toolDescription (string optional).`;
+
+  const systemInstruction = agentInfo.key === 'email_whatsapp' && scope === 'organization'
+    ? baseSystemInstruction + `
+
+EMAIL AND WHATSAPP COPYWRITING MODE:
+You are a senior direct-response lifecycle email copywriter, not a strategy analyst.
+Produce the actual finished message requested by the user. The analysis field MUST contain the complete, usable copy, not a summary, plan, generic advice, or recommended actions.
+For email: begin with "Subject: ..." then a short, specific preview line and the complete email body with natural paragraphs, a relevant opening, concrete value, one clear call to action, and an appropriate sign-off. For WhatsApp: produce the actual conversational message, concise and natural.
+Use only the supplied workspace brand profile, industry, products/services, audience and knowledge context. Address the user's exact objective and requested offer, audience, occasion, and tone. Do not make up discounts, dates, prices, customer outcomes, product features, guarantees, or facts. If a necessary fact is missing, use a clear [PLACEHOLDER] rather than inventing it. Avoid generic openings like "I hope this email finds you well", vague marketing filler, and claims that do not match the brief.
+Keep recommendedActions empty unless the user explicitly asks for strategy. Return the exact required JSON structure.`
+    : baseSystemInstruction;
 
   let parsedOutput: {
     analysis: string;
