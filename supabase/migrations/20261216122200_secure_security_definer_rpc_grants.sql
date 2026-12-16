@@ -145,8 +145,8 @@ BEGIN
   FROM (VALUES
     ('trg_guard_daily_reports'),
     ('trg_guard_finalized_appraisals'),
-    ('on_auth_user_created'),
-    ('trg_prevent_profile_privilege_escalation'),
+    ('on_auth_user_created_or_verified'),
+    ('trg_prevent_profile_escalation'),
     ('trg_protect_onboarding_milestones'),
     ('trg_validate_org_member_security')
   ) AS required(trigger_name)
