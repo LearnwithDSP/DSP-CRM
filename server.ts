@@ -3303,7 +3303,6 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         const checkout = await initializePaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, {
           email: req.user!.email, amount: quote.totalMinor, currency: quote.currency, reference,
           callback_url: `${baseUrl}/billing?workspace_payment=paystack`,
-          channels: ['card'],
           metadata: { organizationId: billingOrgId, organizationName: ownerOrg.name, purchaseType: 'additional_workspace',
             additionalWorkspaceSubscriptionId: addon.id, workspaceOrganizationId: workspaceOrg.id, paymentRecordId: payment.id,
             autoRenewConsent: true, autoRenewConsentVersion: '2026-12-15' },
