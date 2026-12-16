@@ -141,7 +141,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 >
                   <path d="M8 0.5L9.8 6.2L15.5 8L9.8 9.8L8 15.5L6.2 9.8L0.5 8L6.2 6.2L8 0.5Z" />
                 </svg>
-                <span>AI-Powered Programmatic Advertising</span>
+                <span>The connected advertising growth platform for Africa</span>
               </div>
 
               {/* Headline */}
@@ -149,9 +149,9 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 className="dsp-hero-enter font-display text-[40px] sm:text-[54px] lg:text-[64px] font-extrabold leading-[1.04] tracking-[-0.025em] text-white mb-5"
                 style={{ animationDelay: '120ms' }}
               >
-                Advertise Smarter
+                Plan smarter. Advertise
                 <br />
-                Across <span className="text-[#9ff63a]">Africa</span>
+                Grow across <span className="text-[#9ff63a]">Africa.</span>
               </h1>
 
               {/* Supporting Copy */}
@@ -159,7 +159,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 className="dsp-hero-enter text-[15px] sm:text-[17px] text-[#bfd2c5] leading-[1.6] max-w-[515px] mb-8"
                 style={{ animationDelay: '220ms' }}
               >
-                AI-powered DSP helping businesses and agencies plan, buy, optimize and measure digital advertising across premium inventory — all in one platform.
+                The advertising growth platform built for Africa. Plan campaigns, reach verified digital inventory, manage leads and measure business results in one connected workspace.
               </p>
 
               {/* Hero CTAs */}
@@ -194,9 +194,9 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               {/* Three Feature Highlights */}
               <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[13px] sm:text-[14px] text-[#dcebe1] font-medium">
                 {[
-                  { label: 'Programmatic Buying', delay: '440ms' },
-                  { label: 'AI Optimization', delay: '530ms' },
-                  { label: 'Built-in CRM', delay: '620ms' },
+                  { label: 'Campaign & media buying', delay: '440ms' },
+                  { label: 'AI-assisted decisions', delay: '530ms' },
+                  { label: 'Lead-to-customer CRM', delay: '620ms' },
                 ].map((feat) => (
                   <div
                     key={feat.label}
@@ -234,7 +234,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
           <div className="max-w-[1320px] mx-auto px-5 sm:px-8 py-7 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="lg:pr-8 lg:border-r lg:border-[#183b25] shrink-0">
               <p className="text-[13px] text-[#c7d9cd] leading-snug m-0 max-w-[230px]">
-                Prospective supply partners for programmatic inventory
+                Designed to connect advertisers with quality digital media inventory
               </p>
             </div>
 
@@ -272,20 +272,20 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-0 lg:divide-x lg:divide-[#153622]">
             {[
               {
-                title: 'Broader Reach',
-                desc: 'Access high-quality programmatic inventory across Nigeria, Africa, and external supply sources.',
+                title: 'Reach more relevant audiences',
+                desc: 'Plan across direct publisher relationships and connected programmatic supply, with an Africa-first operating model.',
                 icon: <Zap className="w-5 h-5 text-[#9ff63a]" />,
                 delay: '0ms',
               },
               {
-                title: 'AI-Driven Performance',
-                desc: 'Let AI assist with audience planning, placement recommendations, and performance optimization insights.',
+                title: 'AI with human control',
+                desc: 'Use AI to accelerate research, campaign briefs, creative and optimization recommendations. Keep launch decisions and spend under human approval.',
                 icon: <Cpu className="w-5 h-5 text-[#9ff63a]" />,
                 delay: '100ms',
               },
               {
-                title: 'From Ad to Customer',
-                desc: 'Combine advertising activity and built-in CRM to turn campaigns into measurable business growth.',
+                title: 'From campaign to customer',
+                desc: 'Capture enquiries, manage conversations, follow up with prospects and connect marketing activity to your sales pipeline.',
                 icon: <BarChart3 className="w-5 h-5 text-[#9ff63a]" />,
                 delay: '200ms',
               },
@@ -334,10 +334,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               Platform Architecture
             </span>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight mb-3">
-              Built for African agencies, advertisers, and verified publishers.
+              One connected growth platform for advertisers, agencies and publishers.
             </h2>
             <p className="text-sm sm:text-[15px] text-[#9eb7a6] leading-relaxed m-0">
-              DSP SMART unifies programmatic media buying, publisher inventory management, CRM pipelines, and multi-currency financial ledgers in one tenant-isolated workspace.
+              Most teams juggle separate tools for media buying, campaign operations, lead management and reporting. DSP SMART brings those workflows together, with workspace-level controls and an Africa-focused approach to currencies, publishers and campaign operations.
             </p>
           </div>
 
@@ -348,22 +348,22 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
             {[
               {
                 title: 'Programmatic DSP Desk',
-                body: 'Run direct-to-publisher and OpenRTB exchange campaigns with hard budget ceilings, daily caps, and frequency limits.',
+                body: 'Plan and manage direct publisher campaigns and connected programmatic buying with budget limits, pacing controls and campaign oversight.',
                 icon: <Layers className="w-5 h-5 text-[#9ff63a]" />,
               },
               {
                 title: 'Verified Publisher Network',
-                body: 'Onboard websites, apps, video, and DOOH screens with DNS TXT and ads.txt verification before billable delivery.',
+                body: 'Organize publisher relationships and digital inventory across web, app, video and out-of-home formats, with verification workflows.',
                 icon: <Globe2 className="w-5 h-5 text-[#9ff63a]" />,
               },
               {
                 title: 'Multi-Tenant CRM & Inbox',
-                body: 'Route ad enquiries straight into opportunity pipelines, WhatsApp/email threads, and approval-gated AI workflows.',
+                body: 'Bring leads and conversations into a shared CRM workflow so teams can respond, assign ownership and follow up.',
                 icon: <Users className="w-5 h-5 text-[#9ff63a]" />,
               },
               {
                 title: 'Separated Media Finance',
-                body: 'Isolate advertiser prepaid wallets, publisher payouts, platform fees, and agency retainers across NGN, GHS, KES, ZAR, and USD.',
+                body: 'Keep advertiser budgets, publisher settlements and platform fees clearly separated, with multi-currency support for regional operations.',
                 icon: <ShieldCheck className="w-5 h-5 text-[#9ff63a]" />,
               },
             ].map((card) => (
@@ -397,10 +397,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               Deterministic Bidding & AI Planning
             </span>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight mb-3">
-              AI plans the strategy. Deterministic rules guard every bid.
+              AI helps you plan. Clear controls protect your spend.
             </h2>
             <p className="text-sm text-[#9eb7a6] leading-relaxed mb-5">
-              DSP SMART keeps language models strictly out of live auction bidding paths. AI assists with audience planning, creative drafts, and post-campaign insights while deterministic policy rules enforce budgets, floor prices, and verified properties in real time.
+              AI supports research, audience planning, campaign proposals and performance insights. Budget limits, approval steps and deterministic delivery rules remain in control of campaign execution. Your team gets the speed of AI without handing it unchecked authority over media spend.
             </p>
             <div className="flex flex-wrap gap-3">
               <button
@@ -450,10 +450,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               Transparent SaaS & Agency Tiers
             </span>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight mb-2">
-              Plans built for growing teams and agencies.
+              Choose the operating plan that fits your growth.
             </h2>
             <p className="text-sm text-[#9eb7a6] m-0">
-              Platform subscriptions are billed separately from advertiser media budgets and publisher payouts.
+              One workspace for your team. Media budgets and publisher settlements remain separate from your platform subscription.
             </p>
           </div>
 
