@@ -115,6 +115,86 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
     if(error)return res.status(400).json({error:'Unable to save sender identity.'});
     return res.json({profile:data});
   });
+  app.get('/api/email/campaign-plans',requireAuth,async(req:any,res:Response)=>{
+    res.setHeader('Cache-Control','no-store');
+    const orgId=clean(req.header('x-organization-id'),64);
+    if(!UUID.test(orgId))return res.status(400).json({error:'Select one active workspace.'});
+    if(!(await assertOrgAccess(req,res,orgId,'marketing.read')))return;
+    if(!serviceDb)return res.status(503).json({error:'Email planner unavailable.'});
+    const {data,error}=await serviceDb.from('email_campaign_plans').select('id,name,subject,html_content,audience_segment,scheduled_at,timezone,status,sent_count,failed_count,created_at').eq('organization_id',orgId).order('scheduled_at',{ascending:true,nullsFirst:false}).limit(200);
+    if(error)return res.status(500).json({error:'Unable to load email calendar.'});
+    return res.json({campaigns:data||[]});
+  });
+  app.post('/api/email/campaign-plans',requireAuth,async(req:any,res:Response)=>{
+    res.setHeader('Cache-Control','no-store');
+    const orgId=clean(req.header('x-organization-id'),64);
+    if(!UUID.test(orgId))return res.status(400).json({error:'Select one active workspace.'});
+    if(!(await assertOrgAccess(req,res,orgId,'marketing.write')))return;
+    if(!serviceDb)return res.status(503).json({error:'Email planner unavailable.'});
+    const name=clean(req.body?.name,120),subject=clean(req.body?.subject,180),html=clean(req.body?.htmlContent,50000);
+    const segment=clean(req.body?.audienceSegment,100)||'all';
+    const timezone=clean(req.body?.timezone,80)||'Africa/Lagos';
+    const scheduledAt=req.body?.scheduledAt?new Date(req.body.scheduledAt):null;
+    const sendNow=req.body?.sendNow===true;
+    if(!name||!subject||!html)return res.status(400).json({error:'Campaign name, subject and email content are required.'});
+    if(!sendNow&&(!scheduledAt||!Number.isFinite(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()-60000))return res.status(400).json({error:'Choose a future delivery date and time.'});
+    try{new Intl.DateTimeFormat('en-US',{timeZone:timezone});}catch{return res.status(400).json({error:'Choose a valid time zone.'});}
+    const {data:connection}=await serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',req.user?.id).maybeSingle();
+    const {data:profile}=await serviceDb.from('email_sender_profiles').select('sender_email').eq('organization_id',orgId).maybeSingle();
+    if(!connection?.verified_at||!profile?.sender_email?.toLowerCase().endsWith('@'+connection.sending_domain))return res.status(409).json({error:'Connect your personal Resend account and configure a sender identity first.'});
+    const {data,error}=await serviceDb.from('email_campaign_plans').insert({organization_id:orgId,created_by:req.user.id,name,subject,html_content:html,audience_segment:segment,scheduled_at:sendNow?new Date().toISOString():scheduledAt!.toISOString(),timezone,status:'scheduled',next_run_at:sendNow?new Date().toISOString():scheduledAt!.toISOString()}).select('id,name,subject,scheduled_at,timezone,status').single();
+    if(error)return res.status(400).json({error:'Could not save the email campaign.'});
+    return res.status(201).json({campaign:data});
+  });
+  app.post('/api/email/campaign-plans/:id/send-now',requireAuth,async(req:any,res:Response)=>{
+    const orgId=clean(req.header('x-organization-id'),64),id=clean(req.params.id,64);
+    if(!UUID.test(orgId)||!UUID.test(id))return res.status(400).json({error:'Invalid workspace or campaign.'});
+    if(!(await assertOrgAccess(req,res,orgId,'marketing.write')))return;
+    if(!serviceDb)return res.status(503).json({error:'Email planner unavailable.'});
+    const {data,error}=await serviceDb.from('email_campaign_plans').update({status:'scheduled',scheduled_at:new Date().toISOString(),next_run_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq('id',id).eq('organization_id',orgId).eq('created_by',req.user.id).eq('status','draft').select('id').maybeSingle();
+    if(error||!data)return res.status(404).json({error:'Draft campaign not found or not editable.'});
+    return res.json({queued:true});
+  });
+  app.post('/api/cron/email-campaign-dispatch',async(req:any,res:Response)=>{
+    const secret=process.env.CRON_SECRET||'';
+    if(!secret||req.header('authorization')!==`Bearer ${secret}`)return res.status(401).json({error:'Unauthorized.'});
+    if(!serviceDb)return res.status(503).json({error:'Email service unavailable.'});
+    const {data:due}=await serviceDb.from('email_campaign_plans').select('*').eq('status','scheduled').lte('next_run_at',new Date().toISOString()).order('next_run_at').limit(10);
+    let processed=0;
+    for(const campaign of due||[]){
+      const claim=await serviceDb.from('email_campaign_plans').update({status:'sending',updated_at:new Date().toISOString()}).eq('id',campaign.id).eq('status','scheduled').select('id').maybeSingle();
+      if(!claim.data)continue;
+      let sent=0,failed=0;
+      try{
+        const [{data:profile},{data:connection},{data:contacts}]=await Promise.all([
+          serviceDb.from('email_sender_profiles').select('*').eq('organization_id',campaign.organization_id).maybeSingle(),
+          serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',campaign.created_by).maybeSingle(),
+          serviceDb.from('contacts').select('id,email,first_name,last_name,consent_status,consent,tags').eq('organization_id',campaign.organization_id).eq('consent_status','opted_in').limit(5000)
+        ]);
+        if(!profile||!connection?.verified_at||!profile.sender_email.toLowerCase().endsWith('@'+connection.sending_domain))throw new Error('Sender profile or creator Resend connection is no longer valid.');
+        const key=await userResendKey(serviceDb,campaign.created_by);
+        const audience=(contacts||[]).filter((c:any)=>campaign.audience_segment==='all'||(Array.isArray(c.tags)&&c.tags.includes(campaign.audience_segment)));
+        for(const contact of audience){
+          const to=String(contact.email||'').toLowerCase();
+          if(!emailPattern.test(to)||(contact.consent!==true&&contact.consent_status!=='opted_in'))continue;
+          const {data:suppressed}=await serviceDb.from('email_suppressions').select('id').eq('organization_id',campaign.organization_id).eq('email',to).maybeSingle();
+          if(suppressed)continue;
+          const token=unsubscribeToken(campaign.organization_id,to);
+          const url=`${process.env.PUBLIC_APP_URL||''}/api/email/unsubscribe?organizationId=${campaign.organization_id}&email=${encodeURIComponent(to)}&token=${encodeURIComponent(token)}`;
+          const html=`${campaign.html_content}<p style="font-size:12px;color:#777;margin-top:24px"><a href="${url}">Unsubscribe</a></p>`;
+          const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({from:`${profile.sender_name} <${profile.sender_email}>`,to:[to],reply_to:profile.reply_to_email||undefined,subject:campaign.subject,html,headers:{'List-Unsubscribe':`<${url}>`,'List-Unsubscribe-Post':'List-Unsubscribe=One-Click'} }),signal:AbortSignal.timeout(15000)});
+          const result=await response.json() as {id?:string;message?:string};
+          if(!response.ok||!result.id){failed++;await serviceDb.from('email_campaign_plan_runs').insert({campaign_id:campaign.id,organization_id:campaign.organization_id,recipient_email:to,contact_id:contact.id,status:'failed',error_message:result.message||'Resend rejected message.'});continue;}
+          sent++;await serviceDb.from('email_campaign_plan_runs').insert({campaign_id:campaign.id,organization_id:campaign.organization_id,recipient_email:to,contact_id:contact.id,provider_message_id:result.id,status:'sent'});
+        }
+        await serviceDb.from('email_campaign_plans').update({status:'sent',sent_count:sent,failed_count:failed,last_run_at:new Date().toISOString(),next_run_at:null,updated_at:new Date().toISOString()}).eq('id',campaign.id);
+      }catch(error){
+        await serviceDb.from('email_campaign_plans').update({status:'failed',failed_count:failed+1,updated_at:new Date().toISOString()}).eq('id',campaign.id);
+      }
+      processed++;
+    }
+    return res.json({processed});
+  });
   app.get('/api/email/unsubscribe',async(req:any,res:Response)=>{
     const orgId=clean(req.query.organizationId,64),email=clean(req.query.email,254).toLowerCase(),token=clean(req.query.token,200);
     if(!UUID.test(orgId)||!emailPattern.test(email)||!validUnsubscribeToken(orgId,email,token))return res.status(400).send('This unsubscribe link is invalid or expired.');
