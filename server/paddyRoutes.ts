@@ -614,7 +614,12 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       if (!(await assertOrgAccess(req, res, orgId, ['ads.write']))) return;
 
       const { dataBase64, fileName, mimeType } = req.body || {};
-      if (!dataBase64) return res.status(400).json({ error: 'Uploaded replacement image is required.' });
+      if (!dataBase64 || typeof dataBase64 !== 'string') return res.status(400).json({ error: 'Uploaded replacement image is required.' });
+      const replacementStorageMb = Math.max(0.01, (dataBase64.length * 0.75) / (1024 * 1024));
+      const replacementStorageGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', replacementStorageMb);
+      if (!replacementStorageGate.allowed) return res.status(replacementStorageGate.statusCode).json({
+        error: replacementStorageGate.reason, upgradeRequired: true, quota: replacementStorageGate.upgradePrompt,
+      });
 
       const actor = req.user as UserProfile;
       const result = await replaceCreativeWithUploadDb({
