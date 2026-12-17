@@ -203,6 +203,8 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformAdminSettings = {
     workflows: 3,
     crmContacts: 500,
     adAccounts: 2,
+    socialAccounts: 2,
+    goals: 3,
     campaigns: 5,
     storageMb: 500,
   },
