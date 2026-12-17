@@ -371,6 +371,14 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
         };
       }
 
+      if (table === 'organization_member_permission_overrides') {
+        return {
+          select() { return this; },
+          eq() { return this; },
+          then(resolve: any) { resolve({ data: [], error: null }); },
+        };
+      }
+
       if (table === 'organization_permissions') {
         const filters: Record<string, any> = {};
         return {
