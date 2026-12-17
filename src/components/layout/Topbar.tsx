@@ -28,7 +28,6 @@ export const Topbar: React.FC<TopbarProps> = ({
     workspace,
     setCurrentSection,
     showToast,
-    hasPermission,
   } = useApp();
 
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
@@ -139,7 +138,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           type="button"
           onClick={() => setCurrentSection(
             (user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole) ? 'platform_admin' :
-            (hasPermission('reports.read') || hasPermission('org.manage') || hasPermission('dashboard.read')) ? 'dashboard' : 'staff_portal'
+            (workspace?.permissions.includes('*') || workspace?.permissions.some((permission) => ['reports.read','org.manage','dashboard.read'].includes(permission))) ? 'dashboard' : 'staff_portal'
           )}
           title="Return to your dashboard"
           aria-label="Return to your dashboard"
