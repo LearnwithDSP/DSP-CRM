@@ -218,7 +218,7 @@ export async function finalizeVerifiedAdditionalWorkspacePayment(transaction: an
   return finalized.data;
 }
 
-function createVaultServiceRoleClient(
+export function createVaultServiceRoleClient(
   env: Record<string, string | undefined> = process.env
 ): SupabaseClient | null {
   const cfg = resolveSupabaseServerConfig(env);
