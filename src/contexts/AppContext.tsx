@@ -144,7 +144,18 @@ function resolveInitialSectionFromPath(): NavSectionKey {
   if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'platform_admin';
   if (path.startsWith('/upgrade')) return 'upgrade';
   if (path.startsWith('/staff-portal')) return 'staff_portal';
-  return 'dashboard';
+  const routeSections: Array<[string, NavSectionKey]> = [
+    ['/clients', 'clients'], ['/crm', 'crm'], ['/engagement', 'engagement'],
+    ['/intelligence', 'intelligence'], ['/marketing', 'marketing'], ['/content', 'content'],
+    ['/ads', 'ads'], ['/inbox', 'inbox'], ['/programmatic', 'programmatic'],
+    ['/publishers', 'publishers'], ['/inventory', 'inventory'], ['/supply', 'supply'],
+    ['/ai', 'ai'], ['/automation', 'automation'], ['/students', 'students'],
+    ['/finance', 'finance'], ['/contracts', 'contracts'], ['/integrations', 'integrations'],
+    ['/imports', 'imports'], ['/team', 'team'], ['/billing', 'billing'],
+    ['/reports', 'reports'], ['/settings', 'settings'], ['/dashboard', 'dashboard'],
+  ];
+  const matched = routeSections.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
+  return matched?.[1] || 'dashboard';
 }
 
 function dashboardPathForUser(profile: UserProfile | null, platformAdmin: boolean): string {
