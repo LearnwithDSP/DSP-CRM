@@ -78,7 +78,7 @@ const DspSmartShell: React.FC = () => {
   );
 
   const sectionPermissions: Record<string, string[]> = {
-    dashboard: ['reports.read','crm.read','org.manage'], clients: ['org.manage','clients.read'],
+    dashboard: ['reports.read','org.manage','dashboard.read'], clients: ['org.manage','clients.read'],
     crm: ['crm.read','crm.write'], engagement: ['marketing.read','marketing.write'],
     intelligence: ['reports.read','okr.read','okr.review','org.manage'], marketing: ['marketing.read','marketing.write'],
     content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.reply'],
