@@ -87,7 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const liveProgrammaticCount = (workspace?.programmaticCampaigns || []).filter((c) => c.status === 'delivering').length;
   const pendingProgrammaticCount = (workspace?.programmaticCampaigns || []).filter((c) => c.status === 'pending_approval').length;
   const verifiedPublisherCount = (workspace?.publisherProperties || []).filter((p) => p.verificationStatus === 'verified' && p.eligibility === 'eligible').length;
-  const livePlacementCount = (workspace?.publisherPlacements || []).filter((p) => p.status === 'active').length;
+  const livePlacementCount = (workspace?.publisherPlacements || []).filter((p) => p.status === 'approved').length;
   const healthySupplyCount = (workspace?.supplyPartners || []).filter((p) => p.healthStatus === 'healthy').length;
   const pendingApprovals = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
   const billingSummary = workspace?.billingSummary;
