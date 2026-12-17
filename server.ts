@@ -1105,6 +1105,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (title.length < 2 || title.length > 180 || !Number.isFinite(target) || target === 0) {
         return res.status(400).json({ error: 'Provide a goal title and a non-zero numeric target.' });
       }
+      const quota = await checkMutationAllowedAndQuotaLive(db, orgId, 'goals', 1);
+      if (!quota.allowed) return res.status(quota.statusCode).json({ error: quota.reason, upgradeRequired: true, quota: quota.upgradePrompt });
       const { data, error } = await db.from('business_goals').insert({
         organization_id: orgId,
         title,
