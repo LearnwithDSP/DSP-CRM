@@ -155,26 +155,10 @@ export const HomepageHeader: React.FC<HomepageHeaderProps> = ({
             {openDropdown === 'resources' && (
               <div className="absolute left-0 top-full pt-2 w-56 z-50">
                 <div className="rounded-xl bg-[#091f12] border border-[#1d462b] shadow-2xl p-2 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => handleLink('resources')}
-                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#11311d] text-xs text-white cursor-pointer"
-                  >
-                    <span className="font-semibold block">Architecture & Safety</span>
-                    <span className="text-[11px] text-[#89a993]">
-                      Deterministic OpenRTB & ledger controls
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleLink('supply')}
-                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#11311d] text-xs text-white cursor-pointer"
-                  >
-                    <span className="font-semibold block">Supply & Verification</span>
-                    <span className="text-[11px] text-[#89a993]">
-                      Publisher ads.txt & domain onboarding
-                    </span>
-                  </button>
+                  <a href="/help" onClick={() => { setOpenDropdown(null); setMobileOpen(false); }} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-[#11311d] text-xs text-white">
+                    <span className="font-semibold block">Knowledge Base</span>
+                    <span className="text-[11px] text-[#89a993]">Product guides, walkthroughs and practical help</span>
+                  </a>
                 </div>
               </div>
             )}
@@ -219,12 +203,12 @@ export const HomepageHeader: React.FC<HomepageHeaderProps> = ({
             { label: 'Solutions', target: 'solutions' },
             { label: 'Programmatic', target: 'programmatic' },
             { label: 'Pricing', target: 'pricing' },
-            { label: 'Resources', target: 'resources' },
+            { label: 'Knowledge Base', target: '/help', href: true },
           ].map((item) => (
             <button
               key={item.target}
               type="button"
-              onClick={() => handleLink(item.target)}
+              onClick={() => { if ((item as any).href) { window.location.href = item.target; setMobileOpen(false); } else handleLink(item.target); }}
               className="w-full text-left py-2.5 px-2 text-sm font-medium text-[#e4efe7] hover:text-[#a4f53b] border-b border-[#122d1c] cursor-pointer block"
             >
               {item.label}
