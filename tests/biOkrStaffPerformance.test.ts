@@ -315,6 +315,12 @@ function createOkrMockDb(seedRichData = true) {
       this.filters.push((r) => r[col] !== val);
       return this;
     }
+    not(col: string, operator: string, val: any) {
+      if (operator === 'is' && val === null) this.filters.push((r) => r[col] !== null && r[col] !== undefined);
+      else if (operator === 'eq') this.filters.push((r) => r[col] !== val);
+      else throw new Error(`Unsupported mock not() operator: ${operator}`);
+      return this;
+    }
     in(col: string, vals: any[]) {
       const set = new Set(vals);
       this.filters.push((r) => set.has(r[col]));
