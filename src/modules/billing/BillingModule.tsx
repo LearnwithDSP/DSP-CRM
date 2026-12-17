@@ -412,7 +412,7 @@ export const BillingModule: React.FC = () => {
               Compare subscription tiers & upgrade
             </h3>
             <p className="text-xs text-[#718078] m-0 mt-0.5">
-              Pricing and module limits are centrally governed in Super Admin settings. Select a plan to activate or upgrade immediately.
+              Every subscription includes access to the full DSP SMART toolkit. Your plan determines capacity, usage allowances and team scale.
             </p>
           </div>
           <select
@@ -481,8 +481,16 @@ export const BillingModule: React.FC = () => {
                     <li className="flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#16834b] shrink-0" />
                       <span className="tabular-nums">
-                        {pl.limits.workflows} active workflows · {pl.limits.campaigns} campaigns
+                        {pl.limits.workflows} workflows · {pl.limits.campaigns} campaigns
                       </span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#16834b] shrink-0" />
+                      <span className="tabular-nums">{pl.limits.socialAccounts} social accounts · {pl.limits.adAccounts} ad accounts</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#16834b] shrink-0" />
+                      <span className="tabular-nums">{pl.limits.goals} business goals</span>
                     </li>
                   </ul>
                 </div>
@@ -530,7 +538,9 @@ export const BillingModule: React.FC = () => {
                 { label: 'CRM contacts', get: (p: SubscriptionPlan) => p.limits.contacts.toLocaleString() },
                 { label: 'Automation workflows', get: (p: SubscriptionPlan) => p.limits.workflows.toLocaleString() },
                 { label: 'Active campaigns', get: (p: SubscriptionPlan) => p.limits.campaigns.toLocaleString() },
+                { label: 'Connected social accounts', get: (p: SubscriptionPlan) => p.limits.socialAccounts.toLocaleString() },
                 { label: 'Connected ad accounts', get: (p: SubscriptionPlan) => p.limits.adAccounts.toLocaleString() },
+                { label: 'Business goals', get: (p: SubscriptionPlan) => p.limits.goals.toLocaleString() },
                 { label: 'Storage quota', get: (p: SubscriptionPlan) => `${p.limits.storageMb.toLocaleString()} MB` },
               ].map((row) => (
                 <tr key={row.label}>
