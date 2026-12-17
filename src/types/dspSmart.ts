@@ -571,6 +571,8 @@ export interface SubscriptionPlan {
     aiTokens: number;
     workflows: number;
     adAccounts: number;
+    socialAccounts: number;
+    goals: number;
     campaigns: number;
     storageMb: number;
   };
@@ -585,6 +587,8 @@ export type UsageMetricKey =
   | 'workflows'
   | 'crm_contacts'
   | 'ad_accounts'
+  | 'social_accounts'
+  | 'goals'
   | 'campaigns'
   | 'storage_mb';
 
@@ -606,6 +610,8 @@ export interface OrganizationUsageCounter {
   aiTokensUsed: number;
   activeSeats: number;
   connectedAdAccounts: number;
+  connectedSocialAccounts: number;
+  activeGoals: number;
   activeCampaigns: number;
   activeWorkflows: number;
   crmContactsCount: number;
@@ -718,6 +724,8 @@ export interface PlatformAdminSettings {
     workflows: number;
     crmContacts: number;
     adAccounts: number;
+    socialAccounts: number;
+    goals: number;
     campaigns: number;
     storageMb: number;
   };
