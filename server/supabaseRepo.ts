@@ -796,7 +796,7 @@ export async function fetchWorkspaceDataDb(
   permissions: string[] = canReadFinance ? ['*'] : []
 ) {
   const can = (...keys: string[]) => permissions.includes('*') || keys.some(key => permissions.includes(key));
-  const empty = Promise.resolve({ data: [] as any[] });
+  const empty: any = Promise.resolve({ data: [] as any[] });
   const isAll = orgId === 'all';
   const usersMap = await fetchUsersMap(supabase);
   const orgs = await getAccessibleOrganizationsDb(supabase, user, isPlatformAdmin);
