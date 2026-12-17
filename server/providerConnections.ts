@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../src/types/dspSmart.ts';
+import { checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import {
   canUserAccessOrganizationDb,
   getUserPermissionsForOrgDb,
@@ -658,6 +659,17 @@ export function registerProviderConnectionRoutes(
       return res.status(400).json({ error: orgError || 'Invalid provider or active workspace.' });
     }
     if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+    if (provider === 'social' && serviceDb) {
+      const { data: existingSocial } = await serviceDb.from('integration_connections')
+        .select('id,status').eq('organization_id', orgId).eq('provider_key', 'meta_social')
+        .eq('status', 'connected').maybeSingle();
+      if (!existingSocial) {
+        const quota = await checkMutationAllowedAndQuotaLive(serviceDb, orgId, 'social_accounts', 1);
+        if (!quota.allowed) return res.status(quota.statusCode).json({
+          error: quota.reason, upgradeRequired: true, quota: quota.upgradePrompt,
+        });
+      }
+    }
     if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
     if (!req.user?.id || !UUID.test(req.user.id)) {
       return res.status(401).json({ error: 'Authenticated workspace user required.' });
