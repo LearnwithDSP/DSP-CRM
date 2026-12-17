@@ -286,6 +286,12 @@ export function createInMemoryPaddyDb() {
         filters.push((r) => r[col] !== val);
         return builder;
       },
+      not(col: string, operator: string, val: any) {
+        if (operator === 'is' && val === null) filters.push((r) => r[col] !== null && r[col] !== undefined);
+        else if (operator === 'eq') filters.push((r) => r[col] !== val);
+        else throw new Error(`Unsupported mock not() operator: ${operator}`);
+        return builder;
+      },
       in(col: string, vals: any[]) {
         filters.push((r) => vals.includes(r[col]));
         return builder;
