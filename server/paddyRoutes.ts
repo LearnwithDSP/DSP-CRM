@@ -1,6 +1,7 @@
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CampaignSectionKey, UserProfile } from '../src/types/dspSmart.ts';
+import { checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import {
   appendCreativeMemoryDb,
   deleteBrandAssetDb,
@@ -200,6 +201,11 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
         return res.status(400).json({ error: 'Asset title, assetRole, and file data are required.' });
       }
 
+      const estimatedMb = Math.max(0.01, (String(dataBase64).length * 0.75) / (1024 * 1024));
+      const storageGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', estimatedMb);
+      if (!storageGate.allowed) return res.status(storageGate.statusCode).json({
+        error: storageGate.reason, upgradeRequired: true, quota: storageGate.upgradePrompt,
+      });
       const actor = req.user as UserProfile;
       const stored = await storeBrandAssetDb(db, {
         organizationId: orgId,
