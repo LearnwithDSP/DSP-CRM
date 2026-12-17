@@ -703,19 +703,23 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         ? ['*']
         : await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
       const canReadFinance = permissions.includes('*') || permissions.includes('finance.read');
+      const canReadBilling = permissions.includes('*') || permissions.includes('billing.read') || permissions.includes('org.manage');
 
       const workspaceData = await fetchWorkspaceDataDb(
         db,
         orgId,
         user,
-        false,
-        canReadFinance
+        Boolean(req.isPlatformAdmin),
+        canReadFinance,
+        permissions
       );
 
       const billingTargetOrgId = isAll ? workspaceData.organizations[0]?.id || '' : orgId;
-      const billingSummary = billingTargetOrgId
-        ? await buildOrgBillingSummaryLive(db, billingTargetOrgId)
-        : await buildOrgBillingSummaryLive(null, 'all');
+      const billingSummary = canReadBilling
+        ? billingTargetOrgId
+          ? await buildOrgBillingSummaryLive(db, billingTargetOrgId)
+          : await buildOrgBillingSummaryLive(null, 'all')
+        : null;
 
       res.json({
         activeOrganizationId: orgId,
