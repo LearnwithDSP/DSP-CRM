@@ -878,11 +878,12 @@ export async function processDueContentPosts(params: {
 
     if (!logCheckErr && existingLog) {
       result.skipped += 1;
+      result.outcomes.push({ postId: row.id, status: row.status, detail: `Skipped: an idempotency log already exists (${existingLog.outcome}).`, externalPostId: existingLog.external_post_id || null });
       continue;
     }
 
     // Atomic conditional claim so concurrent scheduler runs cannot double-publish
-    const { data: claimed } = await db
+    const { data: claimed, error: claimError } = await db
       .from('content_posts')
       .update({
         status: 'publishing',
@@ -896,6 +897,8 @@ export async function processDueContentPosts(params: {
 
     if (!claimed) {
       result.skipped += 1;
+      const reason = claimError?.message || 'Conditional claim returned no row; the post may have changed status or database update access was denied.';
+      result.outcomes.push({ postId: row.id, status: row.status, detail: `Skipped before publishing: ${reason}`, externalPostId: null });
       continue;
     }
 
