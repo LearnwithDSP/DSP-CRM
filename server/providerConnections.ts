@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../src/types/dspSmart.ts';
-import { checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
+import { checkMutationAllowedAndQuotaLive, buildOrgBillingSummaryLive } from './trialEngine.ts';
 import {
   canUserAccessOrganizationDb,
   getUserPermissionsForOrgDb,
@@ -105,7 +105,8 @@ async function saveConnection(
   provider: string,
   category: string,
   label: string,
-  scopes: string[] = []
+  scopes: string[] = [],
+  accountCount = 1
 ): Promise<void> {
   const { error } = await db.from('integration_connections').upsert({
     organization_id: orgId,
@@ -113,6 +114,7 @@ async function saveConnection(
     category,
     status: 'connected',
     account_label: label,
+    account_count: Math.max(1, Math.floor(accountCount)),
     granted_scopes: scopes,
     token_expires_at: null,
     last_synced_at: new Date().toISOString(),
@@ -417,6 +419,24 @@ export function registerProviderConnectionRoutes(
 
       const pageCount = pagesRes.payload.data.length;
       const instagramCount = pagesRes.payload.data.filter((page) => page.instagram_business_account?.id).length;
+      const newSocialAccountCount = pageCount + instagramCount;
+      const billingSummary = await buildOrgBillingSummaryLive(serviceDb, orgId);
+      const socialMeter = billingSummary.meters.find((meter) => meter.metric === 'social_accounts');
+      const { data: otherSocialConnections } = await serviceDb.from('integration_connections')
+        .select('provider_key,account_count').eq('organization_id', orgId)
+        .eq('category', 'social').eq('status', 'connected').neq('provider_key', providerKey);
+      const otherSocialAccountCount = (otherSocialConnections || []).reduce(
+        (sum: number, row: any) => sum + Math.max(1, Number(row.account_count || 1)), 0
+      );
+      if (socialMeter && otherSocialAccountCount + newSocialAccountCount > socialMeter.limit) {
+        return {
+          ok: false,
+          status: 402,
+          code: 'SOCIAL_ACCOUNT_LIMIT_REACHED',
+          reason: 'social_account_limit_reached',
+          error: `This plan allows ${socialMeter.limit} connected social accounts. This Meta connection would bring the workspace to ${otherSocialAccountCount + newSocialAccountCount}. Upgrade your plan to connect more.`,
+        };
+      }
       const socialStored = await serviceDb.rpc('store_provider_secret', {
         p_organization_id: orgId,
         p_provider_key: providerKey,
@@ -438,7 +458,8 @@ export function registerProviderConnectionRoutes(
         providerKey,
         'social',
         `${pageCount} Facebook Page(s) · ${instagramCount} Instagram account(s)`,
-        META_SOCIAL_REQUIRED_SCOPES
+        META_SOCIAL_REQUIRED_SCOPES,
+        newSocialAccountCount
       );
       await recordAuditLog(serviceDb, {
         organizationId: orgId,
