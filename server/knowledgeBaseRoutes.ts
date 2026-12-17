@@ -1,9 +1,9 @@
-import type { Express, Request, Response, NextFunction } from 'express';
+import type { Express, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createOpenAiTextClient } from './paddyArchitect.ts';
 import type { OpenAiTextClient } from './paddyArchitect.ts';
 
-type Middleware = (req: Request, res: Response, next: NextFunction) => any;
+type Middleware = (req: any, res: Response, next: NextFunction) => any;
 export interface KnowledgeBaseRoutesOptions {
   serviceDb: SupabaseClient | null;
   requireAuth: Middleware;
