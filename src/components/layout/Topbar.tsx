@@ -138,7 +138,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         <button
           type="button"
           onClick={() => setCurrentSection(
-            user?.isPlatformSuperAdmin ? 'platform_admin' :
+            (user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole) ? 'platform_admin' :
             (hasPermission('reports.read') || hasPermission('org.manage') || hasPermission('dashboard.read')) ? 'dashboard' : 'staff_portal'
           )}
           title="Return to your dashboard"
