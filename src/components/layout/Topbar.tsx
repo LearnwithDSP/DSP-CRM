@@ -91,7 +91,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         </button>
 
         <div className="text-[12px] text-[#718078] truncate">
-          <span>DSP SMART</span>
+          <button type="button" onClick={() => { window.location.assign('/'); }} title="Go to DSP SMART homepage" className="font-semibold text-[#52635a] hover:text-[#16834b] cursor-pointer">DSP SMART</button>
           <span className="mx-1.5">/</span>
           <span className="hidden sm:inline">
             {activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Workspace'}
@@ -136,10 +136,18 @@ export const Topbar: React.FC<TopbarProps> = ({
 
         <button
           type="button"
-          onClick={() => setCurrentSection(
-            (user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole) ? 'platform_admin' :
-            (workspace?.permissions.includes('*') || workspace?.permissions.some((permission) => ['reports.read','org.manage','dashboard.read'].includes(permission))) ? 'dashboard' : 'staff_portal'
-          )}
+          onClick={() => {
+            const isPlatform = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+            const canDashboard = Boolean(workspace?.permissions.includes('*') || workspace?.permissions.some((permission) => ['reports.read','org.manage','dashboard.read'].includes(permission)));
+            const section = isPlatform ? 'platform_admin' : canDashboard ? 'dashboard' : 'staff_portal';
+            setCurrentSection(section);
+            if (isPlatform) window.location.assign('/admin-dashboard');
+            else {
+              const slug = (user?.email || '').split('@')[0] || 'workspace';
+              const dashboardPath = `/${slug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,48) || 'workspace'}-dashboard`;
+              window.location.assign(section === 'staff_portal' ? '/staff-portal' : dashboardPath);
+            }
+          }}
           title="Return to your dashboard"
           aria-label="Return to your dashboard"
           className="h-9 min-w-9 rounded-full border border-[#dce8df] bg-[#eaf5ee] px-2.5 text-[#17683c] hover:bg-[#dff0e5] flex items-center justify-center gap-1.5 cursor-pointer"
