@@ -1170,8 +1170,8 @@ export async function fetchWorkspaceDataDb(
   for (const pr of propsRes.data || []) {
     propCountsByPub.set(pr.publisher_id, (propCountsByPub.get(pr.publisher_id) || 0) + 1);
   }
-  const pubMap = new Map((pubsRes.data || []).map((p: any) => [p.id, p]));
-  const propMap = new Map((propsRes.data || []).map((pr: any) => [pr.id, pr]));
+  const pubMap = new Map<string, any>((pubsRes.data || []).map((p: any): [string, any] => [p.id, p]));
+  const propMap = new Map<string, any>((propsRes.data || []).map((pr: any): [string, any] => [pr.id, pr]));
 
   const publishers: PublisherOrganization[] = (pubsRes.data || []).map((p: any) => ({
     id: p.id,
