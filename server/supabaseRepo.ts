@@ -868,7 +868,7 @@ export async function fetchWorkspaceDataDb(
       : supabase.from('organization_members').select('*, organization_roles(role_key, name)').eq('organization_id', orgId)) : empty,
     can('org.manage','settings.manage') ? (isAll
       ? supabase.from('audit_logs').select('*')
-      : supabase.from('audit_logs').select('*').or(`organization_id.eq.${orgId},organization_id.is.null`)
+      : supabase.from('audit_logs').select('*').eq('organization_id', orgId)
     ).order('created_at', { ascending: false }).limit(40) : empty,
     isPlatformAdmin && !isAll
       ? supabase.from('admin_workspace_access_logs').select('*').eq('admin_user_id', user.id).eq('target_organization_id', orgId).is('revoked_at', null).gt('expires_at', new Date().toISOString()).order('started_at', { ascending: false }).limit(1).maybeSingle()
