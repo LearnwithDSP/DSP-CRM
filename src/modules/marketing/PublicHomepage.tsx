@@ -1,20 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  ArrowRight,
-  Play,
-  Check,
-  Zap,
-  Cpu,
-  BarChart3,
-  ShieldCheck,
-  Globe2,
-  Layers,
-  Users,
-  X,
-  CheckCircle2,
+  ArrowRight, Play, Check, Zap, Bot, Workflow, BriefcaseBusiness,
+  FolderKanban, Megaphone, Users, BarChart3, ShieldCheck, Globe2,
+  MessageSquareText, Sparkles, CheckCircle2, X, Layers, Clock3,
+  ChartNoAxesCombined, Handshake
 } from 'lucide-react';
 import { HomepageHeader } from '../../components/marketing/HomepageHeader';
-import { AfricaGlobeBackground } from '../../components/marketing/AfricaGlobeBackground';
 import { HeroDashboardPreview } from '../../components/marketing/HeroDashboardPreview';
 
 interface PublicHomepageProps {
@@ -22,671 +13,230 @@ interface PublicHomepageProps {
   onStartTrial: () => void;
 }
 
-function useRevealOnce(): [React.RefObject<HTMLDivElement | null>, boolean] {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || visible) return;
-
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced || typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.14 }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [visible]);
-
-  return [ref, visible];
-}
-
-const OVERVIEW_CHAPTERS = [
-  {
-    title: '01. AI Media Planning & Proposals',
-    summary:
-      'Generate structured campaign briefs, channel allocations, and creative concepts before launch—strictly gated by human approval.',
-    points: [
-      'Audience intelligence & budget recommendations',
-      'Draft proposals queued for client or agency review',
-      'Zero unapproved live budget spending',
-    ],
-  },
-  {
-    title: '02. Deterministic Programmatic DSP',
-    summary:
-      'Sub-millisecond OpenRTB policy rules enforce hard budget ceilings, daily caps, geo targeting, and floor pricing with zero LLM latency.',
-    points: [
-      'Direct publisher slots + external supply adapters',
-      'Multi-currency support across NGN, GHS, KES, ZAR & USD',
-      'Pre-bid invalid traffic (IVT) & domain checks',
-    ],
-  },
-  {
-    title: '03. Built-In CRM & Media Finance',
-    summary:
-      'Connect campaign enquiries directly into multi-stage sales pipelines while keeping advertiser wallets, publisher payouts, and SaaS fees strictly separated.',
-    points: [
-      'Lead capture from ads directly into CRM opportunities',
-      'Immutable minor-unit ledger accounting',
-      'Tenant-isolated PostgreSQL Row Level Security',
-    ],
-  },
+const benefits = [
+  { icon: <FolderKanban className="w-5 h-5" />, title: 'Keep projects organized', text: 'Bring client work, tasks, campaigns and team activity into one workspace instead of jumping between disconnected tools.' },
+  { icon: <Bot className="w-5 h-5" />, title: 'Let AI handle the busywork', text: 'Use AI assistance to create drafts, develop ideas, summarize information and move routine work forward faster.' },
+  { icon: <Workflow className="w-5 h-5" />, title: 'Automate repeatable work', text: 'Connect everyday processes with workflows, reminders and follow-ups so fewer important details slip through.' },
+  { icon: <Megaphone className="w-5 h-5" />, title: 'Run marketing and media', text: 'Plan content, coordinate campaigns and bring advertising operations into the same business environment.' },
 ];
 
-export const PublicHomepage: React.FC<PublicHomepageProps> = ({
-  onLogin,
-  onStartTrial,
-}) => {
+const modules = [
+  { icon: <BriefcaseBusiness className="w-5 h-5" />, title: 'Client & project operations', text: 'Organize client relationships, workstreams, responsibilities and team activity across your workspace.' },
+  { icon: <Users className="w-5 h-5" />, title: 'CRM & unified engagement', text: 'Manage leads, customer records and conversations, then keep follow-up visible to the right people.' },
+  { icon: <Sparkles className="w-5 h-5" />, title: 'AI-powered assistance', text: 'Give your team a practical AI assistant for drafting, planning, research and day-to-day business support.' },
+  { icon: <Workflow className="w-5 h-5" />, title: 'Automations & workflows', text: 'Reduce repetitive administration with connected workflows and structured handoffs.' },
+  { icon: <Megaphone className="w-5 h-5" />, title: 'Marketing & media buying', text: 'Coordinate content and campaign activity, with advertising tools for teams managing paid media.' },
+  { icon: <ChartNoAxesCombined className="w-5 h-5" />, title: 'Performance & reporting', text: 'Bring operational and campaign visibility together to understand progress and make better decisions.' },
+];
+
+const faqs = [
+  { q: 'Who is DSP SMART built for?', a: 'DSP SMART is designed for freelancers, virtual assistants, agencies, marketing teams and growing businesses that manage multiple clients, projects or business workflows.' },
+  { q: 'Can I manage more than one client or project?', a: 'DSP SMART brings client relationships, team activity, marketing workflows and business operations into one workspace. The exact capabilities available depend on your workspace plan and permissions.' },
+  { q: 'How does AI help my team?', a: 'AI can assist with planning, drafting, research and other supported workflows. It is designed to help people work faster, while important business decisions remain under human control.' },
+  { q: 'Does DSP SMART include marketing and media buying?', a: 'Yes. DSP SMART brings marketing operations and advertising capabilities into the platform. Access to specific tools depends on your plan and workspace configuration.' },
+  { q: 'Can I control what my team members can access?', a: 'Workspace owners can manage team access and permissions so members can work with the areas relevant to their responsibilities.' },
+  { q: 'Do I need to be a technical person to use it?', a: 'No specialist technical background is required to get started with the core workspace. You can introduce tools and workflows as your team becomes more familiar with the platform.' },
+];
+
+export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStartTrial }) => {
   const [overviewOpen, setOverviewOpen] = useState(false);
-  const [overviewStep, setOverviewStep] = useState(0);
-
-  const [partnerRef, partnerVisible] = useRevealOnce();
-  const [benefitsRef, benefitsVisible] = useRevealOnce();
-  const [platformRef, platformVisible] = useRevealOnce();
-  const [pricingRef, pricingVisible] = useRevealOnce();
-
   const scrollToSection = (sectionId: string) => {
-    if (sectionId === 'top') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    const target = document.getElementById(sectionId);
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    if (sectionId === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
-    <div id="top" className="min-h-screen bg-[#031009] text-white overflow-x-clip">
-      {/* =====================================================================
-          HERO + DIGITAL AFRICA GLOBE + PROSPECTIVE SUPPLY + 3 BENEFITS
-      ===================================================================== */}
-      <div className="relative bg-gradient-to-b from-[#04140b] via-[#04170d] to-[#030f08]">
-        <AfricaGlobeBackground />
-
-        <HomepageHeader
-          onNavigateSection={scrollToSection}
-          onLogin={onLogin}
-          onStartTrial={onStartTrial}
-        />
-
-        {/* Hero Two-Column Composition */}
-        <section className="relative z-10 max-w-[1320px] mx-auto px-5 sm:px-8 pt-8 sm:pt-12 lg:pt-14 pb-14 lg:pb-20">
-          <div className="grid grid-cols-1 lg:grid-cols-[1.02fr_1.18fr] items-center gap-10 lg:gap-12">
-            {/* Left Column */}
-            <div className="max-w-[580px]">
-              {/* Top Kicker Enclosure matching reference */}
-              <div
-                className="dsp-hero-enter inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#092414]/85 border border-[#255b35] text-[12px] sm:text-[13px] font-medium text-[#d7efe0] mb-6"
-                style={{ animationDelay: '40ms' }}
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  className="w-3.5 h-3.5 fill-[#9ff63a] shrink-0"
-                  aria-hidden="true"
-                >
-                  <path d="M8 0.5L9.8 6.2L15.5 8L9.8 9.8L8 15.5L6.2 9.8L0.5 8L6.2 6.2L8 0.5Z" />
-                </svg>
-                <span>The connected advertising growth platform for Africa</span>
-              </div>
-
-              {/* Headline */}
-              <h1
-                className="dsp-hero-enter font-display text-[40px] sm:text-[54px] lg:text-[64px] font-extrabold leading-[1.04] tracking-[-0.025em] text-white mb-5"
-                style={{ animationDelay: '120ms' }}
-              >
-                Manage Multiple Projects.
-                <br />
-                One Platform. <span className="text-[#9ff63a]">Less Stress.</span>
-              </h1>
-
-              {/* Supporting Copy */}
-              <p
-                className="dsp-hero-enter text-[15px] sm:text-[17px] text-[#bfd2c5] leading-[1.6] max-w-[515px] mb-8"
-                style={{ animationDelay: '220ms' }}
-              >
-                For freelancers, virtual assistants, agencies and growing businesses: manage clients and projects, automate repetitive work, use AI to move faster, and plan and manage media buying — all from one connected platform.
-              </p>
-
-              {/* Hero CTAs */}
-              <div
-                className="dsp-hero-enter flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-4 mb-9"
-                style={{ animationDelay: '320ms' }}
-              >
-                <button
-                  type="button"
-                  onClick={onStartTrial}
-                  className="group px-7 py-3.5 rounded-[11px] bg-[#a4f53b] hover:bg-[#b5ff52] hover:-translate-y-[1.5px] active:translate-y-[1px] hover:shadow-[0_12px_32px_rgba(164,245,59,0.3)] text-[#06160a] text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  <span>Start Free Trial</span>
-                  <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOverviewStep(0);
-                    setOverviewOpen(true);
-                  }}
-                  className="group px-6 py-3.5 rounded-[11px] border border-[#346542] bg-[#0a2315]/70 hover:bg-[#10301e] hover:border-[#56a26c] active:translate-y-[1px] text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2.5 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#a4f53b]"
-                >
-                  <span className="w-5 h-5 rounded-full bg-white/10 group-hover:bg-[#a4f53b]/20 flex items-center justify-center transition-colors">
-                    <Play className="w-3 h-3 fill-white text-white ml-0.5 group-hover:scale-110 transition-transform" />
-                  </span>
-                  <span>Watch Platform Overview</span>
-                </button>
-              </div>
-
-              {/* Three Feature Highlights */}
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[13px] sm:text-[14px] text-[#dcebe1] font-medium">
-                {[
-                  { label: 'Campaign & media buying', delay: '440ms' },
-                  { label: 'AI-assisted decisions', delay: '530ms' },
-                  { label: 'Lead-to-customer CRM', delay: '620ms' },
-                ].map((feat) => (
-                  <div
-                    key={feat.label}
-                    className="dsp-hero-enter inline-flex items-center gap-2"
-                    style={{ animationDelay: feat.delay }}
-                  >
-                    <span className="w-[18px] h-[18px] rounded-full border border-[#5cb338] bg-[#14371d] text-[#9ff63a] flex items-center justify-center shrink-0">
-                      <Check className="w-3 h-3 stroke-[2.6]" />
-                    </span>
-                    <span className="whitespace-nowrap">{feat.label}</span>
-                  </div>
-                ))}
-              </div>
+    <div id="top" className="min-h-screen overflow-x-clip bg-white text-[#15221b]">
+      <section className="relative overflow-hidden bg-gradient-to-br from-[#071b10] via-[#102d1d] to-[#06140c] text-white">
+        <div className="pointer-events-none absolute -right-32 -top-40 h-[560px] w-[560px] rounded-full bg-[#16834b]/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-48 left-1/4 h-[420px] w-[620px] rounded-full bg-[#a4f53b]/10 blur-3xl" />
+        <HomepageHeader onNavigateSection={scrollToSection} onLogin={onLogin} onStartTrial={onStartTrial} />
+        <div className="relative z-10 mx-auto grid max-w-[1320px] grid-cols-1 items-center gap-12 px-5 pb-20 pt-10 sm:px-8 lg:grid-cols-[0.95fr_1.05fr] lg:pb-24 lg:pt-16">
+          <div className="max-w-[610px]">
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#4b7959] bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#d7efe0]">
+              <Sparkles className="h-4 w-4 text-[#a4f53b]" /> Your work. Your clients. All connected.
             </div>
-
-            {/* Right Column: Interactive Analytics Dashboard Preview */}
-            <div
-              className="dsp-hero-enter w-full"
-              style={{ animationDelay: '240ms' }}
-            >
+            <h1 className="mb-6 text-[42px] font-extrabold leading-[1.04] tracking-[-0.045em] text-white sm:text-[54px] lg:text-[66px]">
+              Manage Multiple Projects.<br />
+              One Platform. <span className="text-[#a4f53b]">Less Stress.</span>
+            </h1>
+            <p className="mb-8 max-w-[560px] text-base leading-8 text-[#c8d9ce] sm:text-lg">
+              From freelancers and virtual assistants to agencies and growing businesses, DSP SMART brings client work, AI, automations, CRM and media buying together — so you can spend less time juggling tools and more time getting work done.
+            </p>
+            <div className="mb-8 flex flex-col gap-3 sm:flex-row">
+              <button type="button" onClick={onStartTrial} className="group inline-flex items-center justify-center gap-2 rounded-xl bg-[#a4f53b] px-7 py-4 text-sm font-extrabold text-[#06160a] shadow-lg shadow-[#a4f53b]/15 transition hover:-translate-y-0.5 hover:bg-[#b5ff52]">
+                Get Started <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
+              </button>
+              <button type="button" onClick={() => setOverviewOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/5 px-6 py-4 text-sm font-semibold text-white transition hover:bg-white/10">
+                <Play className="h-4 w-4 fill-current" /> Explore the platform
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium text-[#e0ece4]">
+              {['AI-powered work', 'Connected workflows', 'Marketing & media tools'].map((item) => (
+                <span key={item} className="inline-flex items-center gap-2"><Check className="h-4 w-4 text-[#a4f53b]" />{item}</span>
+              ))}
+            </div>
+          </div>
+          <div className="relative">
+            <div className="absolute -inset-5 rounded-[30px] bg-[#a4f53b]/10 blur-2xl" />
+            <div className="relative rounded-2xl border border-white/15 bg-[#07150d]/70 p-2 shadow-2xl shadow-black/30 backdrop-blur">
               <HeroDashboardPreview />
             </div>
-          </div>
-        </section>
-
-        {/* Supply Partner Strip (Restrained Prospective Wordmarks) */}
-        <section
-          id="supply"
-          ref={partnerRef}
-          aria-label="Prospective programmatic supply partners"
-          className={`relative z-10 border-t border-b border-[#14301f] bg-[#04120a]/80 dsp-scroll-reveal ${
-            partnerVisible ? 'is-visible' : ''
-          }`}
-        >
-          <div className="max-w-[1320px] mx-auto px-5 sm:px-8 py-7 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="lg:pr-8 lg:border-r lg:border-[#183b25] shrink-0">
-              <p className="text-[13px] text-[#c7d9cd] leading-snug m-0 max-w-[230px]">
-                Designed to connect advertisers with quality digital media inventory
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 items-center gap-6 sm:gap-10 flex-1 text-center sm:text-left">
-              {[
-                { name: 'Magnite', sup: '®', style: 'font-bold tracking-tight text-[22px]' },
-                { name: 'PubMatic', sup: '®', style: 'font-extrabold tracking-tight text-[21px]' },
-                { name: 'OpenX', sup: '®', style: 'font-bold tracking-tight text-[22px]' },
-                { name: 'Index Exchange', sup: '®', style: 'font-bold tracking-tight text-[19px]' },
-              ].map((partner) => (
-                <div
-                  key={partner.name}
-                  className="flex items-center justify-center text-[#dce8e0]/85 hover:text-white transition-colors select-none"
-                  title="Prospective supply partner placeholder"
-                >
-                  <span className={`font-display ${partner.style} whitespace-nowrap`}>
-                    {partner.name}
-                    <sup className="text-[10px] font-medium ml-0.5 opacity-75">
-                      {partner.sup}
-                    </sup>
-                  </span>
-                </div>
-              ))}
+            <div className="absolute -bottom-6 -left-4 hidden rounded-xl border border-[#dcebe1] bg-white p-4 text-[#15221b] shadow-xl sm:block">
+              <div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#eaf5ee] text-[#16834b]"><Workflow className="h-5 w-5" /></span><div><p className="text-xs font-bold">Less repetitive work</p><p className="text-[11px] text-[#718078]">More time for what matters</p></div></div>
             </div>
           </div>
-        </section>
-
-        {/* Lower Benefit Section (Exact 3-Column Layout) */}
-        <section
-          ref={benefitsRef}
-          className={`relative z-10 max-w-[1320px] mx-auto px-5 sm:px-8 py-12 lg:py-14 dsp-scroll-reveal ${
-            benefitsVisible ? 'is-visible' : ''
-          }`}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-0 lg:divide-x lg:divide-[#153622]">
-            {[
-              {
-                title: 'Reach more relevant audiences',
-                desc: 'Plan across direct publisher relationships and connected programmatic supply, with an Africa-first operating model.',
-                icon: <Zap className="w-5 h-5 text-[#9ff63a]" />,
-                delay: '0ms',
-              },
-              {
-                title: 'AI with human control',
-                desc: 'Use AI to accelerate research, campaign briefs, creative and optimization recommendations. Keep launch decisions and spend under human approval.',
-                icon: <Cpu className="w-5 h-5 text-[#9ff63a]" />,
-                delay: '100ms',
-              },
-              {
-                title: 'From campaign to customer',
-                desc: 'Capture enquiries, manage conversations, follow up with prospects and connect marketing activity to your sales pipeline.',
-                icon: <BarChart3 className="w-5 h-5 text-[#9ff63a]" />,
-                delay: '200ms',
-              },
-            ].map((item, idx) => (
-              <div
-                key={item.title}
-                className={`flex items-start gap-4 ${
-                  idx === 0
-                    ? 'lg:pr-8'
-                    : idx === 1
-                    ? 'lg:px-8'
-                    : 'lg:pl-8'
-                }`}
-                style={{ transitionDelay: item.delay }}
-              >
-                <div className="w-11 h-11 rounded-[10px] bg-[#0e2d1a] border border-[#225233] flex items-center justify-center shrink-0 mt-0.5">
-                  {item.icon}
-                </div>
-                <div>
-                  <h2 className="font-display text-[17px] font-bold text-white m-0 mb-1.5">
-                    {item.title}
-                  </h2>
-                  <p className="text-[13.5px] text-[#9eb7a6] leading-[1.55] m-0">
-                    {item.desc}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      {/* =====================================================================
-          DEDICATED SECTIONS FOR HEADER NAVIGATION ANCHORS
-      ===================================================================== */}
-      <section
-        id="platform"
-        ref={platformRef}
-        className={`border-t border-[#10291a] bg-[#04120a] py-16 lg:py-20 dsp-scroll-reveal ${
-          platformVisible ? 'is-visible' : ''
-        }`}
-      >
-        <div className="max-w-[1320px] mx-auto px-5 sm:px-8">
-          <div className="max-w-2xl mb-10">
-            <span className="text-[12px] font-semibold text-[#9ff63a] tracking-wide block mb-2">
-              Platform Architecture
-            </span>
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight mb-3">
-              One connected growth platform for advertisers, agencies and publishers.
-            </h2>
-            <p className="text-sm sm:text-[15px] text-[#9eb7a6] leading-relaxed m-0">
-              Most teams juggle separate tools for media buying, campaign operations, lead management and reporting. DSP SMART brings those workflows together, with workspace-level controls and an Africa-focused approach to currencies, publishers and campaign operations.
-            </p>
-          </div>
-
-          <div
-            id="solutions"
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5"
-          >
-            {[
-              {
-                title: 'Programmatic DSP Desk',
-                body: 'Plan and manage direct publisher campaigns and connected programmatic buying with budget limits, pacing controls and campaign oversight.',
-                icon: <Layers className="w-5 h-5 text-[#9ff63a]" />,
-              },
-              {
-                title: 'Verified Publisher Network',
-                body: 'Organize publisher relationships and digital inventory across web, app, video and out-of-home formats, with verification workflows.',
-                icon: <Globe2 className="w-5 h-5 text-[#9ff63a]" />,
-              },
-              {
-                title: 'Multi-Tenant CRM & Inbox',
-                body: 'Bring leads and conversations into a shared CRM workflow so teams can respond, assign ownership and follow up.',
-                icon: <Users className="w-5 h-5 text-[#9ff63a]" />,
-              },
-              {
-                title: 'Separated Media Finance',
-                body: 'Keep advertiser budgets, publisher settlements and platform fees clearly separated, with multi-currency support for regional operations.',
-                icon: <ShieldCheck className="w-5 h-5 text-[#9ff63a]" />,
-              },
-            ].map((card) => (
-              <div
-                key={card.title}
-                className="rounded-xl bg-[#071c10] border border-[#163823] p-5 hover:border-[#2e6b43] transition-colors"
-              >
-                <div className="w-10 h-10 rounded-lg bg-[#0e2e1b] border border-[#225435] flex items-center justify-center mb-4">
-                  {card.icon}
-                </div>
-                <h3 className="font-display text-base font-bold text-white mb-2">
-                  {card.title}
-                </h3>
-                <p className="text-xs text-[#95b09f] leading-relaxed m-0">
-                  {card.body}
-                </p>
-              </div>
+        </div>
+        <div className="relative z-10 border-t border-white/10 bg-black/10">
+          <div className="mx-auto grid max-w-[1320px] grid-cols-2 gap-5 px-5 py-6 text-center sm:grid-cols-4 sm:px-8">
+            {[['Freelancers','Manage your client work'],['Virtual assistants','Stay on top of every task'],['Agencies','Coordinate teams and campaigns'],['Businesses','Connect everyday operations']].map(([title,desc]) => (
+              <div key={title}><p className="text-sm font-bold text-white">{title}</p><p className="mt-1 text-xs text-[#b8cabe]">{desc}</p></div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Programmatic Control Highlight */}
-      <section
-        id="programmatic"
-        className="border-t border-[#10291a] bg-[#030f08] py-16"
-      >
-        <div className="max-w-[1320px] mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
+      <section className="bg-white py-20 lg:py-24">
+        <div className="mx-auto max-w-[1180px] px-5 sm:px-8">
+          <div className="mx-auto mb-12 max-w-2xl text-center">
+            <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">A calmer way to work</p>
+            <h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">Stop switching between tools to keep work moving.</h2>
+            <p className="mt-4 text-base leading-7 text-[#718078]">Your projects, clients, people and growth activities deserve a connected home — not another collection of disconnected tabs.</p>
+          </div>
+          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+            {benefits.map((item, i) => (
+              <article key={item.title} className="rounded-2xl border border-[#e6ece8] bg-white p-6 shadow-[0_8px_30px_rgba(23,49,34,0.04)] transition hover:-translate-y-1 hover:shadow-[0_16px_36px_rgba(23,49,34,0.08)]">
+                <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#eaf5ee] text-[#16834b]">{item.icon}</div>
+                <h3 className="mb-2 text-base font-bold text-[#15221b]">{item.title}</h3>
+                <p className="text-sm leading-6 text-[#718078]">{item.text}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="platform" className="bg-[#f4f7f5] py-20 lg:py-24">
+        <div className="mx-auto max-w-[1180px] px-5 sm:px-8">
+          <div className="mb-12 max-w-2xl">
+            <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">One workspace. Connected capabilities.</p>
+            <h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">Everything you need to keep the work moving.</h2>
+            <p className="mt-4 text-base leading-7 text-[#718078]">Bring the operational side of your work together, then give your team the tools and access they need.</p>
+          </div>
+          <div id="solutions" className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {modules.map((item, i) => (
+              <article key={item.title} className="group rounded-2xl border border-[#e3eae5] bg-white p-6 transition hover:border-[#b9d9c4] hover:shadow-lg">
+                <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#eaf5ee] text-[#16834b] transition group-hover:bg-[#16834b] group-hover:text-white">{item.icon}</div>
+                <h3 className="mb-2 text-lg font-bold text-[#15221b]">{item.title}</h3>
+                <p className="text-sm leading-6 text-[#718078]">{item.text}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="bg-white py-20 lg:py-24">
+        <div className="mx-auto grid max-w-[1180px] grid-cols-1 items-center gap-12 px-5 sm:px-8 lg:grid-cols-2">
           <div>
-            <span className="text-[12px] font-semibold text-[#9ff63a] block mb-2">
-              Deterministic Bidding & AI Planning
-            </span>
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight mb-3">
-              AI helps you plan. Clear controls protect your spend.
-            </h2>
-            <p className="text-sm text-[#9eb7a6] leading-relaxed mb-5">
-              AI supports research, audience planning, campaign proposals and performance insights. Budget limits, approval steps and deterministic delivery rules remain in control of campaign execution. Your team gets the speed of AI without handing it unchecked authority over media spend.
-            </p>
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={onStartTrial}
-                className="px-5 py-2.5 rounded-lg bg-[#a4f53b] hover:bg-[#b5ff52] text-[#06160a] text-xs font-bold transition-colors cursor-pointer"
-              >
-                Launch Workspace Trial
-              </button>
-              <button
-                type="button"
-                onClick={onLogin}
-                className="px-5 py-2.5 rounded-lg border border-[#29573a] bg-[#082012] hover:bg-[#0e2e1b] text-white text-xs font-semibold transition-colors cursor-pointer"
-              >
-                Sign In to Existing Account
-              </button>
+            <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">Built for people who do a lot</p>
+            <h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">One workspace for every client, project and responsibility.</h2>
+            <p className="mt-5 text-base leading-7 text-[#718078]">Whether you support several clients as a virtual assistant, run an agency with multiple accounts, freelance across projects or manage a growing business, DSP SMART helps bring the moving parts into one organized workspace.</p>
+            <ul className="mt-7 space-y-3">
+              {['Keep client and lead information organized','Coordinate team responsibilities and follow-ups','Connect marketing activity with customer management','Give each team member access to the areas they need'].map((item) => <li key={item} className="flex items-start gap-3 text-sm font-medium text-[#35463b]"><CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#16834b]" />{item}</li>)}
+            </ul>
+          </div>
+          <div className="rounded-3xl border border-[#e6ece8] bg-[#f4f7f5] p-5 sm:p-8">
+            <div className="mb-4 flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-wider text-[#718078]">Your connected workspace</p><p className="mt-1 text-lg font-extrabold text-[#15221b]">One place to move work forward</p></div><span className="rounded-full bg-[#e2f3e8] px-3 py-1 text-[11px] font-bold text-[#16834b]">DSP SMART</span></div>
+            <div className="grid grid-cols-2 gap-3">
+              {[['Clients & CRM',<Users className="h-5 w-5" />],['Projects & tasks',<FolderKanban className="h-5 w-5" />],['AI assistance',<Bot className="h-5 w-5" />],['Automations',<Workflow className="h-5 w-5" />],['Marketing',<Megaphone className="h-5 w-5" />],['Reporting',<BarChart3 className="h-5 w-5" />]].map(([label,icon]) => <div key={String(label)} className="flex min-h-[92px] flex-col justify-between rounded-xl border border-[#e4ebe6] bg-white p-4"><span className="text-[#16834b]">{icon}</span><span className="text-sm font-bold text-[#26382d]">{label}</span></div>)}
+            </div>
+            <p className="mt-4 text-xs leading-5 text-[#718078]">A connected view of the tools available across your DSP SMART workspace. Access depends on your plan and assigned permissions.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="programmatic" className="overflow-hidden bg-[#07140d] py-20 text-white lg:py-24">
+        <div className="mx-auto max-w-[1180px] px-5 sm:px-8">
+          <div className="grid items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
+            <div>
+              <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#a4f53b]">AI + automation + advertising</p>
+              <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl">Do more of the work that grows your business. Less of the work that slows it down.</h2>
+              <p className="mt-5 text-base leading-7 text-[#b9cabe]">Use AI to support planning and creation. Use automations to reduce repetitive steps. Use marketing and media tools to reach audiences and manage campaigns — with people staying in control of important decisions.</p>
+              <button type="button" onClick={onStartTrial} className="mt-8 inline-flex items-center gap-2 rounded-xl bg-[#a4f53b] px-6 py-3.5 text-sm font-extrabold text-[#06160a] transition hover:bg-[#b5ff52]">Explore DSP SMART <ArrowRight className="h-4 w-4" /></button>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-6"><Bot className="mb-5 h-7 w-7 text-[#a4f53b]" /><h3 className="text-lg font-bold">AI assistance</h3><p className="mt-2 text-sm leading-6 text-[#b9cabe]">Move from blank page to useful first draft, plan or idea faster.</p></div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-6"><Workflow className="mb-5 h-7 w-7 text-[#a4f53b]" /><h3 className="text-lg font-bold">Automated workflows</h3><p className="mt-2 text-sm leading-6 text-[#b9cabe]">Make repeatable processes easier to manage and follow through.</p></div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-6"><Megaphone className="mb-5 h-7 w-7 text-[#a4f53b]" /><h3 className="text-lg font-bold">Media operations</h3><p className="mt-2 text-sm leading-6 text-[#b9cabe]">Bring campaign planning and advertising activity into your workspace.</p></div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-6"><ShieldCheck className="mb-5 h-7 w-7 text-[#a4f53b]" /><h3 className="text-lg font-bold">Human oversight</h3><p className="mt-2 text-sm leading-6 text-[#b9cabe]">Keep approvals, access and spend controls visible to your team.</p></div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div className="rounded-xl bg-[#071a0f] border border-[#173924] divide-y divide-[#13301e] text-xs">
-            {[
-              ['Pre-bid hard budget ceiling', 'Enforced in minor units'],
-              ['Unverified domain protection', 'Blocked from billable delivery'],
-              ['AI approval guardrail', 'Human sign-off required before launch'],
-              ['Multi-currency accounting', 'NGN, GHS, KES, ZAR & USD isolated'],
-            ].map(([label, value]) => (
-              <div key={label} className="px-5 py-4 flex items-center justify-between gap-4">
-                <span className="text-[#c2d7c9] font-medium">{label}</span>
-                <span className="text-[#9ff63a] font-semibold whitespace-nowrap">{value}</span>
-              </div>
-            ))}
+      <section className="bg-[#f4f7f5] py-20 lg:py-24">
+        <div className="mx-auto max-w-[1180px] px-5 sm:px-8">
+          <div className="mx-auto mb-12 max-w-2xl text-center"><p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">Made for different ways of working</p><h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">One platform. Different kinds of growth.</h2></div>
+          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+            {[{icon:<BriefcaseBusiness className="h-6 w-6"/>,title:'Freelancers',text:'Keep client details, deliverables and follow-ups organized as your workload grows.'},{icon:<MessageSquareText className="h-6 w-6"/>,title:'Virtual assistants',text:'Coordinate work for multiple clients without losing track of requests and responsibilities.'},{icon:<Handshake className="h-6 w-6"/>,title:'Agencies',text:'Bring team coordination, client pipelines and campaign operations into one workspace.'},{icon:<ChartNoAxesCombined className="h-6 w-6"/>,title:'Growing businesses',text:'Connect customer management, marketing activity and everyday operations.'}].map(item=><article key={item.title} className="rounded-2xl bg-white p-6 shadow-sm"><div className="mb-5 text-[#16834b]">{item.icon}</div><h3 className="text-lg font-bold text-[#15221b]">{item.title}</h3><p className="mt-2 text-sm leading-6 text-[#718078]">{item.text}</p></article>)}
           </div>
         </div>
       </section>
 
-      {/* Pricing Section */}
-      <section
-        id="pricing"
-        ref={pricingRef}
-        className={`border-t border-[#10291a] bg-[#04120a] py-16 lg:py-20 dsp-scroll-reveal ${
-          pricingVisible ? 'is-visible' : ''
-        }`}
-      >
-        <div className="max-w-[1320px] mx-auto px-5 sm:px-8">
-          <div className="max-w-xl mb-10">
-            <span className="text-[12px] font-semibold text-[#9ff63a] block mb-2">
-              Transparent SaaS & Agency Tiers
-            </span>
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight mb-2">
-              Choose the operating plan that fits your growth.
-            </h2>
-            <p className="text-sm text-[#9eb7a6] m-0">
-              One workspace for your team. Media budgets and publisher settlements remain separate from your platform subscription.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+      <section id="pricing" className="bg-white py-20 lg:py-24">
+        <div className="mx-auto max-w-[1180px] px-5 sm:px-8">
+          <div className="mx-auto mb-12 max-w-2xl text-center"><p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">Simple plans for growing teams</p><h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">Choose the workspace that fits your next stage.</h2><p className="mt-4 text-sm leading-6 text-[#718078]">Platform subscriptions are separate from advertiser media budgets and publisher payouts.</p></div>
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
             {[
-              {
-                name: 'Starter',
-                price: '₦29,900',
-                annual: '₦299,000',
-                period: '/ month',
-                summary: 'Get your customer relationships and marketing organised without stretching your budget.',
-                features: ['3 team members', 'CRM & lead management', 'Campaign reporting', '75 AI requests monthly'],
-                featured: false,
-              },
-              {
-                name: 'Growth',
-                price: '₦59,900',
-                annual: '₦599,000',
-                period: '/ month',
-                summary: 'The complete growth workspace for teams ready to attract, engage and convert more customers.',
-                features: ['10 team members', 'AI, content & marketing tools', 'Unified Inbox & automations', '4 connected ad accounts'],
-                featured: true,
-              },
-              {
-                name: 'Pro + Ads',
-                price: '₦99,900',
-                annual: '₦999,000',
-                period: '/ month',
-                summary: 'Advanced campaign operations, multi-account oversight and deeper business intelligence.',
-                features: ['25 team members', 'Programmatic advertising tools', 'Finance & advanced analytics', '12 connected ad accounts'],
-                featured: false,
-              },
-              {
-                name: 'Programmatic',
-                price: '₦199,900',
-                annual: '₦1,999,000',
-                period: '/ month',
-                summary: 'Powerful buying and inventory controls for serious advertisers and media operations.',
-                features: ['40 team members', 'Direct & exchange DSP controls', 'Advanced pacing and attribution', '30 connected ad accounts'],
-                featured: false,
-              },
-            ].map((tier) => (
-              <div
-                key={tier.name}
-                className={`rounded-xl p-6 flex flex-col justify-between border ${
-                  tier.featured
-                    ? 'bg-[#092415] border-[#4ca832] shadow-[0_0_30px_rgba(76,168,50,0.12)]'
-                    : 'bg-[#071b0f] border-[#163823]'
-                }`}
-              >
-                <div>
-                  {tier.featured && (
-                    <span className="inline-flex rounded-full bg-[#a4f53b] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wide text-[#06160a] mb-3">
-                      Most Popular
-                    </span>
-                  )}
-                  <h3 className="font-display text-lg font-bold text-white mb-1">{tier.name}</h3>
-                  <div className="flex items-baseline gap-1.5 my-3">
-                    <span className="text-2xl font-extrabold text-white tabular-nums">{tier.price}</span>
-                    <span className="text-xs text-[#89a993]">{tier.period}</span>
-                  </div>
-                  <p className="text-[11px] text-[#a4f53b] mb-3">or {tier.annual} yearly — 2 months free</p>
-                  <p className="text-xs text-[#9eb7a6] leading-relaxed mb-5">{tier.summary}</p>
-                  <ul className="space-y-2 mb-6 text-xs text-[#d6e7dc]">
-                    {tier.features.map((f) => (
-                      <li key={f} className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#9ff63a] shrink-0" />
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <button
-                  type="button"
-                  onClick={onStartTrial}
-                  className={`w-full py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    tier.featured
-                      ? 'bg-[#a4f53b] hover:bg-[#b5ff52] text-[#06160a]'
-                      : 'bg-[#0d2d1b] hover:bg-[#144227] border border-[#245336] text-white'
-                  }`}
-                >
-                  Start 7-Day Free Trial
-                </button>
-              </div>
-            ))}
+              {name:'Starter',price:'₦29,900',annual:'₦299,000',summary:'Get client relationships and marketing organized.',features:['3 team members','CRM & lead management','Campaign reporting','75 AI requests monthly'],featured:false},
+              {name:'Growth',price:'₦59,900',annual:'₦599,000',summary:'A connected growth workspace for an expanding team.',features:['10 team members','AI, content & marketing tools','Unified Inbox & automations','4 connected ad accounts'],featured:true},
+              {name:'Pro + Ads',price:'₦99,900',annual:'₦999,000',summary:'More advanced campaign and business operations.',features:['25 team members','Programmatic advertising tools','Finance & advanced analytics','12 connected ad accounts'],featured:false},
+              {name:'Programmatic',price:'₦199,900',annual:'₦1,999,000',summary:'Buying and inventory controls for media operations.',features:['40 team members','Direct & exchange DSP controls','Advanced pacing and attribution','30 connected ad accounts'],featured:false},
+            ].map(tier=><article key={tier.name} className={`relative flex flex-col rounded-2xl border p-6 ${tier.featured?'border-[#16834b] bg-[#f0f8f2] shadow-[0_18px_45px_rgba(22,131,75,0.12)]':'border-[#e4ebe6] bg-white'}`}>
+              {tier.featured&&<span className="mb-4 inline-flex w-fit rounded-full bg-[#16834b] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">Most popular</span>}
+              <h3 className="text-lg font-bold text-[#15221b]">{tier.name}</h3><p className="mt-2 min-h-10 text-sm leading-5 text-[#718078]">{tier.summary}</p>
+              <div className="mt-5 flex items-baseline gap-1"><span className="text-3xl font-extrabold tracking-tight text-[#15221b]">{tier.price}</span><span className="text-xs text-[#718078]">/ month</span></div>
+              <p className="mt-2 text-xs font-semibold text-[#16834b]">or {tier.annual} yearly</p>
+              <ul className="my-7 flex-1 space-y-3">{tier.features.map(feature=><li key={feature} className="flex gap-2 text-sm text-[#435348]"><CheckCircle2 className="h-4 w-4 shrink-0 text-[#16834b]"/>{feature}</li>)}</ul>
+              <button type="button" onClick={onStartTrial} className={`w-full rounded-xl px-4 py-3 text-sm font-bold transition ${tier.featured?'bg-[#16834b] text-white hover:bg-[#116d3e]':'border border-[#cbd9cf] bg-white text-[#15221b] hover:border-[#16834b] hover:text-[#16834b]'}`}>Start 7-Day Free Trial</button>
+            </article>)}
           </div>
-          <p className="text-center text-xs text-[#89a993] mt-7">
-            Try DSP SMART free for 7 days. No payment required to explore your Growth workspace. Media spend is funded separately.
-          </p>
+          <p className="mt-7 text-center text-xs text-[#718078]">Explore your workspace with a 7-day free trial. Media spend is funded separately.</p>
         </div>
       </section>
 
-      {/* Resources & Quiet Footer */}
-      <footer
-        id="resources"
-        className="border-t border-[#10291a] bg-[#020c06] py-10"
-      >
-        <div className="max-w-[1320px] mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#7b9a85]">
-          <div className="flex items-center gap-3">
-            <span className="font-display font-bold text-white">DSP SMART®</span>
-            <span>·</span>
-            <span>Programmatic Advertising & Growth Operating System</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-5">
-            <button
-              type="button"
-              onClick={() => scrollToSection('platform')}
-              className="hover:text-white transition-colors cursor-pointer"
-            >
-              Platform
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('programmatic')}
-              className="hover:text-white transition-colors cursor-pointer"
-            >
-              Programmatic
-            </button>
-            <button
-              type="button"
-              onClick={onLogin}
-              className="hover:text-white transition-colors cursor-pointer"
-            >
-              Log in
-            </button>
-            <button
-              type="button"
-              onClick={onStartTrial}
-              className="text-[#9ff63a] hover:underline font-semibold cursor-pointer"
-            >
-              Start Free Trial
-            </button>
+      <section className="bg-[#f4f7f5] py-20 lg:py-24">
+        <div className="mx-auto max-w-[900px] px-5 sm:px-8">
+          <div className="mb-10 text-center"><p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">Frequently asked questions</p><h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">A few things you may want to know.</h2></div>
+          <div className="divide-y divide-[#dfe7e1] rounded-2xl border border-[#e1e9e3] bg-white px-6">
+            {faqs.map((faq,i)=><details key={faq.q} className="group py-5" open={i===0}><summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-bold text-[#203126] [&::-webkit-details-marker]:hidden">{faq.q}<span className="text-xl font-normal text-[#16834b] transition group-open:rotate-45">+</span></summary><p className="max-w-[760px] pt-3 text-sm leading-6 text-[#718078]">{faq.a}</p></details>)}
           </div>
         </div>
+      </section>
+
+      <section className="bg-[#16834b] py-16 text-white sm:py-20">
+        <div className="mx-auto flex max-w-[1180px] flex-col items-start justify-between gap-8 px-5 sm:px-8 md:flex-row md:items-center">
+          <div className="max-w-2xl"><p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#d7f4df]">Make room for better work</p><h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl">Spend less time managing tools. More time moving work forward.</h2><p className="mt-4 text-base leading-7 text-white/85">Bring your clients, projects, AI assistance, automations and marketing operations together with DSP SMART.</p></div>
+          <button type="button" onClick={onStartTrial} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-7 py-4 text-sm font-extrabold text-[#116d3e] shadow-lg transition hover:-translate-y-0.5 hover:bg-[#f2f8f3]">Start your free trial <ArrowRight className="h-4 w-4"/></button>
+        </div>
+      </section>
+
+      <footer id="resources" className="bg-[#07140d] py-12 text-[#b9cabe]">
+        <div className="mx-auto grid max-w-[1180px] gap-10 px-5 sm:px-8 md:grid-cols-[1.5fr_1fr_1fr_1fr]">
+          <div><div className="mb-3 text-xl font-extrabold tracking-tight text-white">DSP SMART<span className="text-[#a4f53b]">®</span></div><p className="max-w-xs text-sm leading-6 text-[#9eb5a5]">One connected workspace for clients, projects, AI, automations and advertising growth.</p></div>
+          <div><h3 className="mb-4 text-xs font-extrabold uppercase tracking-wider text-white">Platform</h3><div className="space-y-3 text-sm"><button onClick={()=>scrollToSection('platform')} className="block hover:text-[#a4f53b]">Overview</button><button onClick={()=>scrollToSection('solutions')} className="block hover:text-[#a4f53b]">Solutions</button><button onClick={()=>scrollToSection('programmatic')} className="block hover:text-[#a4f53b]">AI & advertising</button></div></div>
+          <div><h3 className="mb-4 text-xs font-extrabold uppercase tracking-wider text-white">Get started</h3><div className="space-y-3 text-sm"><button onClick={onStartTrial} className="block hover:text-[#a4f53b]">Start free trial</button><button onClick={onLogin} className="block hover:text-[#a4f53b]">Log in</button><button onClick={()=>scrollToSection('pricing')} className="block hover:text-[#a4f53b]">Pricing</button></div></div>
+          <div><h3 className="mb-4 text-xs font-extrabold uppercase tracking-wider text-white">Explore</h3><div className="space-y-3 text-sm"><button onClick={()=>scrollToSection('resources')} className="block hover:text-[#a4f53b]">FAQs</button><button onClick={()=>scrollToSection('top')} className="block hover:text-[#a4f53b]">Back to top</button></div></div>
+        </div>
+        <div className="mx-auto mt-10 flex max-w-[1180px] flex-col gap-2 border-t border-white/10 px-5 pt-6 text-xs text-[#829d8b] sm:px-8 md:flex-row md:items-center md:justify-between"><span>© {new Date().getFullYear()} DSP SMART. All rights reserved.</span><span>Built for people and teams doing meaningful work.</span></div>
       </footer>
 
-      {/* Watch Platform Overview Interactive Modal */}
-      {overviewOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={(e) => e.target === e.currentTarget && setOverviewOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="overview-modal-title"
-        >
-          <div className="w-full max-w-2xl rounded-2xl bg-[#071a0f] border border-[#225233] shadow-2xl p-6 text-white">
-            <div className="flex items-start justify-between gap-4 mb-5">
-              <div>
-                <span className="text-[11px] font-semibold text-[#9ff63a] uppercase tracking-wider">
-                  Platform Walkthrough
-                </span>
-                <h3
-                  id="overview-modal-title"
-                  className="font-display text-xl font-extrabold text-white mt-1 m-0"
-                >
-                  Inside DSP SMART
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOverviewOpen(false)}
-                aria-label="Close platform overview"
-                className="w-8 h-8 rounded-lg bg-[#0f2f1c] hover:bg-[#19472c] text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Step Tabs */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-5">
-              {OVERVIEW_CHAPTERS.map((chap, idx) => (
-                <button
-                  key={chap.title}
-                  type="button"
-                  onClick={() => setOverviewStep(idx)}
-                  className={`px-3 py-2 rounded-lg text-left text-xs font-semibold border transition-colors cursor-pointer ${
-                    overviewStep === idx
-                      ? 'bg-[#123821] border-[#9ff63a] text-white'
-                      : 'bg-[#0a2113] border-[#193d26] text-[#8fad99] hover:text-white'
-                  }`}
-                >
-                  {chap.title}
-                </button>
-              ))}
-            </div>
-
-            <div className="rounded-xl bg-[#05140b] border border-[#163823] p-5 mb-5">
-              <h4 className="font-display text-base font-bold text-[#9ff63a] mb-2">
-                {OVERVIEW_CHAPTERS[overviewStep].title}
-              </h4>
-              <p className="text-xs sm:text-sm text-[#c8ddd0] leading-relaxed mb-4">
-                {OVERVIEW_CHAPTERS[overviewStep].summary}
-              </p>
-              <ul className="space-y-2 text-xs text-[#dcebe1]">
-                {OVERVIEW_CHAPTERS[overviewStep].points.map((pt) => (
-                  <li key={pt} className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-[#9ff63a] shrink-0" />
-                    <span>{pt}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[11px] text-[#7c9c87]">
-                Ready to test inside an isolated workspace?
-              </span>
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOverviewOpen(false);
-                    onLogin();
-                  }}
-                  className="px-4 py-2 rounded-lg border border-[#28573a] text-xs font-semibold text-white hover:bg-[#0e2d1b] cursor-pointer"
-                >
-                  Log in
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOverviewOpen(false);
-                    onStartTrial();
-                  }}
-                  className="px-4 py-2 rounded-lg bg-[#a4f53b] hover:bg-[#b5ff52] text-[#06160a] text-xs font-bold cursor-pointer"
-                >
-                  Start Free Trial
-                </button>
-              </div>
-            </div>
-          </div>
+      {overviewOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={e=>e.target===e.currentTarget&&setOverviewOpen(false)} role="dialog" aria-modal="true" aria-labelledby="overview-title">
+        <div className="w-full max-w-xl rounded-2xl border border-[#dce8df] bg-white p-6 text-[#15221b] shadow-2xl">
+          <div className="mb-5 flex items-start justify-between gap-4"><div><p className="text-xs font-extrabold uppercase tracking-wider text-[#16834b]">Meet your connected workspace</p><h3 id="overview-title" className="mt-2 text-2xl font-extrabold">One platform. Less stress.</h3></div><button onClick={()=>setOverviewOpen(false)} aria-label="Close overview" className="rounded-lg p-2 text-[#718078] hover:bg-[#f0f5f1]"><X className="h-5 w-5"/></button></div>
+          <p className="text-sm leading-6 text-[#718078]">DSP SMART brings client and project operations, CRM, AI assistance, automations and marketing tools into one workspace. Start with the work you need to organize, then expand into more connected capabilities as your team grows.</p>
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row"><button onClick={()=>{setOverviewOpen(false);onStartTrial();}} className="rounded-xl bg-[#16834b] px-5 py-3 text-sm font-bold text-white hover:bg-[#116d3e]">Start free trial</button><button onClick={()=>{setOverviewOpen(false);onLogin();}} className="rounded-xl border border-[#d5e0d8] px-5 py-3 text-sm font-bold text-[#203126] hover:bg-[#f4f7f5]">Log in</button></div>
         </div>
-      )}
+      </div>}
     </div>
   );
 };
