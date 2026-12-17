@@ -103,7 +103,8 @@ export const AutomationModule: React.FC = () => {
     finally { setTesting(false); }
   };
 
-  const handleToggleWorkflow = async (id: string) => {
+  const handleToggleWorkflow = async (id: string, isActive: boolean) => {
+    if (!isActive) return showToast('Live activation will be enabled after the workflow execution engine is ready.');
     try {
       const updated = await apiRequest<{ name: string; status: string }>(`/api/automations/${id}/toggle`, { method: 'POST' });
       await refreshWorkspace(); showToast(`${updated.name} is now ${updated.status}.`);
@@ -146,7 +147,7 @@ export const AutomationModule: React.FC = () => {
               <td className="px-4 py-3 text-[#33453a]">{triggerOptions.find((t) => t.value === wf.triggerEvent)?.label || wf.triggerEvent}</td>
               <td className="px-4 py-3 text-[#52635a]">{wf.organizationName}</td><td className="px-4 py-3 tabular-nums">{wf.executionCount}</td><td className="px-4 py-3 text-[#718078]">{wf.lastRunLabel}</td>
               <td className="px-4 py-3"><StatusLabel label={wf.status} tone={wf.status === 'Active' ? 'success' : wf.status === 'Failed' ? 'danger' : 'neutral'} /></td>
-              <td className="px-4 py-3 text-right"><div className="inline-flex gap-2"><button onClick={() => editWorkflow(wf)} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">Edit</button><button onClick={() => handleToggleWorkflow(wf.id)} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">{wf.isActive ? 'Pause' : 'Activate'}</button></div></td>
+              <td className="px-4 py-3 text-right"><div className="inline-flex gap-2"><button onClick={() => editWorkflow(wf)} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">Edit</button><button onClick={() => handleToggleWorkflow(wf.id, wf.isActive)} disabled={!wf.isActive} title={!wf.isActive ? 'Live activation is not available yet' : 'Pause workflow'} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">{wf.isActive ? 'Pause' : 'Draft'}</button></div></td>
             </tr>)}</tbody>
           </table></div>
         </div>
