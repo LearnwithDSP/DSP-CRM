@@ -979,6 +979,8 @@ export function getOrCreateUsageCounter(orgId: string): OrganizationUsageCounter
       aiTokensUsed: 0,
       activeSeats: dbStore.memberships.filter((m) => m.organizationId === orgId && m.status === 'active').length,
       connectedAdAccounts: 0,
+      connectedSocialAccounts: 0,
+      activeGoals: 0,
       activeCampaigns: 0,
       activeWorkflows: dbStore.workflows.filter((w) => w.organizationId === orgId && w.isActive).length,
       crmContactsCount: dbStore.contacts.filter((c) => c.organizationId === orgId).length,
