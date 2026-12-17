@@ -2013,17 +2013,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!wf) return res.status(404).json({ error: 'Workflow not found.' });
       if (!(await assertOrgAccess(req, res, wf.organization_id))) return;
 
-      const gate = await checkMutationAllowedAndQuotaLive(
-        db,
-        wf.organization_id,
-        !wf.is_active ? 'workflows' : undefined,
-        !wf.is_active ? 1 : 0
-      );
-      if (!gate.allowed) {
-        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      if (!wf.is_active) {
+        return res.status(409).json({ error: 'This workflow is saved as a draft. Live activation will be enabled after the server-side execution engine is deployed.' });
       }
 
-      const nextActive = !wf.is_active;
+      const nextActive = false;
       const { data: updated, error } = await db
         .from('workflows')
         .update({ is_active: nextActive })
