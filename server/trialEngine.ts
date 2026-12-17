@@ -198,7 +198,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
   const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
-  const [counterRes, contactsCount, seatsCount, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount, socialAccountsCount, goalsCount] =
+  const [counterRes, contactsCount, seatsCount, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount, socialAccountsCount, goalsCount, storageAssetsRes] =
     await Promise.all([
       supabase
         .from('organization_usage_counters')
@@ -243,6 +243,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
       supabase.from('integration_connections').select('account_count')
         .eq('organization_id', orgId).eq('category', 'social').eq('status', 'connected'),
       supabase.from('business_goals').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
+      supabase.from('brand_creative_assets').select('file_size_bytes').eq('organization_id', orgId),
     ]);
 
   const row = counterRes.data;
@@ -261,7 +262,10 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
     activeCampaigns,
     activeWorkflows: workflowsCount.count || 0,
     crmContactsCount: contactsCount.count || 0,
-    storageUsedMb: Number(row?.storage_used_mb || 0),
+    storageUsedMb: Math.max(
+      Number(row?.storage_used_mb || 0),
+      (storageAssetsRes.data || []).reduce((sum: number, asset: any) => sum + Number(asset.file_size_bytes || 0), 0) / (1024 * 1024)
+    ),
     updatedAt: row?.updated_at || now.toISOString(),
   };
 }
