@@ -7,6 +7,7 @@ import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
 import { PublicHomepage } from './modules/marketing/PublicHomepage';
+import { HelpCenter } from './modules/marketing/HelpCenter';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { CommandCentreModule } from './modules/dashboard/CommandCentreModule';
@@ -41,11 +42,12 @@ import {
 } from './components/billing/ContextualUpgradeBanner';
 import { ModalShell } from './components/ui/DataPrimitives';
 
-type PublicView = 'home' | 'login' | 'register' | 'admin_login';
+type PublicView = 'home' | 'login' | 'register' | 'admin_login' | 'help';
 
 function resolveInitialPublicView(): PublicView {
   if (typeof window === 'undefined') return 'home';
   const path = window.location.pathname.toLowerCase();
+  if (path.startsWith('/help')) return 'help';
   if (path.startsWith('/platform-admin')) return 'admin_login';
   if (path.startsWith('/register') || path.startsWith('/signup')) return 'register';
   if (path.startsWith('/login') || path.startsWith('/signin') || path.startsWith('/upgrade')) {
@@ -179,6 +181,8 @@ const DspSmartShell: React.FC = () => {
   if (isStaffInviteRoute) {
     return <StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />;
   }
+
+  if (publicView === 'help') return <HelpCenter />;
 
   if (supabaseRecoveryMode) {
     return (
