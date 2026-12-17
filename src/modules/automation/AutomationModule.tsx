@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Activity, AlertCircle, ArrowDown, ArrowUp, CheckCircle2, Clock3, Copy,
-  GitBranch, History, Loader2, Pause, Play, Plus, Save, ShieldCheck,
+  Activity, AlertCircle, ArrowDown, ArrowUp, CheckCircle2, Clock3,
+  GitBranch, History, Loader2, Play, Plus, Save, ShieldCheck,
   Sparkles, Trash2, Workflow, X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
@@ -41,6 +41,8 @@ export const AutomationModule: React.FC = () => {
   const [steps, setSteps] = useState<WorkflowStep[]>([blankStep()]);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [executionHistory, setExecutionHistory] = useState<any[]>([]);
   const [tab, setTab] = useState<'workflows' | 'templates' | 'history'>('workflows');
   const canWrite = hasPermission('automation.write') || hasPermission('*') || Boolean(workspace?.permissions.includes('automation.write'));
   const activeCount = workflows.filter((w) => w.isActive).length;
@@ -93,6 +95,16 @@ export const AutomationModule: React.FC = () => {
     } finally { setSaving(false); }
   };
 
+  const loadHistory = async () => {
+    if (!activeOrganization?.id || activeOrganization.id === 'all') return;
+    setHistoryLoading(true);
+    try {
+      const rows = await apiRequest<any[]>('/api/workflows/executions');
+      setExecutionHistory(rows || []);
+    } catch (err: any) { showToast(err?.message || 'Unable to load execution history.'); }
+    finally { setHistoryLoading(false); }
+  };
+
   const testWorkflow = async () => {
     if (!editingId) return showToast('Save this workflow first, then run its validation test.');
     setTesting(true);
@@ -133,7 +145,7 @@ export const AutomationModule: React.FC = () => {
 
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div className="flex gap-1 rounded-xl bg-[#f1f5f2] p-1">
-          {(['workflows', 'templates', 'history'] as const).map((item) => <button key={item} onClick={() => setTab(item)} className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${tab === item ? 'bg-white text-[#173b28] shadow-sm' : 'text-[#6b7b71]'}`}>{item === 'history' ? 'Execution history' : item}</button>)}
+          {(['workflows', 'templates', 'history'] as const).map((item) => <button key={item} onClick={() => { setTab(item); if (item === 'history') void loadHistory(); }} className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${tab === item ? 'bg-white text-[#173b28] shadow-sm' : 'text-[#6b7b71]'}`}>{item === 'history' ? 'Execution history' : item}</button>)}
         </div>
         <button onClick={resetBuilder} disabled={!canWrite} className="inline-flex items-center gap-2 rounded-xl bg-[#173b28] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><Plus className="h-4 w-4" /> Create workflow</button>
       </div>
@@ -147,14 +159,17 @@ export const AutomationModule: React.FC = () => {
               <td className="px-4 py-3 text-[#33453a]">{triggerOptions.find((t) => t.value === wf.triggerEvent)?.label || wf.triggerEvent}</td>
               <td className="px-4 py-3 text-[#52635a]">{wf.organizationName}</td><td className="px-4 py-3 tabular-nums">{wf.executionCount}</td><td className="px-4 py-3 text-[#718078]">{wf.lastRunLabel}</td>
               <td className="px-4 py-3"><StatusLabel label={wf.status} tone={wf.status === 'Active' ? 'success' : wf.status === 'Failed' ? 'danger' : 'neutral'} /></td>
-              <td className="px-4 py-3 text-right"><div className="inline-flex gap-2"><button onClick={() => editWorkflow(wf)} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">Edit</button><button onClick={() => handleToggleWorkflow(wf.id, wf.isActive)} disabled={!wf.isActive} title={!wf.isActive ? 'Live activation is not available yet' : 'Pause workflow'} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">{wf.isActive ? 'Pause' : 'Draft'}</button></div></td>
+              <td className="px-4 py-3 text-right"><div className="inline-flex gap-2"><button onClick={() => editWorkflow(wf)} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">Edit</button><button onClick={() => handleToggleWorkflow(wf.id, wf.isActive)} disabled={!canWrite || !wf.isActive} title={!wf.isActive ? 'Live activation is not available yet' : 'Pause workflow'} className="rounded-lg border border-[#e2e9e4] px-3 py-1.5 font-semibold hover:bg-[#f5f8f5]">{wf.isActive ? 'Pause' : 'Draft'}</button></div></td>
             </tr>)}</tbody>
           </table></div>
         </div>
       ))}
 
       {tab === 'templates' && <div className="grid grid-cols-1 md:grid-cols-3 gap-4">{templates.map((template) => <div key={template.name} className="rounded-xl border border-[#e4ebe6] bg-white p-5"><div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-[#eef7f0] text-[#237044]"><Sparkles className="h-4 w-4" /></div><h3 className="m-0 text-sm font-bold text-[#17251c]">{template.name}</h3><p className="mt-2 text-xs leading-5 text-[#6b7b71]">{template.detail}</p><button disabled={!canWrite} onClick={() => { setName(template.name); setTrigger(template.trigger); setSteps([{ id: uid(), type: 'action', action: template.action, label: actionOptions.find((a) => a.value === template.action)!.label, config: template.config }]); setEditingId(null); setBuilderOpen(true); }} className="mt-3 rounded-lg border border-[#dce7df] px-3 py-2 text-xs font-semibold text-[#245a38] disabled:opacity-40">Use template</button></div>)}</div>}
-      {tab === 'history' && <div className="rounded-xl border border-dashed border-[#d9e3dc] bg-white p-8 text-center"><History className="mx-auto h-7 w-7 text-[#829187]" /><h3 className="mt-3 text-sm font-bold text-[#203329]">Execution history</h3><p className="mx-auto mt-1 max-w-md text-xs leading-5 text-[#718078]">Execution records will appear here as workflows are tested and, once the execution engine is enabled, run in production.</p></div>}
+      {tab === 'history' && <div className="overflow-hidden rounded-xl border border-[#e4ebe6] bg-white">
+        <div className="flex items-center justify-between border-b border-[#edf1ee] px-4 py-3"><div><h3 className="m-0 text-sm font-bold text-[#203329]">Recent execution records</h3><p className="m-0 mt-1 text-[11px] text-[#718078]">Latest 50 validation and workflow runs in this workspace.</p></div><button onClick={() => void loadHistory()} disabled={historyLoading} className="rounded-lg border border-[#dce5de] px-3 py-1.5 text-xs font-semibold text-[#315c3e] disabled:opacity-40">{historyLoading ? 'Refreshing…' : 'Refresh'}</button></div>
+        {historyLoading ? <div className="p-8 text-center text-xs text-[#718078]">Loading execution records…</div> : executionHistory.length === 0 ? <div className="p-8 text-center"><History className="mx-auto h-7 w-7 text-[#829187]" /><p className="mt-2 text-xs text-[#718078]">No execution records yet. Save a workflow and run its validation test to create the first record.</p></div> : <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-xs"><thead className="bg-[#f8faf8] text-[10px] uppercase tracking-wider text-[#77847c]"><tr><th className="px-4 py-3">Run</th><th className="px-4 py-3">Trigger</th><th className="px-4 py-3">Version</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Date</th></tr></thead><tbody className="divide-y divide-[#edf1ee]">{executionHistory.map((run) => <tr key={run.id}><td className="px-4 py-3 font-mono text-[11px] text-[#52635a]">{String(run.id).slice(0, 8)}</td><td className="px-4 py-3 text-[#33453a]">{run.trigger_event === 'manual_validation' ? 'Manual validation (dry run)' : run.trigger_event}</td><td className="px-4 py-3">v{run.workflow_version}</td><td className="px-4 py-3"><StatusLabel label={run.status} tone={run.status === 'succeeded' ? 'success' : run.status === 'failed' ? 'danger' : 'neutral'} /></td><td className="px-4 py-3 text-[#718078]">{run.created_at ? new Date(run.created_at).toLocaleString() : '—'}</td></tr>)}</tbody></table></div>}
+      </div>}
 
       <div className="mt-5 rounded-xl border border-[#e4ebe6] bg-white p-4"><div className="mb-3 flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-[#247047]" /><h3 className="m-0 text-sm font-bold text-[#17251c]">Execution safety</h3></div><div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-2"><div className="flex items-center justify-between border-b border-[#eef2ef] pb-2"><span className="text-[#52635a]">Organization isolation</span><strong className="text-[#16834b]">Enforced</strong></div><div className="flex items-center justify-between border-b border-[#eef2ef] pb-2"><span className="text-[#52635a]">Version snapshots</span><strong className="text-[#16834b]">Enabled</strong></div><div className="flex items-center justify-between"><span className="text-[#52635a]">External action execution</span><strong className="text-[#8a6a24]">Next stage</strong></div><div className="flex items-center justify-between"><span className="text-[#52635a]">Human approval gates</span><strong className="text-[#16834b]">Planned</strong></div></div></div>
 
