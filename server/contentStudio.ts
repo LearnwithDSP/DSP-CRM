@@ -2407,13 +2407,19 @@ STRICT RULES:
     }
   });
 
-  app.post('/api/internal/content/scheduler/run', async (req: any, res) => {
+  app.all('/api/internal/content/scheduler/run', async (req: any, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        return res.status(405).json({ error: 'Method not allowed.' });
+      }
       const configuredSecret =
         normalizeEnvValue(process.env.CONTENT_SCHEDULER_CRON_SECRET) ||
+        normalizeEnvValue(process.env.CRON_SECRET) ||
         normalizeEnvValue(process.env.PAYSTACK_RENEWAL_CRON_SECRET);
-      const headerSecret = normalizeEnvValue(req.headers?.['x-content-cron-secret']);
+      const authorization = String(req.headers?.authorization || '');
+      const bearerSecret = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+      const headerSecret = normalizeEnvValue(req.headers?.['x-content-cron-secret']) || bearerSecret;
 
       if (!configuredSecret || !headerSecret || headerSecret !== configuredSecret) {
         return res.status(401).json({ error: 'Unauthorized scheduler execution trigger.' });
