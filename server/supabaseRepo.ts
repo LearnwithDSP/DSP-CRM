@@ -1064,6 +1064,7 @@ export async function fetchWorkspaceDataDb(
       category: w.category || 'lead_management',
       triggerEvent: w.trigger_event,
       actionSummary: String(def.actionSummary || w.trigger_event),
+      definition: def,
       version: Number(w.version || 1),
       isActive: Boolean(w.is_active),
       executionCount: Number(w.execution_count || 0),
