@@ -30,7 +30,6 @@ create table if not exists public.knowledge_base_articles (
   cta_title text not null default 'Ready to simplify your work?',
   cta_description text not null default 'Tell us what you want to achieve and our team will help you find the right DSP SMART setup.',
   cta_button_label text not null default 'Talk to our team',
-  cta_position text not null default 'after_value',
   generated_by text not null default 'manual',
   created_by uuid references auth.users(id) on delete set null,
   updated_by uuid references auth.users(id) on delete set null,
