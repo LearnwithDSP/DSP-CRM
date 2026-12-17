@@ -75,6 +75,12 @@ export function computeUsageMetersFromValues(
     ad_accounts: isTrial
       ? settings.trialDefaultLimits.adAccounts
       : plan?.limits.adAccounts ?? settings.trialDefaultLimits.adAccounts,
+    social_accounts: isTrial
+      ? Math.min(plan?.limits.socialAccounts ?? settings.trialDefaultLimits.socialAccounts ?? 2, settings.trialDefaultLimits.socialAccounts ?? 2)
+      : plan?.limits.socialAccounts ?? settings.trialDefaultLimits.socialAccounts ?? 2,
+    goals: isTrial
+      ? Math.min(plan?.limits.goals ?? settings.trialDefaultLimits.goals ?? 3, settings.trialDefaultLimits.goals ?? 3)
+      : plan?.limits.goals ?? settings.trialDefaultLimits.goals ?? 3,
     campaigns: isTrial
       ? settings.trialDefaultLimits.campaigns
       : plan?.limits.campaigns ?? settings.trialDefaultLimits.campaigns,
@@ -91,6 +97,8 @@ export function computeUsageMetersFromValues(
     { metric: 'workflows', label: 'Automation workflows', used: usage.activeWorkflows, limit: limits.workflows, unit: 'flows' },
     { metric: 'crm_contacts', label: 'CRM contacts', used: usage.crmContactsCount, limit: limits.crm_contacts, unit: 'contacts' },
     { metric: 'ad_accounts', label: 'Connected ad accounts', used: usage.connectedAdAccounts, limit: limits.ad_accounts, unit: 'accounts' },
+    { metric: 'social_accounts', label: 'Connected social accounts', used: usage.connectedSocialAccounts, limit: limits.social_accounts, unit: 'accounts' },
+    { metric: 'goals', label: 'Business goals', used: usage.activeGoals, limit: limits.goals, unit: 'goals' },
     { metric: 'storage_mb', label: 'Asset storage', used: Math.ceil(usage.storageUsedMb), limit: limits.storage_mb, unit: 'MB' },
   ];
 
@@ -190,7 +198,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
   const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
-  const [counterRes, contactsCount, seatsCount, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount] =
+  const [counterRes, contactsCount, seatsCount, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount, socialAccountsCount, goalsCount] =
     await Promise.all([
       supabase
         .from('organization_usage_counters')
@@ -229,8 +237,11 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .from('integration_connections')
         .select('*', { count: 'exact', head: true })
         .eq('organization_id', orgId)
-        .in('category', ['advertising', 'social'])
+        .eq('category', 'advertising')
         .eq('status', 'connected'),
+      supabase.from('integration_connections').select('*', { count: 'exact', head: true })
+        .eq('organization_id', orgId).eq('category', 'social').eq('status', 'connected'),
+      supabase.from('business_goals').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
     ]);
 
   const row = counterRes.data;
@@ -244,6 +255,8 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
     aiTokensUsed: Number(row?.ai_tokens_used || 0),
     activeSeats: Math.max(seatsCount.count || 0, Number(row?.active_seats || 0)),
     connectedAdAccounts: adAccountsCount.count || 0,
+    connectedSocialAccounts: socialAccountsCount.count || 0,
+    activeGoals: goalsCount.count || 0,
     activeCampaigns,
     activeWorkflows: workflowsCount.count || 0,
     crmContactsCount: contactsCount.count || 0,
