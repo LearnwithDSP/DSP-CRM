@@ -92,6 +92,61 @@ export function registerWhatsAppWebhookRoutes(app: Express, options: WhatsAppWeb
       ) {
         // Keep the event unprocessed so it can be retried after an administrator maps the number.
         console.warn('WhatsApp webhook received for an unmapped phone number.');
+      } else if (
+        processingResult &&
+        typeof processingResult === 'object' &&
+        Number((processingResult as Record<string, unknown>).messages_inserted || 0) > 0
+      ) {
+        try {
+          const entries = Array.isArray(payload.entry) ? (payload.entry as any[]) : [];
+          const { emitWorkflowEvent } = await import('./automationEngine.ts');
+          for (const entry of entries) {
+            const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+            for (const change of changes) {
+              const value = change?.value;
+              const phoneId = typeof value?.metadata?.phone_number_id === 'string' ? value.metadata.phone_number_id : '';
+              if (!phoneId || !Array.isArray(value?.messages)) continue;
+              const { data: mapping } = await options.serviceDb
+                .from('whatsapp_phone_number_mappings')
+                .select('organization_id')
+                .eq('phone_number_id', phoneId)
+                .maybeSingle();
+              if (!mapping?.organization_id) continue;
+              for (const msg of value.messages) {
+                if (!msg?.id) continue;
+                const { data: savedMsg } = await options.serviceDb
+                  .from('inbox_messages')
+                  .select('id, thread_id, sender_name, body')
+                  .eq('organization_id', mapping.organization_id)
+                  .eq('provider_message_id', String(msg.id))
+                  .maybeSingle();
+                if (!savedMsg) continue;
+                const { data: thread } = await options.serviceDb
+                  .from('inbox_threads')
+                  .select('contact_id')
+                  .eq('id', savedMsg.thread_id)
+                  .maybeSingle();
+                await emitWorkflowEvent({
+                  db: options.serviceDb,
+                  orgId: mapping.organization_id,
+                  eventType: 'whatsapp.message_received',
+                  entityType: 'inbox_messages',
+                  entityId: savedMsg.id,
+                  payload: {
+                    threadId: savedMsg.thread_id,
+                    contactId: thread?.contact_id || null,
+                    contactName: savedMsg.sender_name || 'WhatsApp Contact',
+                    phone: msg.from ? `+${String(msg.from).replace(/[^0-9]/g, '')}` : '',
+                    messageBody: savedMsg.body || '',
+                  },
+                  idempotencyKey: `wa.inbound:${msg.id}`,
+                });
+              }
+            }
+          }
+        } catch {
+          // Keep webhook acknowledgement durable even if downstream workflow dispatch is unavailable
+        }
       }
 
       // The signed event is durable; acknowledge Meta even if tenant mapping or processing

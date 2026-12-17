@@ -1056,11 +1056,25 @@ export async function fetchWorkspaceDataDb(
 
   const workflows: WorkflowRule[] = (workflowsRes.data || []).map((w: any) => {
     const def = (w.definition && typeof w.definition === 'object' ? w.definition : {}) as Record<string, any>;
+    const lifecycle = String(w.status || (w.is_active ? 'active' : 'paused'));
+    const statusLabel: WorkflowRule['status'] =
+      lifecycle === 'active'
+        ? 'Active'
+        : lifecycle === 'failed'
+        ? 'Failed'
+        : lifecycle === 'pending_approval'
+        ? 'Pending Approval'
+        : lifecycle === 'draft'
+        ? 'Draft'
+        : lifecycle === 'archived'
+        ? 'Archived'
+        : 'Paused';
     return {
       id: w.id,
       organizationId: w.organization_id,
       organizationName: orgNames.get(w.organization_id) || 'Workspace',
       name: w.name,
+      description: w.description || '',
       category: w.category || 'lead_management',
       triggerEvent: w.trigger_event,
       actionSummary: String(def.actionSummary || w.trigger_event),
@@ -1069,7 +1083,11 @@ export async function fetchWorkspaceDataDb(
       isActive: Boolean(w.is_active),
       executionCount: Number(w.execution_count || 0),
       lastRunLabel: w.last_run_at ? String(w.last_run_at).slice(0, 16).replace('T', ' ') : 'Not yet run',
-      status: w.is_active ? 'Active' : 'Paused',
+      status: statusLabel,
+      lifecycleStatus: lifecycle as any,
+      sourceType: w.source_type || 'manual',
+      activeVersionId: w.active_version_id || null,
+      updatedAt: w.updated_at || w.created_at,
     };
   });
 

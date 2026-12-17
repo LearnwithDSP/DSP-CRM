@@ -163,6 +163,18 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       if(!response.ok||!result.id){await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'failed'});return res.status(response.status===429?429:502).json({error:result.message||'Resend could not accept the email.'});}
       await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'sent'});
       await serviceDb.from('email_campaign_recipients').insert({organization_id:orgId,contact_id:contactId||null,email:to,provider_message_id:result.id,status:'sent'});
+      try{
+        const { emitWorkflowEvent } = await import('./automationEngine.ts');
+        await emitWorkflowEvent({
+          db: serviceDb,
+          orgId,
+          eventType: 'email.sent',
+          entityType: 'contacts',
+          entityId: contactId || to,
+          payload: { recipientEmail: to, email: to, subject, contactId: contactId || null, providerMessageId: result.id },
+          idempotencyKey: `email.sent:${result.id}`,
+        });
+      }catch{}
       return res.status(202).json({accepted:true,providerMessageId:result.id,status:'accepted_by_provider'});
     }catch(error){
       if(reservation)await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'failed'});

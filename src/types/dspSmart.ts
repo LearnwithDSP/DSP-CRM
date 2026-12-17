@@ -476,6 +476,7 @@ export interface WorkflowRule {
   organizationId: string;
   organizationName: string;
   name: string;
+  description?: string;
   category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
   triggerEvent: string;
   actionSummary: string;
@@ -484,7 +485,12 @@ export interface WorkflowRule {
   isActive: boolean;
   executionCount: number;
   lastRunLabel: string;
-  status: 'Active' | 'Paused' | 'Failed';
+  status: 'Active' | 'Paused' | 'Failed' | 'Draft' | 'Pending Approval' | 'Archived';
+  lifecycleStatus?: AutomationLifecycleStatus;
+  sourceType?: 'manual' | 'paddy_copilot' | 'template';
+  definition?: AutomationDefinition;
+  activeVersionId?: string | null;
+  updatedAt?: string;
 }
 
 export interface IntegrationConnection {
@@ -1937,6 +1943,290 @@ export interface InAppNotification {
   readAt: string | null;
   createdAt: string;
 }
+
+// =============================================================================
+// INTELLIGENT AUTOMATION CENTRE & PADDY AI ORCHESTRATION TYPES
+// =============================================================================
+
+export type AutomationLifecycleStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'active'
+  | 'paused'
+  | 'archived'
+  | 'failed';
+
+export type AutomationTriggerKey =
+  | 'lead.created'
+  | 'contact.created'
+  | 'contact.updated'
+  | 'contact.tagged'
+  | 'lead.qualification_changed'
+  | 'opportunity.created'
+  | 'opportunity.stage_changed'
+  | 'opportunity.won'
+  | 'opportunity.lost'
+  | 'whatsapp.message_received'
+  | 'email.sent'
+  | 'task.created'
+  | 'task.completed'
+  | 'approval.reviewed'
+  | 'schedule.recurring'
+  | 'manual.triggered';
+
+export type AutomationActionKey =
+  | 'create_task'
+  | 'update_opportunity_stage'
+  | 'update_contact'
+  | 'log_crm_activity'
+  | 'assign_owner'
+  | 'notify_team'
+  | 'send_email'
+  | 'send_whatsapp';
+
+export type AutomationConditionOperator =
+  | 'equals'
+  | 'not_equals'
+  | 'contains'
+  | 'not_contains'
+  | 'greater_than'
+  | 'less_than'
+  | 'exists'
+  | 'not_exists'
+  | 'in_list';
+
+export interface AutomationConditionRule {
+  field: string;
+  operator: AutomationConditionOperator;
+  value?: string | number | boolean | string[];
+}
+
+export interface AutomationStepBase {
+  id: string;
+  type: 'condition' | 'delay' | 'action' | 'approval' | 'paddy_decision' | 'paddy_generate';
+  label: string;
+  description?: string;
+}
+
+export interface AutomationConditionStep extends AutomationStepBase {
+  type: 'condition';
+  matchMode: 'all' | 'any';
+  rules: AutomationConditionRule[];
+  trueSteps: AutomationStep[];
+  falseSteps: AutomationStep[];
+}
+
+export interface AutomationDelayStep extends AutomationStepBase {
+  type: 'delay';
+  durationValue: number;
+  durationUnit: 'minutes' | 'hours' | 'days';
+}
+
+export interface AutomationActionStep extends AutomationStepBase {
+  type: 'action';
+  actionKey: AutomationActionKey;
+  config: Record<string, any>;
+}
+
+export interface AutomationApprovalStep extends AutomationStepBase {
+  type: 'approval';
+  approvalTitle: string;
+  approvalSummary?: string;
+  approverRole?: string;
+  expiresHours?: number;
+}
+
+export interface AutomationPaddyDecisionStep extends AutomationStepBase {
+  type: 'paddy_decision';
+  instruction: string;
+  allowedDecisions: string[];
+  defaultDecision?: string;
+  trueDecisionValue?: string;
+  trueSteps?: AutomationStep[];
+  falseSteps?: AutomationStep[];
+}
+
+export interface AutomationPaddyGenerateStep extends AutomationStepBase {
+  type: 'paddy_generate';
+  outputFormat: 'email' | 'whatsapp' | 'task_summary' | 'internal_note';
+  instruction: string;
+  tone?: string;
+  useBrandContext?: boolean;
+}
+
+export type AutomationStep =
+  | AutomationConditionStep
+  | AutomationDelayStep
+  | AutomationActionStep
+  | AutomationApprovalStep
+  | AutomationPaddyDecisionStep
+  | AutomationPaddyGenerateStep;
+
+export interface AutomationScheduleConfig {
+  scheduleType: 'interval' | 'daily' | 'weekly' | 'monthly';
+  intervalMinutes?: number;
+  timeOfDay?: string; // HH:MM
+  dayOfWeek?: number; // 0-6
+  dayOfMonth?: number; // 1-28
+  timezone?: string;
+}
+
+export interface AutomationDefinition {
+  triggerEvent: AutomationTriggerKey | string;
+  triggerLabel?: string;
+  triggerFilters?: AutomationConditionRule[];
+  scheduleConfig?: AutomationScheduleConfig | null;
+  actionSummary?: string;
+  steps: AutomationStep[];
+  metadata?: {
+    generatedByPaddy?: boolean;
+    copilotSummary?: string;
+    requiredIntegrations?: string[];
+    warnings?: string[];
+  };
+}
+
+export interface AutomationWorkflowRecord {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  name: string;
+  description: string;
+  category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
+  triggerEvent: string;
+  status: AutomationLifecycleStatus;
+  isActive: boolean;
+  version: number;
+  activeVersionId: string | null;
+  sourceType: 'manual' | 'paddy_copilot' | 'template';
+  actionSummary: string;
+  executionCount: number;
+  lastRunAt: string | null;
+  lastRunLabel: string;
+  definition: AutomationDefinition;
+  schedule?: {
+    id: string;
+    scheduleType: string;
+    timezone: string;
+    nextRunAt: string;
+    lastRunAt: string | null;
+    isActive: boolean;
+  } | null;
+  pendingApprovalCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutomationExecutionStepRecord {
+  id: string;
+  executionId: string;
+  workflowId: string;
+  stepId: string;
+  stepType: string;
+  stepLabel: string;
+  sequenceIndex: number;
+  status: 'pending' | 'running' | 'waiting_delay' | 'waiting_approval' | 'succeeded' | 'skipped' | 'failed' | 'cancelled';
+  inputPayload: Record<string, any>;
+  outputPayload: Record<string, any>;
+  errorMessage: string | null;
+  attemptCount: number;
+  durationMs: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface AutomationExecutionRecord {
+  id: string;
+  organizationId: string;
+  workflowId: string;
+  workflowName?: string;
+  workflowVersionId: string | null;
+  eventId: string | null;
+  triggerEvent: string;
+  triggerPayload: Record<string, any>;
+  status: 'queued' | 'running' | 'waiting_delay' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled' | 'dead_lettered';
+  currentStepId: string | null;
+  nextRunAt: string | null;
+  attemptCount: number;
+  approvalStatus: string;
+  pausedReason: string | null;
+  errorMessage: string | null;
+  durationMs: number | null;
+  dryRun: boolean;
+  startedAt: string;
+  finishedAt: string | null;
+  steps?: AutomationExecutionStepRecord[];
+}
+
+export interface AutomationApprovalRecord {
+  id: string;
+  organizationId: string;
+  workflowId: string;
+  workflowName?: string;
+  executionId: string | null;
+  stepId: string | null;
+  approvalType: 'step_execution' | 'workflow_activation';
+  title: string;
+  summary: string;
+  proposedPayload: Record<string, any>;
+  status: 'pending' | 'approved' | 'rejected' | 'expired';
+  requestedBy: string | null;
+  reviewedBy: string | null;
+  reviewNotes: string | null;
+  expiresAt: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface AutomationOverviewMetrics {
+  activeWorkflows: number;
+  totalWorkflows: number;
+  executions7d: number;
+  successRate7d: number;
+  pendingApprovals: number;
+  failedExecutions: number;
+  scheduledJobsPending: number;
+}
+
+export interface AutomationCatalogTrigger {
+  key: AutomationTriggerKey;
+  label: string;
+  category: 'crm' | 'messaging' | 'operations' | 'schedule';
+  description: string;
+  sampleFields: string[];
+}
+
+export interface AutomationCatalogAction {
+  key: AutomationActionKey | 'delay' | 'condition' | 'approval' | 'paddy_decision' | 'paddy_generate';
+  kind: 'action' | 'logic' | 'timing' | 'approval' | 'ai';
+  label: string;
+  description: string;
+  requiresIntegration?: string;
+  defaultConfig: Record<string, any>;
+}
+
+export interface AutomationTemplateItem {
+  id: string;
+  name: string;
+  category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
+  description: string;
+  requiredIntegrations: string[];
+  definition: AutomationDefinition;
+}
+
+export interface PaddyAutomationDraftResponse {
+  status: 'ready' | 'needs_clarification';
+  name: string;
+  description: string;
+  category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
+  summary: string;
+  clarifyingQuestions: string[];
+  warnings: string[];
+  requiredIntegrations: string[];
+  definition: AutomationDefinition;
+  modelUsed?: string;
+}
+
 
 
 

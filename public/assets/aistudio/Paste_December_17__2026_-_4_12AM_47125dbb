@@ -1,0 +1,1233 @@
+# MASTER IMPLEMENTATION BRIEF: DSP CRM INTELLIGENT AUTOMATION CENTRE + FULL PADDY AI INTEGRATION
+
+## 1. YOUR ROLE
+
+Act as a principal software architect, senior full-stack engineer, AI systems architect, workflow automation engineer, Supabase/PostgreSQL specialist and enterprise SaaS security engineer.
+
+You are working on an existing production-oriented SaaS application called **DSP CRM — DSP SMART Growth Operating System**.
+
+Your assignment is to complete and significantly enhance the existing Automation section of the dashboard, transforming it into a fully functional, intelligent, multi-tenant automation platform.
+
+This is not a request to build a standalone application, a prototype, a disconnected demo or a second CRM.
+
+You must work within the existing DSP CRM codebase and architecture.
+
+You must also fully integrate **Paddy AI**, the existing AI intelligence system inside DSP CRM, into the Automation Centre.
+
+Paddy must become the intelligence and decision-support layer of the automation system, not merely a chatbot displayed beside it.
+
+Your work must be production-minded, secure, scalable, modular, maintainable and intuitive for non-technical business users.
+
+---
+
+## 2. PROJECT CONTEXT — READ BEFORE CODING
+
+The existing application has the following architecture:
+
+- Frontend: React, TypeScript, Vite and Tailwind CSS.
+- Backend: Existing Node.js/Express server architecture.
+- Database: Supabase PostgreSQL.
+- Authentication: Existing DSP CRM authentication and session architecture.
+- Multi-tenancy: Organization-based workspaces and permission-controlled access.
+- Hosting: Vercel.
+- Repository: LearnwithDSP/DSP-CRM.
+- Existing AI system: Paddy AI.
+- Existing CRM modules: Contacts, leads, opportunities, tasks, activities, marketing, communication, integrations, reporting and other business operations.
+
+The Automation module already exists.
+
+Previous implementation work has introduced:
+
+1. A visual workflow designer.
+2. Workflow templates.
+3. Workflow draft creation and editing.
+4. Workflow definition validation.
+5. Workflow version history.
+6. Workflow execution history.
+7. Organization-level database policies.
+8. Audit logging.
+9. A validation-only workflow test endpoint.
+10. Protection against activating workflows before a real execution engine is deployed.
+
+The existing development branch is:
+
+feat/automation-workflows-engine
+
+There is an open draft pull request:
+
+https://github.com/LearnwithDSP/DSP-CRM/pull/43
+
+IMPORTANT:
+
+Before making changes, inspect the current repository and the latest branch contents.
+
+Do not assume that the previous implementation is identical to the current code.
+
+Inspect the actual implementation of:
+
+- src/modules/automation/AutomationModule.tsx
+- src/types/dspSmart.ts
+- server.ts
+- server/supabaseRepo.ts
+- Paddy AI modules and orchestration services
+- Existing email integration services
+- Existing WhatsApp integration services
+- Existing Meta integration services
+- Existing CRM contact, lead, opportunity and task services
+- Existing authentication and permission middleware
+- Existing subscription and quota enforcement
+- Existing database migrations
+- Existing test suites
+
+Identify what is already implemented, what is incomplete and what needs to be extended.
+
+Do not create competing tables, duplicate services, duplicate authentication systems or parallel automation architectures.
+
+Preserve existing application functionality.
+
+---
+
+## 3. PRIMARY OBJECTIVE
+
+Build a complete Intelligent Automation Centre that enables an authorized DSP CRM user to:
+
+1. Create automations without writing code.
+2. Create automations using natural-language instructions to Paddy AI.
+3. Build workflows visually using a drag-and-drop or structured step-based editor.
+4. Configure event-based triggers.
+5. Configure scheduled triggers.
+6. Add conditions and branching logic.
+7. Add delays and waiting periods.
+8. Execute CRM actions automatically.
+9. Send authorized email and WhatsApp messages.
+10. Assign leads and tasks.
+11. Update CRM records.
+12. Notify team members.
+13. Use Paddy AI to generate and personalize communication.
+14. Use Paddy AI to evaluate business conditions and recommend next actions.
+15. Monitor all automation activity.
+16. Retry failed executions safely.
+17. Pause, resume, edit and version workflows.
+18. Review performance and receive optimization recommendations from Paddy AI.
+
+The Automation Centre must support multiple organizations independently.
+
+No organization must ever access or execute another organization's workflows, execution records, credentials or business data.
+
+---
+
+# PART A — AUTOMATION CENTRE USER EXPERIENCE
+
+## 4. AUTOMATION DASHBOARD
+
+Create a polished, professional Automation Centre.
+
+The interface should feel like a modern enterprise SaaS product.
+
+Avoid unnecessary complexity, excessive colours, decorative elements and confusing technical terminology.
+
+Use the existing DSP CRM design system.
+
+The main Automation dashboard should have the following sections:
+
+### A. Overview
+
+Display:
+
+- Total workflows.
+- Active workflows.
+- Draft workflows.
+- Paused workflows.
+- Total executions.
+- Successful executions.
+- Failed executions.
+- Pending executions.
+- Automation success rate.
+- Recent automation activity.
+
+The dashboard must retrieve real information from the backend.
+
+Do not populate production dashboards with fabricated numbers.
+
+### B. My Workflows
+
+Display all workflows belonging to the active organization.
+
+Each workflow should show:
+
+- Workflow name.
+- Description.
+- Trigger type.
+- Number of steps.
+- Current status.
+- Last execution.
+- Total executions.
+- Success rate.
+- Created by.
+- Last modified.
+
+Provide actions to:
+
+- Open.
+- Edit.
+- Duplicate.
+- Pause.
+- Resume.
+- View execution history.
+- Archive, subject to appropriate permissions.
+
+### C. Create Automation
+
+Provide two primary creation methods:
+
+1. Build Manually.
+2. Create with Paddy AI.
+
+Both methods must create the same underlying validated workflow definition.
+
+### D. Templates
+
+Provide useful ready-made templates.
+
+Examples:
+
+- New Lead Follow-up.
+- New Website Enquiry.
+- Missed Lead Follow-up.
+- Lead Qualification.
+- Lead Assignment.
+- Sales Opportunity Follow-up.
+- Appointment Reminder.
+- Task Overdue Notification.
+- Customer Onboarding.
+- Customer Re-engagement.
+- Deal Won Notification.
+- Deal Lost Recovery.
+- Customer Feedback Request.
+- Internal Team Notification.
+- Marketing Campaign Follow-up.
+
+Templates must be editable before activation.
+
+### E. Execution History
+
+Display:
+
+- Workflow name.
+- Trigger event.
+- Execution ID.
+- Organization.
+- Start time.
+- Completion time.
+- Execution status.
+- Failed step, if applicable.
+- Retry count.
+- Error details.
+
+Provide a detailed execution view showing the individual steps and their results.
+
+---
+
+# PART B — VISUAL WORKFLOW BUILDER
+
+## 5. WORKFLOW DESIGNER
+
+Build an intuitive workflow editor.
+
+A non-technical user should be able to construct a workflow without understanding programming.
+
+The editor should support:
+
+- Workflow name.
+- Description.
+- Trigger selection.
+- Action selection.
+- Conditions.
+- If/Else branches.
+- Multiple action sequences.
+- Delays.
+- Approval steps.
+- AI decision steps.
+- Workflow testing.
+- Save as draft.
+- Activate.
+- Pause.
+- Version history.
+
+The visual editor must clearly show the execution order.
+
+Use clear step labels, descriptions and configuration panels.
+
+### Workflow structure
+
+A workflow should support the following logical structure:
+
+TRIGGER → CONDITIONS → ACTIONS → OPTIONAL BRANCHES → COMPLETION
+
+Example:
+
+Trigger:
+A new lead enters DSP CRM.
+
+Condition:
+Lead source equals Website.
+
+Action:
+Paddy AI generates a personalized welcome message.
+
+Action:
+Create a follow-up task for the assigned salesperson.
+
+Delay:
+Wait 30 minutes.
+
+Condition:
+Has the lead responded?
+
+If YES:
+Notify the assigned salesperson and update the lead status.
+
+If NO:
+Send an approved follow-up message through the connected WhatsApp integration, provided the necessary consent and messaging rules are satisfied.
+
+Record the result in the execution history.
+
+### Supported step types
+
+1. Trigger.
+2. Action.
+3. Condition.
+4. If/Else.
+5. Delay.
+6. Approval.
+7. Paddy AI Decision.
+8. Paddy AI Content Generation.
+9. Internal Notification.
+10. Workflow Completion.
+
+Each step must have a validated configuration schema.
+
+Do not permit arbitrary executable JavaScript or unrestricted code execution from user-created workflows.
+
+---
+
+# PART C — TRIGGERS AND EVENT DETECTION
+
+## 6. EVENT-BASED TRIGGERS
+
+Create a reliable event system connected to existing CRM operations.
+
+Support triggers such as:
+
+### Contacts
+
+- contact.created
+- contact.updated
+- contact.assigned
+- contact.tag_added
+- contact.status_changed
+
+### Leads
+
+- lead.created
+- lead.assigned
+- lead.status_changed
+- lead.qualified
+- lead.unqualified
+- lead.source_changed
+- lead.owner_changed
+
+### Opportunities
+
+- opportunity.created
+- opportunity.stage_changed
+- opportunity.value_changed
+- opportunity.won
+- opportunity.lost
+
+### Tasks
+
+- task.created
+- task.assigned
+- task.completed
+- task.overdue
+
+### Forms and Enquiries
+
+- form.submitted
+- website_enquiry.received
+- landing_page.lead_created
+
+### Communication
+
+- email.received, only where supported by the existing email integration.
+- email.delivered.
+- email.failed.
+- whatsapp.message_received.
+- whatsapp.message_delivered.
+- whatsapp.message_failed.
+
+### Marketing
+
+- campaign.created.
+- campaign.status_changed.
+- campaign.lead_generated.
+
+Only expose events that can actually be detected and reliably delivered by the existing system.
+
+Do not advertise unsupported triggers as functional.
+
+### Event emission requirements
+
+Events must be emitted by the backend after the relevant CRM transaction succeeds.
+
+Do not rely on browser events or frontend timers for critical business automation.
+
+Every event must include:
+
+- Event ID.
+- Organization ID.
+- Event name.
+- Event timestamp.
+- Actor ID, where applicable.
+- Relevant record ID.
+- Minimal, validated event payload.
+- Correlation ID.
+- Idempotency key.
+
+Avoid sending unnecessary personal data into workflow payloads.
+
+Events must never cross organization boundaries.
+
+---
+
+# PART D — SCHEDULING AND DELAYS
+
+## 7. SCHEDULED AUTOMATIONS
+
+Support:
+
+- One-time scheduled execution.
+- Daily schedules.
+- Weekly schedules.
+- Monthly schedules.
+- Recurring schedules.
+- Date-based reminders.
+- Relative delays after a CRM event.
+
+Examples:
+
+- Send appointment reminders 24 hours before an appointment.
+- Notify a salesperson when a task remains incomplete after two days.
+- Follow up with a lead 30 minutes after creation.
+- Notify management every Monday morning about overdue opportunities.
+- Generate a weekly performance summary.
+
+Use durable database-backed scheduling and a secure server-side worker.
+
+Do not use browser timers, frontend setTimeout or in-memory process timers as the primary scheduling mechanism.
+
+A workflow must continue to work when the user closes the browser.
+
+Use the existing infrastructure where appropriate, and inspect the available Supabase scheduling, database functions, queue or cron facilities before choosing an implementation.
+
+The worker must safely recover from server restarts.
+
+All schedules must respect the organization's configured timezone.
+
+---
+
+# PART E — ACTION ENGINE
+
+## 8. SUPPORTED AUTOMATION ACTIONS
+
+Implement an extensible action registry.
+
+Each action must have:
+
+- A unique action identifier.
+- A human-readable name.
+- Description.
+- Input schema.
+- Permission requirement.
+- Validation function.
+- Execution handler.
+- Error-handling strategy.
+- Audit logging.
+
+### CRM actions
+
+- Create contact.
+- Update contact.
+- Assign contact.
+- Add contact tag.
+- Update lead status.
+- Assign lead.
+- Create opportunity.
+- Update opportunity stage.
+- Update opportunity value.
+- Create task.
+- Assign task.
+- Complete task.
+- Add activity note.
+- Create internal notification.
+
+### Communication actions
+
+- Send email.
+- Send WhatsApp message.
+- Send internal notification.
+- Notify assigned salesperson.
+- Notify organization administrator.
+
+These actions must use the existing DSP CRM email and WhatsApp integration services.
+
+Do not build an independent communication provider or duplicate credentials.
+
+Before sending a message:
+
+- Confirm the organization has an active integration.
+- Retrieve credentials using existing server-side secure credential mechanisms.
+- Verify the recipient.
+- Check consent and opt-out status.
+- Respect provider messaging restrictions.
+- Validate message templates where required.
+- Apply rate limits.
+- Record the execution result.
+- Prevent duplicate sends through idempotency controls.
+
+Never expose API keys, access tokens or provider credentials to the frontend or Paddy's model context.
+
+If an integration is unavailable, fail gracefully and report the actual reason.
+
+Do not simulate a successful message delivery.
+
+---
+
+# PART F — FULL PADDY AI INTEGRATION
+
+## 9. PADDY AI MUST BE A CORE PART OF AUTOMATION
+
+This is one of the most important requirements.
+
+Paddy AI is the intelligence system within DSP CRM.
+
+It must be deeply integrated into the Automation Centre.
+
+Do not create a separate, disconnected AI assistant.
+
+Inspect the existing Paddy architecture, model configuration, orchestration services, available tools, organization context, knowledge base, brand profiles, campaign intelligence and permission systems.
+
+Reuse the existing Paddy infrastructure.
+
+Do not create a second AI orchestration system that competes with Paddy.
+
+### 9.1 Paddy AI Automation Copilot
+
+Create a dedicated Paddy AI assistant inside the workflow builder.
+
+A user should be able to describe an automation in ordinary language.
+
+Example:
+
+"When a new lead comes from our website, assign it to a salesperson, ask Paddy to generate a personalized welcome message, create a follow-up task for 30 minutes later, and notify the sales manager if the lead has not been contacted within two hours."
+
+Paddy should:
+
+1. Understand the request.
+2. Identify the intended trigger.
+3. Identify the required conditions.
+4. Identify the requested actions.
+5. Identify the required delays.
+6. Detect missing information.
+7. Ask concise clarification questions when necessary.
+8. Generate a structured workflow definition.
+9. Explain the workflow in simple language.
+10. Validate the proposed workflow.
+11. Display the workflow for user review.
+12. Allow the user to edit it.
+13. Save it as a draft.
+14. Require explicit authorization before activation.
+
+Paddy must not activate a workflow simply because a user described one.
+
+### 9.2 Paddy AI Decision Steps
+
+Introduce a specific workflow step called:
+
+"Paddy AI Decision"
+
+This step allows a workflow to ask Paddy to evaluate an approved business question using authorized CRM context.
+
+Examples:
+
+- Is this lead qualified?
+- Does this customer require human follow-up?
+- Is this opportunity at risk?
+- Which sales team member should receive this lead?
+- Does this customer message require escalation?
+- What is the appropriate next action?
+- Does the customer response indicate positive or negative purchase intent?
+
+Paddy must return structured, schema-validated results.
+
+For example:
+
+{
+  "decision": "qualified",
+  "confidence": 0.91,
+  "reason": "The lead matches the organization's approved qualification criteria.",
+  "recommended_action": "assign_to_sales",
+  "requires_human_review": false
+}
+
+The example is illustrative. Use a strict schema defined by the application.
+
+Paddy must not invent CRM records, customer facts, sales outcomes or external events.
+
+Confidence thresholds must be configurable.
+
+For sensitive or consequential decisions, require human approval.
+
+### 9.3 Paddy AI Content Generation
+
+Add a workflow action:
+
+"Generate Content with Paddy"
+
+Use it for:
+
+- Personalized welcome messages.
+- Lead follow-up messages.
+- Appointment reminders.
+- Customer retention messages.
+- Email subject lines.
+- Sales follow-up emails.
+- WhatsApp message drafts.
+- Internal summaries.
+- Customer response suggestions.
+
+Paddy must use the organization's authorized business context.
+
+Where appropriate, use:
+
+- Organization brand profile.
+- Business description.
+- Products and services.
+- Approved brand tone.
+- Approved messaging guidelines.
+- Existing AI knowledge documents.
+- Organization-specific communication preferences.
+
+Never mix one organization's brand information or customer data with another organization's data.
+
+For health, financial, legal or other sensitive industries, respect the organization's applicable content and communication restrictions.
+
+Generated messages must be validated before sending.
+
+Provide approval controls where required.
+
+### 9.4 Paddy AI Context Awareness
+
+Paddy should be able to understand relevant CRM context such as:
+
+- Contact information.
+- Lead source.
+- Lead status.
+- Opportunity stage.
+- Assigned salesperson.
+- Previous CRM activities.
+- Relevant communication history.
+- Existing tasks.
+- Organization-specific business rules.
+
+Only retrieve the minimum context necessary for the current AI operation.
+
+Enforce organization permissions before data retrieval.
+
+Do not pass entire CRM databases into the model.
+
+### 9.5 Paddy AI Automation Recommendations
+
+Paddy should analyse authorized execution history and offer useful recommendations.
+
+Examples:
+
+- Leads from a particular source are not receiving timely follow-up.
+- A workflow has a high failure rate.
+- A delay is too long for the organization's sales process.
+- A follow-up task is frequently left incomplete.
+- A message template is producing poor engagement.
+- A workflow contains an unnecessary step.
+
+Paddy should explain why it recommends a change.
+
+It must not silently modify active workflows.
+
+Recommendations must be presented for human review.
+
+### 9.6 Paddy AI Workflow Troubleshooting
+
+Add a feature:
+
+"Ask Paddy about this execution."
+
+A user should be able to select a failed workflow execution and ask Paddy:
+
+- Why did this workflow fail?
+- Which step failed?
+- What does the error mean?
+- How can I fix it?
+- Can you suggest a safer configuration?
+
+Paddy should use the actual execution trace and error information.
+
+It must not claim to have fixed or rerun an execution unless the backend confirms the action.
+
+---
+
+# PART G — EXECUTION ENGINE
+
+## 10. BUILD THE REAL WORKFLOW EXECUTION ENGINE
+
+The existing workflow builder and validation-only test functionality are not sufficient.
+
+Implement the real server-side execution engine.
+
+The engine must:
+
+1. Receive eligible CRM events.
+2. Match events against active workflows.
+3. Validate the relevant workflow version.
+4. Create durable execution records.
+5. Enqueue workflow jobs.
+6. Claim jobs safely.
+7. Execute individual steps.
+8. Evaluate conditions.
+9. Schedule delays.
+10. Execute approved actions.
+11. Invoke Paddy AI when required.
+12. Record step results.
+13. Update execution status.
+14. Retry eligible failures.
+15. Move exhausted failures into a recoverable dead-letter state.
+16. Support cancellation where safe.
+17. Prevent duplicate processing.
+18. Preserve execution history.
+
+### Execution statuses
+
+Use clear statuses, including:
+
+- queued
+- running
+- waiting
+- awaiting_approval
+- succeeded
+- failed
+- retrying
+- cancelled
+- dead_letter
+
+Ensure statuses are consistently represented in the database, backend and UI.
+
+### Reliability requirements
+
+Implement:
+
+- Durable queue processing.
+- Idempotency.
+- Worker locking or leasing.
+- Retry limits.
+- Exponential backoff.
+- Execution timeouts.
+- Scheduled continuation.
+- Failure recovery.
+- Structured logs.
+- Correlation IDs.
+- Execution traces.
+
+A worker must not process the same job concurrently without a valid claim.
+
+Never hold a server request open while waiting for a workflow delay.
+
+### Workflow versioning
+
+Every execution must use a specific immutable workflow version.
+
+Editing a workflow must not silently alter an already-running execution.
+
+The execution history must retain the exact version used.
+
+---
+
+# PART H — APPROVALS AND SAFETY
+
+## 11. HUMAN APPROVAL SYSTEM
+
+Support approval steps inside workflows.
+
+Examples:
+
+- Approve an AI-generated customer message before sending.
+- Approve a high-value opportunity assignment.
+- Approve bulk customer communication.
+- Approve a sensitive CRM update.
+- Approve a workflow modification recommended by Paddy.
+
+Approvals must be organization-scoped.
+
+Record:
+
+- Requesting user.
+- Approving user.
+- Decision.
+- Timestamp.
+- Related workflow.
+- Related execution.
+- Relevant action.
+
+Do not permit unauthorized users to approve actions.
+
+### Activation safety
+
+A workflow must not become active until:
+
+- Its definition passes validation.
+- Its triggers are supported.
+- All required integrations are available.
+- Required permissions are present.
+- Required approval policies are configured.
+- Its execution path is supported by the deployed worker.
+
+Saving a draft must never execute actions.
+
+Testing must clearly distinguish between validation-only testing and real execution.
+
+---
+
+# PART I — DATABASE AND BACKEND ARCHITECTURE
+
+## 12. SUPABASE DATABASE
+
+Inspect the existing schema before proposing migrations.
+
+Previous work has already introduced:
+
+- workflows
+- workflow_versions
+- workflow_executions
+
+Do not recreate them.
+
+Extend the existing architecture only where necessary.
+
+Determine whether the following additional structures are required:
+
+- workflow_events
+- workflow_jobs
+- workflow_execution_steps
+- workflow_approvals
+- workflow_schedules
+- workflow_dead_letters
+- workflow_action_logs
+
+Use existing tables if equivalent structures already exist.
+
+Every organization-owned record must contain and enforce organization_id where appropriate.
+
+Use foreign keys and indexes.
+
+Add appropriate constraints and uniqueness rules.
+
+Implement Row Level Security.
+
+Use organization permission checks consistent with the existing DSP CRM authorization system.
+
+Critical worker operations must use a server-only trusted database client and must still verify organization ownership and execution scope.
+
+Never expose service-role credentials in client code.
+
+### Backend APIs
+
+Inspect and extend existing workflow routes.
+
+Provide the appropriate endpoints for:
+
+- Listing workflows.
+- Creating workflows.
+- Updating workflows.
+- Retrieving workflow versions.
+- Validating workflow definitions.
+- Testing workflows.
+- Activating workflows.
+- Pausing workflows.
+- Retrieving execution history.
+- Retrieving execution details.
+- Retrying failed executions.
+- Cancelling eligible executions.
+- Managing approval requests.
+- Managing schedules.
+- Creating Paddy-generated workflow drafts.
+- Requesting Paddy troubleshooting and recommendations.
+
+Follow the existing route conventions.
+
+All endpoints must have authentication, permission checks, organization scoping, input validation, rate limiting where necessary and audit logging.
+
+Do not trust organization IDs supplied in request bodies.
+
+---
+
+# PART J — AUTOMATION LIBRARY
+
+## 13. MAKE AUTOMATIONS EASY TO CREATE
+
+Create an accessible action and trigger library.
+
+Users should not need to understand internal event identifiers.
+
+For example, display:
+
+"New Contact Created"
+
+rather than:
+
+contact.created
+
+Display:
+
+"Send WhatsApp Message"
+
+rather than:
+
+send_whatsapp
+
+Provide searchable categories:
+
+- CRM.
+- Sales.
+- Communication.
+- Marketing.
+- Productivity.
+- AI and Intelligence.
+- Scheduling.
+- Approvals.
+- Notifications.
+
+Every action should have a short description and configuration guidance.
+
+Clearly distinguish between available, unavailable and permission-restricted integrations.
+
+---
+
+# PART K — TESTING AND QUALITY ASSURANCE
+
+## 14. TEST EVERYTHING BEFORE ACTIVATION
+
+Create comprehensive automated tests.
+
+At minimum, test:
+
+### Workflow creation
+
+- Valid workflow creation.
+- Invalid workflow rejection.
+- Unauthorized workflow creation.
+- Organization isolation.
+- Version creation.
+
+### Event detection
+
+- Correct event matching.
+- Incorrect event rejection.
+- Multiple workflow matching.
+- Duplicate event prevention.
+
+### Conditions
+
+- Equality.
+- Inequality.
+- Empty values.
+- Multiple conditions.
+- If/Else branching.
+- Invalid condition rejection.
+
+### Delays
+
+- Delayed job scheduling.
+- Correct timezone handling.
+- Worker restart recovery.
+- Duplicate continuation prevention.
+
+### Actions
+
+- Internal CRM action execution.
+- Task creation.
+- Lead assignment.
+- Notification delivery.
+- Communication failure handling.
+- Missing integration handling.
+
+### Paddy AI
+
+- Natural-language workflow generation.
+- Structured output validation.
+- Missing-information handling.
+- AI timeout handling.
+- Invalid AI output handling.
+- Organization context isolation.
+- Human approval requirements.
+- Paddy troubleshooting using execution traces.
+
+### Security
+
+- Cross-organization access rejection.
+- Permission enforcement.
+- Unauthorized activation rejection.
+- Secret protection.
+- Invalid payload rejection.
+- Idempotency.
+- Audit logging.
+
+### Reliability
+
+- Worker crash recovery.
+- Retry behaviour.
+- Concurrent worker protection.
+- Failed action recovery.
+- Dead-letter handling.
+
+Do not rely on visual confirmation alone.
+
+Run the existing project test suite and add new tests without breaking existing functionality.
+
+Run:
+
+- Tests.
+- TypeScript checks.
+- Production build.
+
+Resolve regressions before marking the work complete.
+
+---
+
+# PART L — IMPLEMENTATION STRATEGY
+
+## 15. WORK IN PHASES
+
+Do not attempt to change the entire application in one uncontrolled operation.
+
+Use these implementation phases.
+
+### Phase 1 — Codebase audit
+
+Inspect the repository.
+
+Produce a short technical audit explaining:
+
+- Existing automation implementation.
+- Existing database tables.
+- Existing Paddy architecture.
+- Existing integration capabilities.
+- Missing execution components.
+- Security considerations.
+- Proposed implementation plan.
+
+Do not modify unrelated modules.
+
+### Phase 2 — Workflow engine foundation
+
+Implement:
+
+- Durable job queue.
+- Event dispatcher.
+- Workflow matcher.
+- Worker claim and lease logic.
+- Execution lifecycle.
+- Idempotency.
+- Step execution traces.
+- Retry and failure recovery.
+
+### Phase 3 — CRM event integration
+
+Connect supported event emitters to existing CRM operations.
+
+Ensure events are emitted only after successful business operations.
+
+### Phase 4 — Action registry
+
+Implement and test internal CRM actions first.
+
+Then integrate existing communication providers after verifying their actual APIs, permissions, credentials and consent controls.
+
+### Phase 5 — Paddy AI integration
+
+Implement:
+
+- Paddy automation copilot.
+- Natural-language workflow generation.
+- Paddy AI decision steps.
+- Paddy content-generation steps.
+- Paddy recommendations.
+- Paddy execution troubleshooting.
+
+Reuse the existing Paddy AI orchestration system.
+
+### Phase 6 — Scheduling and approvals
+
+Implement durable scheduling, delays and human approvals.
+
+### Phase 7 — Dashboard completion
+
+Finish the Automation Centre interface.
+
+Connect all dashboard information to actual backend data.
+
+### Phase 8 — Verification
+
+Run the full test suite, TypeScript check and production build.
+
+Provide an implementation report showing completed functionality, outstanding issues and deployment readiness.
+
+---
+
+## 16. DESIGN REQUIREMENTS
+
+The interface must be:
+
+- Professional.
+- Minimal.
+- Modern.
+- Responsive.
+- Easy to understand.
+- Suitable for desktop and mobile.
+- Consistent with the existing DSP CRM interface.
+
+Use clear status indicators.
+
+Use helpful empty states.
+
+Use readable error messages.
+
+Do not overwhelm users with technical details.
+
+Advanced settings may be available in expandable configuration sections.
+
+The Paddy AI assistant should feel naturally integrated into the workflow creation and monitoring experience.
+
+---
+
+## 17. SECURITY RULES — NON-NEGOTIABLE
+
+1. Preserve multi-tenant isolation.
+2. Never trust a client-supplied organization ID without verifying membership and access.
+3. Never expose service-role keys or integration secrets.
+4. Never execute arbitrary user-supplied code.
+5. Never permit an AI model to bypass application authorization.
+6. Never allow Paddy to execute unrestricted database queries.
+7. Never send external messages without checking integration availability, consent and provider restrictions.
+8. Never activate invalid workflows.
+9. Never execute duplicate jobs.
+10. Never silently modify active workflows.
+11. Never mix data between organizations.
+12. Never claim an operation succeeded without backend confirmation.
+13. Never compromise existing authentication or CRM functionality.
+
+Paddy AI can propose and evaluate actions, but the trusted backend must authorize and execute them.
+
+---
+
+## 18. PROJECT BOUNDARIES
+
+This work is exclusively for DSP CRM / DSP SMART.
+
+Do not connect, import, reuse or modify Davejoe project infrastructure.
+
+Do not introduce Davejoe database tables, credentials, integrations or repositories.
+
+Do not replace existing Supabase authentication.
+
+Do not replace existing Paddy AI.
+
+Do not rebuild unrelated dashboard modules.
+
+Do not merge into the production main branch.
+
+Do not deploy to production without explicit approval.
+
+Keep changes isolated on the existing development branch:
+
+feat/automation-workflows-engine
+
+Preserve the existing draft pull request where possible.
+
+If the current branch or pull request has changed, inspect and confirm the correct development target before making changes.
+
+---
+
+## 19. FINAL ACCEPTANCE CRITERIA
+
+The implementation is not complete merely because the Automation dashboard looks good.
+
+It is complete only when:
+
+1. Users can create workflows.
+2. Users can edit and version workflows.
+3. Paddy can generate workflow drafts from natural-language instructions.
+4. Users can review and approve Paddy-generated workflows.
+5. Real CRM events trigger eligible workflows.
+6. Conditions and branching work correctly.
+7. Delays survive server restarts.
+8. Internal CRM actions execute correctly.
+9. Supported communication actions use existing secure integrations.
+10. Paddy AI decision steps work with structured output.
+11. Paddy content generation uses authorized organization context.
+12. Human approvals work.
+13. Execution history displays actual execution records.
+14. Failed jobs can be safely retried.
+15. Duplicate actions are prevented.
+16. Tenant isolation is verified.
+17. Audit logging is complete.
+18. The test suite passes.
+19. TypeScript checks pass.
+20. The production build succeeds.
+
+---
+
+## 20. YOUR FIRST RESPONSE AND WORKING METHOD
+
+Start by inspecting the actual GitHub repository and current branch.
+
+Do not immediately overwrite existing files.
+
+First provide:
+
+1. A summary of the current Automation implementation.
+2. A summary of the existing Paddy AI architecture.
+3. What can be reused.
+4. What must be built.
+5. Any database changes required.
+6. Any integration dependencies or missing credentials.
+7. A phased implementation plan.
+
+Then proceed with implementation phase by phase.
+
+After every phase:
+
+- Explain what was changed.
+- Identify the files modified.
+- Identify any database migrations.
+- Run the relevant tests.
+- Report actual test results.
+- Identify outstanding issues.
+
+Do not fabricate successful test results.
+
+Do not claim an integration is functional until it has been tested against its actual backend.
+
+Do not stop after creating the interface.
+
+The ultimate objective is a fully functional, secure, AI-powered Automation Centre in DSP CRM, with Paddy AI integrated throughout the automation lifecycle.
+
+Build it properly. Prioritize reliability, security, maintainability and an excellent user experience.
