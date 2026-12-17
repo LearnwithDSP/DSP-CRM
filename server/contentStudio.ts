@@ -1916,6 +1916,11 @@ STRICT RULES:
       if (!dataBase64 || typeof dataBase64 !== 'string') {
         return res.status(400).json({ error: 'Media file data (dataBase64) is required.' });
       }
+      const estimatedUploadMb = Math.max(0.01, (dataBase64.length * 0.75) / (1024 * 1024));
+      const uploadStorageGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', estimatedUploadMb);
+      if (!uploadStorageGate.allowed) return res.status(uploadStorageGate.statusCode).json({
+        error: uploadStorageGate.reason, upgradeRequired: true, quota: uploadStorageGate.upgradePrompt,
+      });
 
       let existingPost: any = null;
       if (postId !== undefined && postId !== null) {
@@ -2111,6 +2116,11 @@ STRICT RULES:
         qualityMode,
       });
 
+      const generatedStorageMb = Math.max(0.01, generated.buffer.length / (1024 * 1024));
+      const generatedStorageGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', generatedStorageMb);
+      if (!generatedStorageGate.allowed) return res.status(generatedStorageGate.statusCode).json({
+        error: generatedStorageGate.reason, upgradeRequired: true, quota: generatedStorageGate.upgradePrompt,
+      });
       const actor = req.user as UserProfile;
       const stored = await storeBrandAssetDb(db, {
         organizationId: orgId,
