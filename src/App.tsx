@@ -124,7 +124,8 @@ const DspSmartShell: React.FC = () => {
       const dashboardPath = user.isPlatformSuperAdmin
         ? '/admin-dashboard'
         : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
-      if (loginOrCallbackPath || path === '/' || path === '/platform-admin') {
+      if (path === '/') { setPublicView('home'); return; }
+      if (loginOrCallbackPath || path === '/platform-admin') {
         const targetPath = currentSection === 'upgrade'
           ? '/upgrade'
           : currentSection === 'platform_admin' || user.isPlatformSuperAdmin
@@ -191,6 +192,31 @@ const DspSmartShell: React.FC = () => {
         key="recovery"
         initialMode="login"
         onBackToHome={() => navigatePublic('home', '/')}
+      />
+    );
+  }
+
+  if (user && typeof window !== 'undefined' && window.location.pathname === '/') {
+    return (
+      <PublicHomepage
+        onLogin={() => setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard')}
+        onStartTrial={() => setCurrentSection('dashboard')}
+        isAuthenticated
+        onDashboard={() => {
+          const target = user.isPlatformSuperAdmin || isPlatformAdmin
+            ? '/admin-dashboard'
+            : (workspace?.permissions.includes('*') || workspace?.permissions.some((p) => ['reports.read','org.manage','dashboard.read'].includes(p)))
+              ? 'dashboard' : 'staff_portal';
+          if (target === 'dashboard' || target === 'staff_portal') {
+            setCurrentSection(target);
+            const slug = (user.email || '').split('@')[0] || 'workspace';
+            const path = target === 'staff_portal' ? '/staff-portal' : `/${slug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,48) || 'workspace'}-dashboard`;
+            window.history.pushState({}, '', path);
+          } else {
+            setCurrentSection('platform_admin');
+            window.history.pushState({}, '', '/admin-dashboard');
+          }
+        }}
       />
     );
   }
