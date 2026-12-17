@@ -172,6 +172,8 @@ function mapPlanRow(row: any): SubscriptionPlan {
       aiTokens: Number(limits.aiTokens ?? limits.ai_tokens ?? 250000),
       workflows: Number(row.max_workflows ?? limits.workflows ?? 3),
       adAccounts: Number(row.max_ad_accounts ?? limits.adAccounts ?? limits.ad_accounts ?? 2),
+      socialAccounts: Number(limits.socialAccounts ?? limits.social_accounts ?? 2),
+      goals: Number(limits.goals ?? 3),
       campaigns: Number(row.max_campaigns ?? limits.campaigns ?? 5),
       storageMb: Number(row.max_storage_mb ?? limits.storageMb ?? limits.storage_mb ?? 500),
     },
