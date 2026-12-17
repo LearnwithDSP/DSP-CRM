@@ -103,7 +103,7 @@ export function computeUsageMetersFromValues(
   ];
 
   return raw.map((item) => {
-    const pct = item.limit > 0 ? Math.min(100, Math.round((item.used / item.limit) * 100)) : 0;
+    const pct = item.limit > 0 ? Math.min(100, Math.round((item.used / item.limit) * 100)) : item.used > 0 ? 100 : 0;
     const warningTier: 0 | 50 | 80 | 100 =
       pct >= 100 ? 100 : pct >= 80 ? 80 : pct >= 50 ? 50 : 0;
     return {
@@ -537,7 +537,7 @@ export async function checkMutationAllowedAndQuotaLive(
 
   if (metric && summary.subscription) {
     const targetMeter = summary.meters.find((m) => m.metric === metric);
-    if (targetMeter && targetMeter.limit > 0 && targetMeter.used + increment > targetMeter.limit) {
+    if (targetMeter && targetMeter.used + increment > targetMeter.limit) {
       return {
         allowed: false,
         statusCode: 402,
