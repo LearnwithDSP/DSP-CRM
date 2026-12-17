@@ -264,7 +264,7 @@ export const PlatformAdminModule: React.FC = () => {
         {ADMIN_TABS.map((tab) => {
           const isCurrent = activeTab === tab.key;
           const adminOnlyTab =
-            tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions' || tab.key === 'workspace_pricing';
+            tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions' || tab.key === 'workspace_pricing' || tab.key === 'knowledge_base';
           if (adminOnlyTab && !data.isPlatformAdmin) return null;
           return (
             <button
