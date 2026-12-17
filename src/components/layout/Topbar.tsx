@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Plus, Menu, Search, CheckCheck } from 'lucide-react';
+import { Bell, Plus, Menu, Search, CheckCheck, UserRound } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import type { InAppNotification } from '../../types/dspSmart';
@@ -133,6 +133,19 @@ export const Topbar: React.FC<TopbarProps> = ({
             className="w-[220px] border border-[#e6ece8] rounded-[9px] py-[8px] pl-8 pr-3 text-[12px] bg-[#fafcfb] outline-none focus:border-[#16834b]"
           />
         </div>
+
+        <button
+          type="button"
+          onClick={() => setCurrentSection(
+            user?.isPlatformSuperAdmin ? 'platform_admin' :
+            (hasPermission('reports.read') || hasPermission('org.manage') || hasPermission('dashboard.read')) ? 'dashboard' : 'staff_portal'
+          )}
+          title="Return to your dashboard"
+          aria-label="Return to your dashboard"
+          className="h-9 min-w-9 rounded-full border border-[#dce8df] bg-[#eaf5ee] px-2.5 text-[#17683c] hover:bg-[#dff0e5] flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          {user?.avatarInitials ? <span className="text-[11px] font-extrabold">{user.avatarInitials}</span> : <UserRound className="h-4 w-4"/>}
+        </button>
 
         <button
           onClick={() => setNotifOpen((prev) => !prev)}
