@@ -1,12 +1,22 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { ModalShell, StatusLabel } from '../ui/DataPrimitives';
 import type { UsageMetricKey } from '../../types/dspSmart';
 
 export const TrialAndUsageBanner: React.FC = () => {
-  const { workspace, setCurrentSection } = useApp();
+  const { workspace, setCurrentSection, user, activeOrganization } = useApp();
   const bs = workspace?.billingSummary;
+  const trialEndsAt = bs?.subscription?.trialEndsAt || null;
+  const [remainingMs, setRemainingMs] = useState<number | null>(null);
+  useEffect(() => {
+    if (!trialEndsAt) { setRemainingMs(null); return; }
+    const update = () => setRemainingMs(Math.max(0, Date.parse(trialEndsAt) - Date.now()));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [trialEndsAt]);
+  const isAccountOwner = Boolean(user?.id && activeOrganization?.ownerUserId === user.id);
   const audited = workspace?.auditedAccessSession;
 
   return (
@@ -52,6 +62,35 @@ export const TrialAndUsageBanner: React.FC = () => {
           </button>
         </div>
       )}
+
+      {bs && isAccountOwner && trialEndsAt && !bs.isReadOnly &&
+        (bs.lifecycleState === 'active_trial' || bs.lifecycleState === 'trial_ending_soon') && remainingMs !== null && (
+          <div className="rounded-[14px] px-5 py-4 bg-[#10251a] text-white border border-[#234b35] shadow-[0_12px_32px_rgba(16,37,26,0.14)]">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-[0.16em] font-extrabold text-[#9ff63a] mb-1">Your free trial is running</div>
+                <div className="text-sm font-bold text-white">Your DSP SMART workspace trial ends in</div>
+                <div className="text-[11px] text-[#c7d8cd] mt-1">Upgrade before the countdown ends to keep creating, automating and publishing without interruption.</div>
+              </div>
+              <div className="flex items-end gap-2 sm:gap-3 tabular-nums">
+                {[
+                  { label: 'DAYS', value: Math.floor(remainingMs / 86400000) },
+                  { label: 'HOURS', value: Math.floor((remainingMs % 86400000) / 3600000) },
+                  { label: 'MIN', value: Math.floor((remainingMs % 3600000) / 60000) },
+                  { label: 'SEC', value: Math.floor((remainingMs % 60000) / 1000) },
+                ].map((part) => (
+                  <div key={part.label} className="min-w-[48px] text-center">
+                    <div className="text-[25px] sm:text-[30px] leading-none font-black tracking-tight">{String(part.value).padStart(2, '0')}</div>
+                    <div className="text-[8px] tracking-[0.15em] text-[#9fb5a7] font-bold mt-1.5">{part.label}</div>
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => setCurrentSection('upgrade')} className="px-4 py-2.5 rounded-lg bg-[#9ff63a] hover:bg-[#8ee32e] text-[#10251a] text-xs font-extrabold cursor-pointer shrink-0">
+                Choose a plan
+              </button>
+            </div>
+          </div>
+        )}
 
       {bs && !bs.isReadOnly && bs.lifecycleState === 'grace_period' && (
         <div className="rounded-[11px] px-4 py-3 bg-[#fffaf0] border border-[#f2d69b] text-[#7c4d0c] flex flex-wrap items-center justify-between gap-3 text-xs">
