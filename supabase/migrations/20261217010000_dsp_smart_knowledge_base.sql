@@ -88,3 +88,18 @@ create policy "Public can read published knowledge articles"
 revoke all on public.knowledge_base_categories, public.knowledge_base_articles, public.knowledge_base_leads from anon, authenticated;
 grant select on public.knowledge_base_categories, public.knowledge_base_articles to anon, authenticated;
 grant all on public.knowledge_base_categories, public.knowledge_base_articles, public.knowledge_base_leads to service_role;
+
+insert into public.knowledge_base_categories (name, slug, description, icon, sort_order, is_published)
+values
+('Getting Started','getting-started','Understand DSP SMART, set up your workspace and get productive with the core platform.','rocket',1,true),
+('Workspace & Project Management','workspace-project-management','Organize multiple clients, projects, tasks, responsibilities and day-to-day operations.','folders',2,true),
+('CRM & Lead Management','crm-lead-management','Capture leads, manage customer records, move opportunities through your pipeline and improve follow-up.','users',3,true),
+('Paddy AI','paddy-ai','Learn how to use Paddy AI for research, planning, drafting and supported business workflows.','sparkles',4,true),
+('Automations & Workflows','automations-workflows','Reduce repetitive work with connected workflows, triggers, approvals and follow-up processes.','workflow',5,true),
+('Marketing & Content Studio','marketing-content-studio','Plan marketing activity and create, review, approve and coordinate content.','megaphone',6,true),
+('Advertising & Media Buying','advertising-media-buying','Understand advertising operations, campaign planning, media budgets and programmatic buying.','chart',7,true),
+('Publishers & Inventory','publishers-inventory','Explore publisher relationships, digital properties, ad placements and supply workflows.','globe',8,true),
+('Team, Roles & Permissions','team-roles-permissions','Manage team responsibilities, assigned goals, role-based access and approval boundaries.','shield',9,true),
+('Finance, Billing & Reports','finance-billing-reports','Understand financial operations, subscriptions, billing and business performance reporting.','wallet',10,true),
+('Integrations & Connections','integrations-connections','Connect supported services and manage authorized channels and external platforms.','plug',11,true)
+on conflict (slug) do nothing;
