@@ -792,8 +792,11 @@ export async function fetchWorkspaceDataDb(
   orgId: string,
   user: UserProfile,
   isPlatformAdmin: boolean,
-  canReadFinance: boolean
+  canReadFinance: boolean,
+  permissions: string[] = canReadFinance ? ['*'] : []
 ) {
+  const can = (...keys: string[]) => permissions.includes('*') || keys.some(key => permissions.includes(key));
+  const empty = Promise.resolve({ data: [] as any[] });
   const isAll = orgId === 'all';
   const usersMap = await fetchUsersMap(supabase);
   const orgs = await getAccessibleOrganizationsDb(supabase, user, isPlatformAdmin);
@@ -829,30 +832,30 @@ export async function fetchWorkspaceDataDb(
     auditRes,
     accessRes,
   ] = await Promise.all([
-    scoped(supabase.from('contacts').select('*').order('created_at', { ascending: false })),
-    scoped(supabase.from('opportunities').select('*').order('created_at', { ascending: false })),
-    scoped(supabase.from('crm_activities').select('*').order('created_at', { ascending: false }).limit(80)),
-    scoped(supabase.from('tasks_and_approvals').select('*').order('created_at', { ascending: false })),
-    scoped(supabase.from('marketing_campaigns').select('*').order('created_at', { ascending: false })),
-    scoped(supabase.from('inbox_threads').select('*').order('last_message_at', { ascending: false })),
-    scoped(supabase.from('inbox_messages').select('*').order('created_at', { ascending: true })),
-    scoped(supabase.from('content_posts').select('*').order('created_at', { ascending: false })),
-    scoped(supabase.from('ad_campaigns').select('*').order('created_at', { ascending: false })),
-    scoped(supabase.from('workflows').select('*').order('created_at', { ascending: false })),
-    scoped(supabase.from('integration_connections').select('*').order('created_at', { ascending: false })),
+    can('crm.read','crm.write') ? scoped(supabase.from('contacts').select('*').order('created_at', { ascending: false })) : empty,
+    can('crm.read','crm.write') ? scoped(supabase.from('opportunities').select('*').order('created_at', { ascending: false })) : empty,
+    can('crm.read','crm.write') ? scoped(supabase.from('crm_activities').select('*').order('created_at', { ascending: false }).limit(80)) : empty,
+    can('org.manage','team.manage','staff.manage','okr.review','reports.read') ? scoped(supabase.from('tasks_and_approvals').select('*').order('created_at', { ascending: false })) : permissions.includes('okr.self') ? scoped(supabase.from('tasks_and_approvals').select('*').eq('assigned_to', user.id).order('created_at', { ascending: false })) : empty,
+    can('marketing.read','marketing.write') ? scoped(supabase.from('marketing_campaigns').select('*').order('created_at', { ascending: false })) : empty,
+    can('inbox.read','inbox.reply') ? scoped(supabase.from('inbox_threads').select('*').order('last_message_at', { ascending: false })) : empty,
+    can('inbox.read','inbox.reply') ? scoped(supabase.from('inbox_messages').select('*').order('created_at', { ascending: true })) : empty,
+    can('content.read','content.write') ? scoped(supabase.from('content_posts').select('*').order('created_at', { ascending: false })) : empty,
+    can('ads.read','ads.write') ? scoped(supabase.from('ad_campaigns').select('*').order('created_at', { ascending: false })) : empty,
+    can('automation.read','automation.write') ? scoped(supabase.from('workflows').select('*').order('created_at', { ascending: false })) : empty,
+    can('integrations.read','integrations.write') ? scoped(supabase.from('integration_connections').select('*').order('created_at', { ascending: false })) : empty,
     canReadFinance
       ? scoped(supabase.from('finance_transactions').select('*').order('created_at', { ascending: false }))
       : Promise.resolve({ data: [] }),
     canReadFinance
       ? scoped(supabase.from('media_ledger_entries').select('*').order('created_at', { ascending: false }))
       : Promise.resolve({ data: [] }),
-    scoped(supabase.from('student_enrollments').select('*').order('enrolled_at', { ascending: false })),
-    scoped(supabase.from('student_programs').select('*')),
-    scoped(supabase.from('programmatic_campaigns').select('*').order('created_at', { ascending: false })),
-    supabase.from('publisher_organizations').select('*').order('created_at', { ascending: false }),
-    supabase.from('publisher_properties').select('*').order('created_at', { ascending: false }),
-    supabase.from('publisher_placements').select('*').order('created_at', { ascending: false }),
-    supabase.from('supply_partners').select('*').order('created_at', { ascending: false }),
+    can('students.read','students.write') ? scoped(supabase.from('student_enrollments').select('*').order('enrolled_at', { ascending: false })) : empty,
+    can('students.read','students.write') ? scoped(supabase.from('student_programs').select('*')) : empty,
+    can('programmatic.read','programmatic.write') ? scoped(supabase.from('programmatic_campaigns').select('*').order('created_at', { ascending: false })) : empty,
+    can('publishers.read','publishers.write') ? supabase.from('publisher_organizations').select('*').order('created_at', { ascending: false }) : empty,
+    can('publishers.read','publishers.write','inventory.read','inventory.write') ? supabase.from('publisher_properties').select('*').order('created_at', { ascending: false }) : empty,
+    can('publishers.read','publishers.write','inventory.read','inventory.write') ? supabase.from('publisher_placements').select('*').order('created_at', { ascending: false }) : empty,
+    can('supply.read','supply.write') ? supabase.from('supply_partners').select('*').order('created_at', { ascending: false }) : empty,
     (isAll
       ? supabase.from('data_import_jobs').select('*')
       : supabase.from('data_import_jobs').select('*').eq('destination_organization_id', orgId)
