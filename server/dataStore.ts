@@ -209,15 +209,9 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformAdminSettings = {
     storageMb: 500,
   },
   trialDefaultModules: [
-    'crm',
-    'marketing',
-    'content',
-    'ads',
-    'inbox',
-    'ai',
-    'automation',
-    'integrations',
-    'reports',
+    'crm','marketing','content','ads','inbox','programmatic','ai','automation',
+    'finance','integrations','reports','students','contracts','imports','team',
+    'billing','clients','engagement','intelligence','publishers','inventory','supply',
   ],
   trialAbuseControls: {
     oneTrialPerOrg: true,
