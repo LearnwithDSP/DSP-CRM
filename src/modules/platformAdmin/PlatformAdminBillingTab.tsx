@@ -23,6 +23,7 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
   const [planTrialDays, setPlanTrialDays] = useState('7');
   const [planTrialEnabled, setPlanTrialEnabled] = useState(true);
   const [planDefaultTrial, setPlanDefaultTrial] = useState(false);
+  const [planLimits, setPlanLimits] = useState({ users: 3, contacts: 1000, aiRequests: 75, aiTokens: 100000, workflows: 3, adAccounts: 1, socialAccounts: 2, goals: 3, campaigns: 5, storageMb: 500 });
 
   const [showNewPlan, setShowNewPlan] = useState(false);
   const [newPlanKey, setNewPlanKey] = useState('');
@@ -52,6 +53,8 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
   const [campaignsLimit, setCampaignsLimit] = useState(
     String(data.settings.trialDefaultLimits.campaigns)
   );
+  const [socialAccountsLimit, setSocialAccountsLimit] = useState(String(data.settings.trialDefaultLimits.socialAccounts));
+  const [goalsLimit, setGoalsLimit] = useState(String(data.settings.trialDefaultLimits.goals));
   const [oneTrialPerOrg, setOneTrialPerOrg] = useState(
     data.settings.trialAbuseControls.oneTrialPerOrg
   );
@@ -66,6 +69,7 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
     setPlanTrialDays(String(p.trialDaysDefault));
     setPlanTrialEnabled(p.trialEnabled);
     setPlanDefaultTrial(p.isTrialDefaultEligible);
+    setPlanLimits({ ...p.limits });
   };
 
   const handleSavePlan = async (e: React.FormEvent) => {
@@ -79,6 +83,7 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
           trialDaysDefault: Number(planTrialDays || 0),
           trialEnabled: planTrialEnabled,
           isTrialDefaultEligible: planDefaultTrial,
+          limits: planLimits,
         }),
       });
       await onRefresh();
@@ -168,6 +173,8 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
             workflows: Number(workflowsLimit || 3),
             crmContacts: Number(contactsLimit || 500),
             campaigns: Number(campaignsLimit || 5),
+            socialAccounts: Number(socialAccountsLimit || 2),
+            goals: Number(goalsLimit || 3),
           },
           trialAbuseControls: {
             oneTrialPerOrg,
@@ -434,6 +441,14 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
               />
             </div>
             <div>
+              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Social accounts</label>
+              <input type="number" min={0} value={socialAccountsLimit} onChange={(e) => setSocialAccountsLimit(e.target.value)} className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs tabular-nums" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Business goals</label>
+              <input type="number" min={0} value={goalsLimit} onChange={(e) => setGoalsLimit(e.target.value)} className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs tabular-nums" />
+            </div>
+            <div>
               <label className="block text-[11px] font-bold text-[#69776e] mb-1">
                 Active campaigns
               </label>
@@ -659,6 +674,20 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
                 onChange={(e) => setPlanTrialDays(e.target.value)}
                 className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs tabular-nums"
               />
+            </div>
+          </div>
+          <div className="border border-[#e6ece8] rounded-lg p-3">
+            <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#52635a] mb-2">Included capacity</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {([
+                ['users','Team seats'],['contacts','CRM contacts'],['aiRequests','AI requests / month'],
+                ['aiTokens','AI tokens / month'],['workflows','Active workflows'],['adAccounts','Ad accounts'],
+                ['socialAccounts','Social accounts'],['goals','Business goals'],['campaigns','Campaigns'],['storageMb','Storage (MB)'],
+              ] as const).map(([key,label]) => (
+                <label key={key} className="text-[10px] font-bold text-[#69776e]">{label}
+                  <input type="number" min={0} value={planLimits[key]} onChange={(e) => setPlanLimits((current) => ({ ...current, [key]: Number(e.target.value) }))} className="mt-1 w-full border border-[#e6ece8] rounded-lg px-2.5 py-2 text-xs tabular-nums" />
+                </label>
+              ))}
             </div>
           </div>
           <label className="flex items-center gap-2 text-xs cursor-pointer">
