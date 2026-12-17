@@ -23,6 +23,7 @@ import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { PlatformAdminBillingTab } from './PlatformAdminBillingTab';
 import { PlatformAdminWorkspacePricingTab } from './PlatformAdminWorkspacePricingTab';
+import { KnowledgeBaseAdminTab } from './KnowledgeBaseAdminTab';
 import type { AdminTabKey, PlatformAdminBootstrap } from './platformAdminTypes';
 import type { PlatformTeamRole } from '../../types/dspSmart';
 
@@ -36,6 +37,7 @@ const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] =
   { key: 'analytics', label: 'Platform Analytics', icon: <BarChart3 className="w-3.5 h-3.5" /> },
   { key: 'security_audit', label: 'Security & Audit Logs', icon: <FileSearch className="w-3.5 h-3.5" /> },
   { key: 'settings', label: 'Platform Settings', icon: <Sliders className="w-3.5 h-3.5" /> },
+  { key: 'knowledge_base', label: 'Knowledge Base', icon: <FileSearch className="w-3.5 h-3.5" /> },
 ];
 
 export const PlatformAdminModule: React.FC = () => {
@@ -802,6 +804,10 @@ export const PlatformAdminModule: React.FC = () => {
           onRefresh={fetchBootstrap}
           showToast={showToast}
         />
+      )}
+
+      {activeTab === 'knowledge_base' && data.isPlatformAdmin && (
+        <KnowledgeBaseAdminTab />
       )}
 
       {/* Organization Suspend / Reactivate Modal */}
