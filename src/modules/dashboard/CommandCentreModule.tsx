@@ -19,7 +19,6 @@ export const CommandCentreModule: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [period, setPeriod] = useState<'30d' | '7d' | 'quarter'>('30d');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [orgName, setOrgName] = useState('');
   const [industry, setIndustry] = useState('');
