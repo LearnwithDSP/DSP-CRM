@@ -1978,6 +1978,23 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     } catch (err) { next(err); }
   });
 
+  app.get('/api/workflows/executions', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || '');
+      if (!isUuid(orgId) || orgId === 'all') return res.status(400).json({ error: 'Select one workspace to view execution history.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'automation.read'))) return;
+      const { data, error } = await db.from('workflow_executions')
+        .select('id,workflow_id,workflow_version,status,trigger_event,steps,error_message,created_at,finished_at')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (error) return res.status(400).json({ error: error.message });
+      res.json(data || []);
+    } catch (err) { next(err); }
+  });
+
   app.post('/api/workflows/:id/test', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
@@ -2011,7 +2028,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const { data: wf } = await db.from('workflows').select('*').eq('id', req.params.id).maybeSingle();
       if (!wf) return res.status(404).json({ error: 'Workflow not found.' });
-      if (!(await assertOrgAccess(req, res, wf.organization_id))) return;
+      if (!(await assertOrgAccess(req, res, wf.organization_id, 'automation.write'))) return;
 
       if (!wf.is_active) {
         return res.status(409).json({ error: 'This workflow is saved as a draft. Live activation will be enabled after the server-side execution engine is deployed.' });
