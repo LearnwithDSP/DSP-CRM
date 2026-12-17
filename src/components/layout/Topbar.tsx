@@ -28,6 +28,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     workspace,
     setCurrentSection,
     showToast,
+    hasPermission,
   } = useApp();
 
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
