@@ -8,6 +8,7 @@ import type { CommercialModel, Organization } from '../../types/dspSmart';
 export const CommandCentreModule: React.FC = () => {
   const {
     user,
+    isPlatformAdmin,
     organizations,
     activeOrgId,
     activeOrganization,
@@ -23,7 +24,7 @@ export const CommandCentreModule: React.FC = () => {
   const [orgName, setOrgName] = useState('');
   const [industry, setIndustry] = useState('');
   const [commercialModel, setCommercialModel] = useState<CommercialModel>('agency_managed');
-  const [monthlyValueNaira, setMonthlyValueNaira] = useState('450000');
+  const [monthlyValueNaira, setMonthlyValueNaira] = useState('0');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -39,14 +40,6 @@ export const CommandCentreModule: React.FC = () => {
 
   const aiCount = workspace?.aiExecutions.length || 0;
   const tasksAndApprovals = workspace?.tasksAndApprovals || [];
-
-  const barSets: Record<'30d' | '7d' | 'quarter', number[]> = {
-    '30d': [35, 48, 42, 62, 55, 76, 68, 88, 72, 95, 82, 100],
-    '7d': [44, 58, 52, 71, 66, 84, 79, 92],
-    quarter: [28, 39, 51, 46, 63, 74, 69, 81, 78, 89, 94, 100],
-  };
-
-  const bars = barSets[period];
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,12 +113,14 @@ export const CommandCentreModule: React.FC = () => {
           detail={`${opportunities.length} active opportunities`}
           icon={<Target className="w-4 h-4" />}
         />
-        <StatCard
-          label="Verified revenue"
-          value={formatMoneyMinor(verifiedRevenueMinor)}
-          detail="Confirmed workspace ledger"
-          icon={<CreditCard className="w-4 h-4" />}
-        />
+        {isPlatformAdmin && workspace?.permissions.includes('*') && (
+          <StatCard
+            label="Verified revenue"
+            value={formatMoneyMinor(verifiedRevenueMinor)}
+            detail="Confirmed platform-admin ledger scope"
+            icon={<CreditCard className="w-4 h-4" />}
+          />
+        )}
         <StatCard
           label="AI brain executions"
           value={aiCount}
@@ -134,105 +129,34 @@ export const CommandCentreModule: React.FC = () => {
         />
       </div>
 
-      {/* Main Chart + Workspace Health */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-4 mb-4">
-        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)] min-w-0">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <h3 className="text-[14px] font-bold text-[#15221b] m-0">Business performance</h3>
-              <p className="text-[11px] text-[#718078] m-0">
-                Revenue & pipeline velocity across selected scope
-              </p>
-            </div>
-            <select
-              value={period}
-              onChange={(e) => setPeriod(e.target.value as '30d' | '7d' | 'quarter')}
-              className="border border-[#e6ece8] bg-white rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#33453a] outline-none cursor-pointer"
-            >
-              <option value="30d">Last 30 days</option>
-              <option value="7d">Last 7 days</option>
-              <option value="quarter">This quarter</option>
-            </select>
-          </div>
-
-          <div
-            className="h-[190px] flex items-end gap-2.5 px-2 pt-3 pb-6 border-b border-[#e6ece8]"
-            style={{
-              backgroundImage:
-                'repeating-linear-gradient(to bottom, transparent 0, transparent 46px, #eff3f0 47px)',
-            }}
-          >
-            {bars.map((h, idx) => (
-              <div
-                key={idx}
-                className="h-full flex-1 flex items-end relative"
-              >
-                <div
-                  className={`w-full rounded-t-[5px] transition-all ${
-                    idx % 3 === 1 ? 'bg-[#16834b]' : 'bg-[#bfe6ce]'
-                  }`}
-                  style={{ height: `${h}%` }}
-                />
-                <span className="absolute -bottom-5 left-0 right-0 text-center text-[10px] text-[#89968e] tabular-nums">
-                  {period === '7d' ? `D${idx + 1}` : `W${(idx % 4) + 1}`}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-5 mt-3 text-[11px] text-[#718078]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#16834b]" />
-              Collected revenue
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#bfe6ce]" />
-              Pipeline value
-            </span>
-          </div>
-        </div>
-
+      {/* Live workspace health only. No synthetic performance charts or sample metrics. */}
+      <div className="grid grid-cols-1 gap-4 mb-4">
         <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)] min-w-0">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h3 className="text-[14px] font-bold text-[#15221b] m-0">Workspace health</h3>
-            <span className="text-[11px] text-[#718078] tabular-nums">
-              {organizations.length} total
-            </span>
+            <span className="text-[11px] text-[#718078] tabular-nums">{organizations.length} accessible</span>
           </div>
-          <div className="divide-y divide-[#eff3f0]">
-            {organizations.slice(0, 6).map((org) => {
-              const tone =
-                org.healthState === 'Review'
-                  ? 'warning'
-                  : org.healthState === 'Attention'
-                  ? 'danger'
-                  : org.healthState === 'Trial'
-                  ? 'warning'
-                  : 'success';
-              return (
-                <button
-                  key={org.id}
-                  onClick={() => switchOrganization(org.id)}
-                  className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#fafcfb] transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-[9px] bg-[#edf6f0] text-[#17683c] flex items-center justify-center font-extrabold text-[11px] shrink-0">
-                      {org.name.slice(0, 1).toUpperCase()}
+          {organizations.length === 0 ? (
+            <p className="text-xs text-[#718078] py-4">No accessible workspaces are available for this account.</p>
+          ) : (
+            <div className="divide-y divide-[#eff3f0]">
+              {organizations.slice(0, 6).map((org) => {
+                const tone = org.healthState === 'Review' ? 'warning' : org.healthState === 'Attention' ? 'danger' : org.healthState === 'Trial' ? 'warning' : 'success';
+                return (
+                  <button key={org.id} onClick={() => switchOrganization(org.id)} className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#fafcfb] transition-colors cursor-pointer">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-[9px] bg-[#edf6f0] text-[#17683c] flex items-center justify-center font-extrabold text-[11px] shrink-0">{org.name.slice(0, 1).toUpperCase()}</div>
+                      <div className="min-w-0">
+                        <strong className="text-[12px] text-[#15221b] block truncate">{org.name}</strong>
+                        <span className="text-[11px] text-[#718078] block truncate">{org.healthNote}</span>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <strong className="text-[12px] text-[#15221b] block truncate">
-                        {org.name}
-                      </strong>
-                      <span className="text-[11px] text-[#718078] block truncate">
-                        {org.healthNote}
-                      </span>
-                    </div>
-                  </div>
-                  <StatusLabel label={org.healthState} tone={tone} />
-                </button>
-              );
-            })}
-          </div>
+                    <StatusLabel label={org.healthState} tone={tone} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
