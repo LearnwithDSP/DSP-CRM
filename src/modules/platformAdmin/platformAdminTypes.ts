@@ -26,7 +26,8 @@ export type AdminTabKey =
   | 'team_permissions'
   | 'analytics'
   | 'security_audit'
-  | 'settings';
+  | 'settings'
+  | 'knowledge_base';
 
 export interface PlatformAdminBootstrap {
   isPlatformAdmin: boolean;
