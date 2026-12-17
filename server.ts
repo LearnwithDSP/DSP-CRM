@@ -171,16 +171,51 @@ export async function finalizeVerifiedAdditionalWorkspacePayment(transaction: an
   }
   const providerTransactionId = String(transaction.id || '').trim();
   if (!providerTransactionId) throw new Error('Paystack verification did not include a provider transaction ID.');
-  return adminDb.rpc('finalize_additional_workspace_payment', {
+  const finalized = await adminDb.rpc('finalize_additional_workspace_payment', {
     p_reference: reference,
     p_payment_record_id: payment.id,
     p_verified_amount: Number(transaction.amount),
     p_verified_currency: String(transaction.currency),
     p_provider_transaction_id: providerTransactionId,
-  }).then((result: any) => {
-    if (result.error) throw new Error(result.error.message || 'Unable to finalize additional workspace payment.');
-    return result.data;
   });
+  if (finalized.error) throw new Error(finalized.error.message || 'Unable to finalize additional workspace payment.');
+
+  // Honour the explicit checkout consent for automatic renewal when Paystack returns
+  // a reusable authorization belonging to the actual primary workspace owner.
+  const authorization = transaction.authorization;
+  if (payment.raw_metadata?.autoRenewConsent === true &&
+      authorization?.reusable === true && authorization.authorization_code) {
+    const { data: billingOrg } = await adminDb.from('organizations')
+      .select('owner_user_id').eq('id', payment.organization_id).maybeSingle();
+    const { data: ownerProfile } = billingOrg?.owner_user_id
+      ? await adminDb.from('user_profiles').select('email').eq('id', billingOrg.owner_user_id).maybeSingle()
+      : { data: null };
+    const customerEmail = String(transaction.customer?.email || '').trim().toLowerCase();
+    const ownerEmail = String(ownerProfile?.email || '').trim().toLowerCase();
+    const addonId = String(payment.raw_metadata.additionalWorkspaceSubscriptionId || '');
+    if (customerEmail && ownerEmail && customerEmail === ownerEmail && isUuid(addonId)) {
+      const encrypted = encryptPaystackAuthorization(authorization.authorization_code);
+      const { error: methodError } = await adminDb.from('additional_workspace_payment_methods').upsert({
+        additional_workspace_subscription_id: addonId,
+        billing_organization_id: payment.organization_id,
+        authorization_ciphertext: encrypted.ciphertext,
+        authorization_iv: encrypted.iv,
+        authorization_tag: encrypted.tag,
+        customer_email: customerEmail,
+        card_last4: authorization.last4 || null,
+        card_brand: authorization.card_type || null,
+        reusable: true,
+        consented_at: new Date().toISOString(),
+        consent_version: String(payment.raw_metadata.autoRenewConsentVersion || '2026-12-15'),
+        status: 'active',
+      }, { onConflict: 'additional_workspace_subscription_id' });
+      if (!methodError) {
+        await adminDb.from('additional_workspace_subscriptions').update({ auto_renew: true })
+          .eq('id', addonId).eq('status', 'active');
+      }
+    }
+  }
+  return finalized.data;
 }
 
 function createVaultServiceRoleClient(
