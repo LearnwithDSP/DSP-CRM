@@ -238,7 +238,8 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .select('*', { count: 'exact', head: true })
         .eq('organization_id', orgId)
         .eq('category', 'advertising')
-        .eq('status', 'connected'),
+        .eq('status', 'connected')
+        .not('external_account_id', 'is', null),
       supabase.from('integration_connections').select('account_count')
         .eq('organization_id', orgId).eq('category', 'social').eq('status', 'connected'),
       supabase.from('business_goals').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
