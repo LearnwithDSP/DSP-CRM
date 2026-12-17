@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../src/types/dspSmart.ts';
 import { getMetaAccessToken, storeMetaAccessToken } from './metaVault.ts';
 import { isValidSupabaseKey, normalizeEnvValue } from './dataStore.ts';
+import { buildOrgBillingSummaryLive } from './trialEngine.ts';
 import {
   canUserAccessOrganizationDb,
   getUserPermissionsForOrgDb,
@@ -673,12 +674,27 @@ export function registerMetaOAuthRoutes(
 
       const { data: connection, error } = await serviceDb
         .from('integration_connections')
-        .select('id, status')
+        .select('id, status, external_account_id')
         .eq('organization_id', orgId)
         .eq('provider_key', 'meta_ads')
         .maybeSingle();
       if (error || !connection || connection.status !== 'connected') {
         return res.status(409).json({ error: 'Connect a Meta account first.' });
+      }
+      if (!connection.external_account_id) {
+        const summary = await buildOrgBillingSummaryLive(serviceDb, orgId);
+        const adMeter = summary.meters.find((meter) => meter.metric === 'ad_accounts');
+        const { count: selectedAccounts, error: countError } = await serviceDb.from('integration_connections')
+          .select('id', { count: 'exact', head: true }).eq('organization_id', orgId)
+          .eq('category', 'advertising').eq('status', 'connected').not('external_account_id', 'is', null);
+        if (countError) return res.status(503).json({ error: 'Unable to verify the current ad-account allowance.' });
+        if (adMeter && (selectedAccounts || 0) >= adMeter.limit) {
+          return res.status(402).json({
+            error: `This plan allows ${adMeter.limit} connected advertising accounts. Upgrade your plan to add another.`,
+            upgradeRequired: true,
+            quota: { trigger: 'ad_accounts_limit_reached', currentUsed: selectedAccounts || 0, limit: adMeter.limit, warningTier: 100 },
+          });
+        }
       }
 
       let accessToken: string;
