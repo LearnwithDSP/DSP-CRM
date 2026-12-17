@@ -144,7 +144,46 @@ async function finalizeVerifiedPaystackTransaction(transaction: any): Promise<an
   return result.data;
 }
 
-export function createVaultServiceRoleClient(
+export async function finalizeVerifiedAdditionalWorkspacePayment(transaction: any): Promise<any> {
+  const adminDb = createVaultServiceRoleClient();
+  if (!adminDb) throw new Error('Supabase service-role access is required to finalize workspace payments.');
+  const metadata = transaction?.metadata && typeof transaction.metadata === 'object'
+    ? transaction.metadata as Record<string, unknown> : {};
+  const reference = String(transaction?.reference || '');
+  const paymentId = String(metadata.paymentRecordId || '');
+  if (!reference || !isUuid(paymentId) || metadata.purchaseType !== 'additional_workspace') {
+    throw new Error('Paystack transaction is not a valid additional-workspace purchase.');
+  }
+  const { data: payment, error } = await adminDb.from('payment_transactions')
+    .select('id,organization_id,provider_reference,amount_minor,currency,status,raw_metadata')
+    .eq('id', paymentId).eq('provider', 'paystack').eq('provider_reference', reference).maybeSingle();
+  if (error || !payment || payment.raw_metadata?.purchaseType !== 'additional_workspace') {
+    throw new Error('Matching additional-workspace payment record was not found.');
+  }
+  if (String(metadata.additionalWorkspaceSubscriptionId || '') !== String(payment.raw_metadata.additionalWorkspaceSubscriptionId || '') ||
+      String(metadata.workspaceOrganizationId || '') !== String(payment.raw_metadata.workspaceOrganizationId || '') ||
+      String(metadata.organizationId || '') !== String(payment.organization_id)) {
+    throw new Error('Paystack metadata does not match the saved additional-workspace purchase.');
+  }
+  if (transaction.status !== 'success' || Number(transaction.amount) !== Number(payment.amount_minor) ||
+      String(transaction.currency || '').toUpperCase() !== String(payment.currency || '').toUpperCase()) {
+    throw new Error('Verified Paystack amount or currency does not match the pending workspace payment.');
+  }
+  const providerTransactionId = String(transaction.id || '').trim();
+  if (!providerTransactionId) throw new Error('Paystack verification did not include a provider transaction ID.');
+  return adminDb.rpc('finalize_additional_workspace_payment', {
+    p_reference: reference,
+    p_payment_record_id: payment.id,
+    p_verified_amount: Number(transaction.amount),
+    p_verified_currency: String(transaction.currency),
+    p_provider_transaction_id: providerTransactionId,
+  }).then((result: any) => {
+    if (result.error) throw new Error(result.error.message || 'Unable to finalize additional workspace payment.');
+    return result.data;
+  });
+}
+
+function createVaultServiceRoleClient(
   env: Record<string, string | undefined> = process.env
 ): SupabaseClient | null {
   const cfg = resolveSupabaseServerConfig(env);
@@ -555,8 +594,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           String(verified.currency || '').toUpperCase() !== String(event.data.currency || '').toUpperCase()) {
         return res.status(409).json({ error: 'Webhook payload does not match Paystack transaction verification.' });
       }
+      const verifiedMetadata = verified.metadata && typeof verified.metadata === 'object' ? verified.metadata as Record<string, unknown> : {};
+      if (verifiedMetadata.purchaseType === 'additional_workspace') {
+        const finalized = await finalizeVerifiedAdditionalWorkspacePayment(verified);
+        return res.status(200).json({ received: true, finalized: true, purchaseType: 'additional_workspace', result: finalized });
+      }
       await finalizeVerifiedPaystackTransaction(verified);
-      return res.status(200).json({ received: true, finalized: true });
+      return res.status(200).json({ received: true, finalized: true, purchaseType: 'subscription' });
     } catch (error: any) {
       console.error('[Paystack webhook] Finalization failed:', error?.message || error);
       return res.status(500).json({ error: 'Paystack payment finalization failed. Paystack may retry this event.' });
