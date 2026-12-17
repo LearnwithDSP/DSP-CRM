@@ -43,8 +43,8 @@ export function registerKnowledgeBaseRoutes(app: Express, options: KnowledgeBase
   app.get('/api/knowledge-base/public/articles/:slug', async (req, res) => {
     const client = dbOrFail(res); if (!client) return;
     const { data, error } = await client.from('knowledge_base_articles')
-      .select('id,category_id,title,slug,excerpt,content_markdown,meta_title,meta_description,word_count,internal_links,cta_title,cta_description,cta_button_label,updated_at,knowledge_base_categories(name,slug)')
-      .eq('slug', slugify(req.params.slug)).eq('status', 'published').maybeSingle();
+      .select('id,category_id,title,slug,excerpt,content_markdown,meta_title,meta_description,word_count,internal_links,cta_title,cta_description,cta_button_label,updated_at,knowledge_base_categories!inner(name,slug,is_published)')
+      .eq('slug', slugify(req.params.slug)).eq('status', 'published').eq('knowledge_base_categories.is_published', true).maybeSingle();
     if (error) return bad(res, 500, 'Unable to load this guide.');
     if (!data) return bad(res, 404, 'Guide not found.');
     return res.json({ article: data });
@@ -63,7 +63,7 @@ export function registerKnowledgeBaseRoutes(app: Express, options: KnowledgeBase
     if (b.consentToContact !== true) return bad(res, 400, 'Please confirm that DSP SMART may contact you.');
     let article: any = null;
     if (b.articleId) {
-      const found = await client.from('knowledge_base_articles').select('id,category_id').eq('id', clean(b.articleId, 64)).eq('status', 'published').maybeSingle();
+      const found = await client.from('knowledge_base_articles').select('id,category_id,knowledge_base_categories!inner(is_published)').eq('id', clean(b.articleId, 64)).eq('status', 'published').eq('knowledge_base_categories.is_published', true).maybeSingle();
       if (found.error || !found.data) return bad(res, 400, 'This guide is no longer available.');
       article = found.data;
     }
@@ -122,7 +122,7 @@ export function registerKnowledgeBaseRoutes(app: Express, options: KnowledgeBase
     const client = dbOrFail(res); if (!client) return;
     const { data: category } = await client.from('knowledge_base_categories').select('id,name').eq('id', clean(b.categoryId, 64)).maybeSingle();
     if (!category) return bad(res, 400, 'Choose a valid Knowledge Base pillar.');
-    const { data: existing } = await client.from('knowledge_base_articles').select('title,slug,excerpt').eq('status', 'published').limit(1000);
+    const { data: existing } = await client.from('knowledge_base_articles').select('title,slug,excerpt,knowledge_base_categories!inner(is_published)').eq('status', 'published').eq('knowledge_base_categories.is_published', true).limit(1000);
     const guideIndex = (existing || []).map(a => ({ title: a.title, slug: a.slug, excerpt: a.excerpt }));
     const systemInstruction = [
       'You are Paddy, the senior DSP SMART product educator, technical writer, conversion strategist and internal-link researcher.',
