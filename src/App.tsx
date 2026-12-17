@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
@@ -10,32 +10,32 @@ import { PublicHomepage } from './modules/marketing/PublicHomepage';
 import { HelpCenter } from './modules/marketing/HelpCenter';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
-import { CommandCentreModule } from './modules/dashboard/CommandCentreModule';
-import { ClientWorkspacesModule } from './modules/organizations/ClientWorkspacesModule';
-import { CrmPipelineModule } from './modules/crm/CrmPipelineModule';
-import { LeadEngagementModule } from './modules/crm/LeadEngagementModule';
-import { BusinessIntelligenceModule } from './modules/analytics/BusinessIntelligenceModule';
-import { StaffPortalModule } from './modules/analytics/StaffPortalModule';
-import { MarketingCampaignsModule } from './modules/marketing/MarketingCampaignsModule';
-import { ContentStudioModule } from './modules/content/ContentStudioModule';
-import { AdvertisingModule } from './modules/ads/AdvertisingModule';
-import { UnifiedInboxModule } from './modules/inbox/UnifiedInboxModule';
-import { AiBrainModule } from './modules/ai/AiBrainModule';
-import { AutomationModule } from './modules/automation/AutomationModule';
-import { StudentsModule } from './modules/students/StudentsModule';
-import { FinanceModule } from './modules/finance/FinanceModule';
-import { ContractsModule } from './modules/contracts/ContractsModule';
-import { IntegrationsModule } from './modules/integrations/IntegrationsModule';
-import { DataImportModule } from './modules/imports/DataImportModule';
-import { TeamApprovalsModule } from './modules/team/TeamApprovalsModule';
-import { BillingModule } from './modules/billing/BillingModule';
-import { ReportsModule } from './modules/analytics/ReportsModule';
-import { SettingsModule } from './modules/settings/SettingsModule';
-import { ProgrammaticDeskModule } from './modules/programmatic/ProgrammaticDeskModule';
-import { PublisherNetworkModule } from './modules/programmatic/PublisherNetworkModule';
-import { AdInventoryModule } from './modules/programmatic/AdInventoryModule';
-import { SupplyPartnersModule } from './modules/programmatic/SupplyPartnersModule';
-import { PlatformAdminModule } from './modules/platformAdmin/PlatformAdminModule';
+const CommandCentreModule = React.lazy(() => import('./modules/dashboard/CommandCentreModule').then((m) => ({ default: m.CommandCentreModule })));
+const ClientWorkspacesModule = React.lazy(() => import('./modules/organizations/ClientWorkspacesModule').then((m) => ({ default: m.ClientWorkspacesModule })));
+const CrmPipelineModule = React.lazy(() => import('./modules/crm/CrmPipelineModule').then((m) => ({ default: m.CrmPipelineModule })));
+const LeadEngagementModule = React.lazy(() => import('./modules/crm/LeadEngagementModule').then((m) => ({ default: m.LeadEngagementModule })));
+const BusinessIntelligenceModule = React.lazy(() => import('./modules/analytics/BusinessIntelligenceModule').then((m) => ({ default: m.BusinessIntelligenceModule })));
+const StaffPortalModule = React.lazy(() => import('./modules/analytics/StaffPortalModule').then((m) => ({ default: m.StaffPortalModule })));
+const MarketingCampaignsModule = React.lazy(() => import('./modules/marketing/MarketingCampaignsModule').then((m) => ({ default: m.MarketingCampaignsModule })));
+const ContentStudioModule = React.lazy(() => import('./modules/content/ContentStudioModule').then((m) => ({ default: m.ContentStudioModule })));
+const AdvertisingModule = React.lazy(() => import('./modules/ads/AdvertisingModule').then((m) => ({ default: m.AdvertisingModule })));
+const UnifiedInboxModule = React.lazy(() => import('./modules/inbox/UnifiedInboxModule').then((m) => ({ default: m.UnifiedInboxModule })));
+const AiBrainModule = React.lazy(() => import('./modules/ai/AiBrainModule').then((m) => ({ default: m.AiBrainModule })));
+const AutomationModule = React.lazy(() => import('./modules/automation/AutomationModule').then((m) => ({ default: m.AutomationModule })));
+const StudentsModule = React.lazy(() => import('./modules/students/StudentsModule').then((m) => ({ default: m.StudentsModule })));
+const FinanceModule = React.lazy(() => import('./modules/finance/FinanceModule').then((m) => ({ default: m.FinanceModule })));
+const ContractsModule = React.lazy(() => import('./modules/contracts/ContractsModule').then((m) => ({ default: m.ContractsModule })));
+const IntegrationsModule = React.lazy(() => import('./modules/integrations/IntegrationsModule').then((m) => ({ default: m.IntegrationsModule })));
+const DataImportModule = React.lazy(() => import('./modules/imports/DataImportModule').then((m) => ({ default: m.DataImportModule })));
+const TeamApprovalsModule = React.lazy(() => import('./modules/team/TeamApprovalsModule').then((m) => ({ default: m.TeamApprovalsModule })));
+const BillingModule = React.lazy(() => import('./modules/billing/BillingModule').then((m) => ({ default: m.BillingModule })));
+const ReportsModule = React.lazy(() => import('./modules/analytics/ReportsModule').then((m) => ({ default: m.ReportsModule })));
+const SettingsModule = React.lazy(() => import('./modules/settings/SettingsModule').then((m) => ({ default: m.SettingsModule })));
+const ProgrammaticDeskModule = React.lazy(() => import('./modules/programmatic/ProgrammaticDeskModule').then((m) => ({ default: m.ProgrammaticDeskModule })));
+const PublisherNetworkModule = React.lazy(() => import('./modules/programmatic/PublisherNetworkModule').then((m) => ({ default: m.PublisherNetworkModule })));
+const AdInventoryModule = React.lazy(() => import('./modules/programmatic/AdInventoryModule').then((m) => ({ default: m.AdInventoryModule })));
+const SupplyPartnersModule = React.lazy(() => import('./modules/programmatic/SupplyPartnersModule').then((m) => ({ default: m.SupplyPartnersModule })));
+const PlatformAdminModule = React.lazy(() => import('./modules/platformAdmin/PlatformAdminModule').then((m) => ({ default: m.PlatformAdminModule })));
 import {
   TrialAndUsageBanner,
   UpgradePromptModal,
@@ -293,7 +293,7 @@ const DspSmartShell: React.FC = () => {
 
         <div className="p-4 md:p-[28px_30px_50px] max-w-[1500px] w-full mx-auto">
           {currentSection !== 'platform_admin' && <TrialAndUsageBanner />}
-          {renderSection()}
+          <Suspense fallback={<div className="min-h-[420px] rounded-xl border border-[#e6ece8] bg-white p-6 animate-pulse"><div className="h-5 w-48 rounded bg-[#edf2ee]"/><div className="mt-4 h-3 w-72 max-w-full rounded bg-[#f1f4f2]"/><div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3"><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/></div></div>}>{renderSection()}</Suspense>
         </div>
       </main>
       <UpgradePromptModal />
