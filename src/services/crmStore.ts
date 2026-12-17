@@ -12,17 +12,6 @@ import {
   PipelineStage,
   QualificationData,
 } from '../types/crm';
-import {
-  INITIAL_LEADS,
-  INITIAL_TASKS,
-  INITIAL_ACTIVITIES,
-  INITIAL_PROGRAMS,
-  INITIAL_STUDENTS,
-  INITIAL_SESSIONS,
-  INITIAL_PAYMENTS,
-  INITIAL_AUTOMATIONS,
-  INITIAL_STAFF,
-} from '../lib/mockData';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 const STORAGE_KEY = 'dsp_coaching_crm_store_v1';
@@ -41,34 +30,11 @@ export interface CrmState {
   totalLeadsCount: number;
 }
 
-const getInitialState = (): CrmState => {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      return {
-        ...parsed,
-        totalLeadsCount: parsed.totalLeadsCount || 248,
-      };
-    }
-  } catch (e) {
-    console.error('Error loading local state:', e);
-  }
-
-  return {
-    leads: INITIAL_LEADS,
-    tasks: INITIAL_TASKS,
-    activities: INITIAL_ACTIVITIES,
-    programs: INITIAL_PROGRAMS,
-    students: INITIAL_STUDENTS,
-    sessions: INITIAL_SESSIONS,
-    payments: INITIAL_PAYMENTS,
-    automations: INITIAL_AUTOMATIONS,
-    staff: INITIAL_STAFF,
-    currentUserId: 'staff-1', // Patrick Ezeji
-    totalLeadsCount: 248,
-  };
-};
+const getInitialState = (): CrmState => ({
+  leads: [], tasks: [], activities: [], programs: [], students: [],
+  sessions: [], payments: [], automations: [], staff: [],
+  currentUserId: '', totalLeadsCount: 0,
+});
 
 export const calculateLeadScore = (qual?: QualificationData): number => {
   if (!qual) return 50;
@@ -135,7 +101,7 @@ export const useCrmStore = () => {
     fetchSupabaseData();
   }, []);
 
-  const currentUser = state.staff.find((s) => s.id === state.currentUserId) || state.staff[0];
+  const currentUser = state.staff.find((s) => s.id === state.currentUserId) || ({ fullName: 'Workspace user', avatarInitials: 'WU' } as StaffProfile);
 
   const addLead = (newLead: {
     fullName: string;
