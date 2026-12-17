@@ -1522,6 +1522,8 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     aiTokensUsed: Number(u.ai_tokens_used || 0),
     activeSeats: Number(u.active_seats || 0),
     connectedAdAccounts: Number(u.connected_ad_accounts || 0),
+    connectedSocialAccounts: 0,
+    activeGoals: 0,
     activeCampaigns: Number(u.active_campaigns || 0),
     activeWorkflows: Number(u.active_workflows || 0),
     crmContactsCount: Number(u.crm_contacts_count || 0),
