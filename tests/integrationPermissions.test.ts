@@ -351,6 +351,10 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
             filters[col] = val;
             return this;
           },
+          then(resolve: any) {
+            const matched = members.filter((m) => Object.entries(filters).every(([k, v]) => (m as any)[k] === v));
+            resolve({ data: matched, count: matched.length, error: null });
+          },
           maybeSingle: async () => {
             const match = members.find(
               (m) =>
@@ -440,6 +444,10 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
             );
             return { data: match ? { ...match } : null, error: null };
           },
+          then(resolve: any) {
+            const matched = connections.filter((c) => Object.entries(filters).every(([k, v]) => (c as any)[k] === v));
+            resolve({ data: matched, count: matched.length, error: null });
+          },
           update(patch: any) {
             const updateFilters: Record<string, any> = {};
             const chain: any = {
@@ -493,6 +501,42 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
             resolve({ data: [], error: null });
           },
         };
+      }
+
+      const billingTables = new Set([
+        'organization_subscriptions', 'subscription_plans', 'platform_settings',
+        'organization_usage_counters', 'contacts', 'workflows', 'marketing_campaigns',
+        'ad_campaigns', 'programmatic_campaigns', 'business_goals', 'brand_creative_assets',
+        'subscription_events', 'invoices',
+      ]);
+      if (billingTables.has(table)) {
+        const rows: any[] = [];
+        const filters: Array<(row: any) => boolean> = [];
+        let maxRows: number | null = null;
+        let orderBy: string | null = null;
+        let ascending = true;
+        const query: any = {
+          select() { return query; },
+          eq(col: string, val: any) { filters.push((row) => row[col] === val); return query; },
+          neq(col: string, val: any) { filters.push((row) => row[col] !== val); return query; },
+          not(col: string, operator: string, val: any) {
+            if (operator === 'is' && val === null) filters.push((row) => row[col] !== null && row[col] !== undefined);
+            else if (operator === 'eq') filters.push((row) => row[col] !== val);
+            return query;
+          },
+          in(col: string, vals: any[]) { filters.push((row) => vals.includes(row[col])); return query; },
+          order(col: string, opts?: { ascending?: boolean }) { orderBy = col; ascending = opts?.ascending !== false; return query; },
+          limit(n: number) { maxRows = n; return query; },
+          maybeSingle: async () => ({ data: null, error: null }),
+          then(resolve: any) {
+            let data = rows.filter((row) => filters.every((fn) => fn(row)));
+            const count = data.length;
+            if (orderBy) data = [...data].sort((a, b) => String(a[orderBy!] ?? '').localeCompare(String(b[orderBy!] ?? '')) * (ascending ? 1 : -1));
+            if (maxRows !== null) data = data.slice(0, maxRows);
+            resolve({ data, count, error: null });
+          },
+        };
+        return query;
       }
 
       throw new Error(`Unexpected table query: ${table}`);

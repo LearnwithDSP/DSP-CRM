@@ -479,6 +479,7 @@ export interface WorkflowRule {
   category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
   triggerEvent: string;
   actionSummary: string;
+  definition?: Record<string, any>;
   version: number;
   isActive: boolean;
   executionCount: number;

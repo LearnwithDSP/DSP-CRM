@@ -218,7 +218,7 @@ export async function finalizeVerifiedAdditionalWorkspacePayment(transaction: an
   return finalized.data;
 }
 
-function createVaultServiceRoleClient(
+export function createVaultServiceRoleClient(
   env: Record<string, string | undefined> = process.env
 ): SupabaseClient | null {
   const cfg = resolveSupabaseServerConfig(env);
@@ -1883,6 +1883,144 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // ---------------------------------------------------------------------------
   // AUTOMATIONS
   // ---------------------------------------------------------------------------
+  const validateWorkflowDefinition = (value: any) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 'A workflow definition is required.';
+    const trigger = value.trigger?.event;
+    const allowedTriggers = ['contact.created', 'opportunity.stage_changed', 'form.submitted', 'task.overdue'];
+    if (!allowedTriggers.includes(trigger)) return 'Choose a supported workflow trigger.';
+    if (!Array.isArray(value.steps) || value.steps.length < 1 || value.steps.length > 30) return 'A workflow must contain between 1 and 30 steps.';
+    const allowedActions = ['create_task', 'assign_lead', 'add_tag', 'notify_team', 'send_email', 'send_whatsapp'];
+    for (const step of value.steps) {
+      if (!step || typeof step !== 'object' || !['action', 'condition', 'delay'].includes(step.type)) return 'A workflow contains an unsupported step.';
+      if (step.type === 'action') {
+        if (!allowedActions.includes(step.action)) return 'A workflow contains an unsupported action.';
+        const requiredKey: Record<string, string> = { create_task: 'title', assign_lead: 'assignee', add_tag: 'tag', notify_team: 'message', send_email: 'message', send_whatsapp: 'message' };
+        const requiredValue = step.config?.[requiredKey[step.action]];
+        if (typeof requiredValue !== 'string' || !requiredValue.trim() || requiredValue.length > 4000) return 'Complete each action setting (maximum 4,000 characters).';
+      }
+      if (step.type === 'condition') {
+        if (typeof step.config?.field !== 'string' || !step.config.field.trim() || typeof step.config?.value !== 'string' || !step.config.value.trim()) return 'Complete each condition field and value.';
+        if (!['equals', 'not_equals', 'contains'].includes(step.config.operator)) return 'A condition uses an unsupported operator.';
+      }
+      if (step.type === 'delay') {
+        const minutes = Number(step.config?.minutes);
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080) return 'Delay must be between 1 and 10,080 minutes.';
+      }
+    }
+    return null;
+  };
+
+  app.post('/api/workflows', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!isUuid(orgId) || orgId === 'all') return res.status(400).json({ error: 'Select a valid workspace before creating a workflow.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'automation.write'))) return;
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      if (!name || name.length > 120) return res.status(400).json({ error: 'Workflow name is required and must be 120 characters or fewer.' });
+      const definition = req.body?.definition;
+      const validationError = validateWorkflowDefinition(definition);
+      if (validationError) return res.status(400).json({ error: validationError });
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'workflows', 1);
+      if (!gate.allowed) return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+
+      const triggerEvent = definition.trigger.event;
+      const category = ['marketing', 'client_operations', 'finance'].includes(req.body?.category) ? req.body.category : 'lead_management';
+      const { data: created, error } = await db.from('workflows').insert({
+        organization_id: orgId, name, category, trigger_event: triggerEvent,
+        definition: { ...definition, actionSummary: String(definition.actionSummary || name).slice(0, 500) },
+        version: 1, is_active: false, created_by: req.user!.id,
+      }).select('*').single();
+      if (error) return res.status(400).json({ error: error.message });
+      const { error: versionError } = await db.from('workflow_versions').insert({
+        workflow_id: created.id, organization_id: orgId, version: 1,
+        definition: created.definition, created_by: req.user!.id,
+      });
+      if (versionError) {
+        await db.from('workflows').delete().eq('id', created.id).eq('organization_id', orgId);
+        return res.status(500).json({ error: 'Workflow version snapshot could not be saved. No workflow was created.' });
+      }
+      await recordAuditLogDb(db, { organizationId: orgId, actorUserId: req.user!.id, actorName: req.user!.fullName, action: 'WORKFLOW_DRAFT_CREATED', entityType: 'workflows', entityId: created.id, details: name });
+      res.status(201).json({ ...created, status: 'Paused' });
+    } catch (err) { next(err); }
+  });
+
+  app.put('/api/workflows/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const { data: current, error: readError } = await db.from('workflows').select('*').eq('id', req.params.id).maybeSingle();
+      if (readError) return res.status(400).json({ error: readError.message });
+      if (!current) return res.status(404).json({ error: 'Workflow not found.' });
+      if (!(await assertOrgAccess(req, res, current.organization_id, 'automation.write'))) return;
+      if (current.is_active) return res.status(409).json({ error: 'Pause this workflow before editing its definition.' });
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      if (!name || name.length > 120) return res.status(400).json({ error: 'Workflow name is required and must be 120 characters or fewer.' });
+      const definition = req.body?.definition;
+      const validationError = validateWorkflowDefinition(definition);
+      if (validationError) return res.status(400).json({ error: validationError });
+      const nextVersion = Number(current.version || 1) + 1;
+      const { data: updated, error } = await db.from('workflows').update({
+        name, trigger_event: definition.trigger.event,
+        definition: { ...definition, actionSummary: String(definition.actionSummary || name).slice(0, 500) },
+        version: nextVersion, updated_at: new Date().toISOString(),
+      }).eq('id', current.id).eq('version', current.version).select('*').maybeSingle();
+      if (error) return res.status(400).json({ error: error.message });
+      if (!updated) return res.status(409).json({ error: 'This workflow changed in another session. Refresh and try again.' });
+      const { error: versionError } = await db.from('workflow_versions').insert({
+        workflow_id: current.id, organization_id: current.organization_id, version: nextVersion,
+        definition: updated.definition, created_by: req.user!.id,
+      });
+      if (versionError) return res.status(500).json({ error: 'Workflow updated, but its version snapshot failed. Contact support before activating it.' });
+      await recordAuditLogDb(db, { organizationId: current.organization_id, actorUserId: req.user!.id, actorName: req.user!.fullName, action: 'WORKFLOW_DRAFT_UPDATED', entityType: 'workflows', entityId: current.id, details: `${name} (v${nextVersion})` });
+      res.json(updated);
+    } catch (err) { next(err); }
+  });
+
+  app.get('/api/workflows/executions', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const orgId = String(req.headers['x-organization-id'] || '');
+      if (!isUuid(orgId) || orgId === 'all') return res.status(400).json({ error: 'Select one workspace to view execution history.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'automation.read'))) return;
+      const { data, error } = await db.from('workflow_executions')
+        .select('id,workflow_id,workflow_version,status,trigger_event,steps,error_message,created_at,finished_at')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (error) return res.status(400).json({ error: error.message });
+      res.json(data || []);
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/workflows/:id/test', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+      const { data: workflow, error } = await db.from('workflows').select('*').eq('id', req.params.id).maybeSingle();
+      if (error) return res.status(400).json({ error: error.message });
+      if (!workflow) return res.status(404).json({ error: 'Workflow not found.' });
+      if (!(await assertOrgAccess(req, res, workflow.organization_id, 'automation.write'))) return;
+      const validationError = validateWorkflowDefinition(workflow.definition);
+      if (validationError) return res.status(422).json({ error: validationError });
+      const steps = (workflow.definition.steps || []).map((step: any, index: number) => ({
+        index: index + 1, type: step.type, label: String(step.label || step.action || step.type).slice(0, 160),
+        status: 'validated', note: step.type === 'action' ? 'Configuration checked; action was not executed.' : 'Configuration checked; no live operation performed.',
+      }));
+      const { data: run, error: runError } = await db.from('workflow_executions').insert({
+        workflow_id: workflow.id, organization_id: workflow.organization_id,
+        workflow_version: workflow.version, status: 'succeeded',
+        trigger_event: 'manual_validation', trigger_payload: { validation_only: true },
+        steps, started_at: new Date().toISOString(), finished_at: new Date().toISOString(),
+      }).select('id,status,created_at').single();
+      if (runError) return res.status(500).json({ error: 'Could not record workflow validation. ' + runError.message });
+      await recordAuditLogDb(db, { organizationId: workflow.organization_id, actorUserId: req.user!.id, actorName: req.user!.fullName, action: 'WORKFLOW_VALIDATED', entityType: 'workflow_executions', entityId: run.id, details: workflow.name });
+      res.json({ ...run, message: 'Validation passed. This was a dry run: no emails, WhatsApp messages, CRM changes or external actions were performed.' });
+    } catch (err) { next(err); }
+  });
+
   app.post('/api/automations/:id/toggle', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
@@ -1890,19 +2028,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const { data: wf } = await db.from('workflows').select('*').eq('id', req.params.id).maybeSingle();
       if (!wf) return res.status(404).json({ error: 'Workflow not found.' });
-      if (!(await assertOrgAccess(req, res, wf.organization_id))) return;
+      if (!(await assertOrgAccess(req, res, wf.organization_id, 'automation.write'))) return;
 
-      const gate = await checkMutationAllowedAndQuotaLive(
-        db,
-        wf.organization_id,
-        !wf.is_active ? 'workflows' : undefined,
-        !wf.is_active ? 1 : 0
-      );
-      if (!gate.allowed) {
-        return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
+      if (!wf.is_active) {
+        return res.status(409).json({ error: 'This workflow is saved as a draft. Live activation will be enabled after the server-side execution engine is deployed.' });
       }
 
-      const nextActive = !wf.is_active;
+      const nextActive = false;
       const { data: updated, error } = await db
         .from('workflows')
         .update({ is_active: nextActive })
