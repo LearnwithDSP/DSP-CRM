@@ -11,6 +11,8 @@ import { HeroDashboardPreview } from '../../components/marketing/HeroDashboardPr
 interface PublicHomepageProps {
   onLogin: () => void;
   onStartTrial: () => void;
+  isAuthenticated?: boolean;
+  onDashboard?: () => void;
 }
 
 const benefits = [
@@ -38,7 +40,7 @@ const faqs = [
   { q: 'Do I need to be a technical person to use it?', a: 'No specialist technical background is required to get started with the core workspace. You can introduce tools and workflows as your team becomes more familiar with the platform.' },
 ];
 
-export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStartTrial }) => {
+export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStartTrial, isAuthenticated = false, onDashboard }) => {
   const [overviewOpen, setOverviewOpen] = useState(false);
   const scrollToSection = (sectionId: string) => {
     if (sectionId === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -50,7 +52,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
       <section className="relative overflow-hidden bg-gradient-to-br from-[#071b10] via-[#102d1d] to-[#06140c] text-white">
         <div className="pointer-events-none absolute -right-32 -top-40 h-[560px] w-[560px] rounded-full bg-[#16834b]/25 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-48 left-1/4 h-[420px] w-[620px] rounded-full bg-[#a4f53b]/10 blur-3xl" />
-        <HomepageHeader onNavigateSection={scrollToSection} onLogin={onLogin} onStartTrial={onStartTrial} />
+        <HomepageHeader onNavigateSection={scrollToSection} onLogin={onLogin} onStartTrial={onStartTrial} isAuthenticated={isAuthenticated} onDashboard={onDashboard} />
         <div className="relative z-10 mx-auto grid max-w-[1320px] grid-cols-1 items-center gap-12 px-5 pb-20 pt-10 sm:px-8 lg:grid-cols-[0.95fr_1.05fr] lg:pb-24 lg:pt-16">
           <div className="max-w-[610px]">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#4b7959] bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#d7efe0]">
