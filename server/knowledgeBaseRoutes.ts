@@ -149,21 +149,14 @@ export function registerKnowledgeBaseRoutes(app: Express, options: KnowledgeBase
       if (markdown.length < 500) return bad(res, 502, 'Paddy returned an incomplete guide. Please try again.');
       const validGuides = new Map(guideIndex.map(a => [a.slug, a]));
       const links = Array.isArray(d.internalLinks) ? d.internalLinks.filter((x: any) => x && validGuides.has(x.slug) && typeof x.anchorText === 'string' && x.anchorText.trim()).slice(0, 20) : [];
-      // Turn Paddy's verified anchor suggestions into contextual in-body links. Never invent a target slug.
       let linkedMarkdown = markdown;
       const inserted = new Set<string>();
       for (const link of links) {
         const anchor = clean(link.anchorText, 100);
-        const guide = validGuides.get(link.slug);
-        if (!anchor || !guide || inserted.has(link.slug)) continue;
-        const escaped = anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\      const validSlugs = new Set(guideIndex.map(a => a.slug));
-      const links = Array.isArray(d.internalLinks) ? d.internalLinks.filter((x: any) => x && validSlugs.has(x.slug)).slice(0, 20) : [];
-      return res.json({ draft: {
-        title, slug: slugify(title), excerpt: clean(d.excerpt, 500), metaTitle: clean(d.metaTitle, 180),
-        metaDescription: clean(d.metaDescription, 320), contentMarkdown: markdown, internalLinks: links,');
-        const pattern = new RegExp('(?<!\\[)' + escaped + '(?![^\\]]*\\])', 'i');
-        if (pattern.test(linkedMarkdown)) {
-          linkedMarkdown = linkedMarkdown.replace(pattern, '[' + anchor + '](/help/article/' + link.slug + ')');
+        if (!anchor || inserted.has(link.slug)) continue;
+        const position = linkedMarkdown.toLowerCase().indexOf(anchor.toLowerCase());
+        if (position >= 0) {
+          linkedMarkdown = linkedMarkdown.slice(0, position) + '[' + linkedMarkdown.slice(position, position + anchor.length) + '](/help/article/' + link.slug + ')' + linkedMarkdown.slice(position + anchor.length);
           inserted.add(link.slug);
         }
       }
@@ -171,9 +164,6 @@ export function registerKnowledgeBaseRoutes(app: Express, options: KnowledgeBase
       return res.json({ draft: {
         title, slug: slugify(title), excerpt: clean(d.excerpt, 500), metaTitle: clean(d.metaTitle, 180),
         metaDescription: clean(d.metaDescription, 320), contentMarkdown: linkedMarkdown, internalLinks: verifiedLinks,
-        ctaTitle: clean(d.ctaTitle, 180) || 'Ready to put this into practice?',
-        ctaDescription: clean(d.ctaDescription, 600) || 'Tell us what you are trying to achieve and our team will help you find the right next step.',
-        ctaButtonLabel: clean(d.ctaButtonLabel, 60) || 'Talk to our team',
         wordCount: markdown.split(/\s+/).filter(Boolean).length, modelUsed: result.modelUsed
       } });
     } catch (err: any) { return bad(res, Number(err?.status) || 502, err?.message || 'Paddy could not generate this guide.'); }
