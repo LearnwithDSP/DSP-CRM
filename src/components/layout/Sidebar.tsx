@@ -149,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Overview',
       items: [
-        { key: 'dashboard', label: 'Command centre', icon: <LayoutGrid className="w-4 h-4" />, visible: !isPureStaff },
+        { key: 'dashboard', label: 'Command centre', icon: <LayoutGrid className="w-4 h-4" />, visible: canOpen(['reports.read','org.manage','dashboard.read']) },
         {
           key: 'staff_portal',
           label: 'My execution portal',
