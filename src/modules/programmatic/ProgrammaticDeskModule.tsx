@@ -240,6 +240,16 @@ export const ProgrammaticDeskModule: React.FC = () => {
         }
       />
 
+      {deliveringCount === 0 && (
+        <div className="mb-5 flex items-start gap-3 rounded-xl border border-[#eadcb6] bg-[#fffaf0] p-4">
+          <span className="mt-0.5 rounded-lg bg-[#f5e9c9] p-2 text-[#8a6724]"><Radio className="h-4 w-4"/></span>
+          <div>
+            <p className="text-sm font-extrabold text-[#5d471c]">{pendingCount > 0 ? 'Programmatic campaigns are awaiting approval' : 'Programmatic advertising — coming soon'}</p>
+            <p className="mt-1 text-xs leading-5 text-[#786640]">{pendingCount > 0 ? 'Campaigns have been submitted, but none is currently delivering. Delivery begins only after the required human approval and eligible publisher or exchange supply are in place.' : 'The campaign workspace and deterministic OpenRTB preflight tools are available, but there is no live campaign delivery yet. Publisher verification, eligible inventory, healthy supply connections and campaign approval are required before ads can run.'}</p>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
           label="NGN media ceiling / spend"
