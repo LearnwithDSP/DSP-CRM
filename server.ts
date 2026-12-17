@@ -26,6 +26,7 @@ import { registerEmailCampaignPlanRoutes } from './server/emailCampaignPlans.ts'
 import { registerEmailCampaignDispatcher } from './server/emailCampaignDispatcher.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
+import { registerKnowledgeBaseRoutes } from './server/knowledgeBaseRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
 import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import {
@@ -4623,6 +4624,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: paddyServiceDb,
     requireAuth: options.paddy?.requireAuth ?? requireAuth,
     assertOrgAccess: options.paddy?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  registerKnowledgeBaseRoutes(app, {
+    serviceDb: supabaseServer,
+    requireAuth,
+    requirePlatformAdmin,
   });
 
   const contentStudioDb =
