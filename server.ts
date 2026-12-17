@@ -4451,6 +4451,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           workflows: Number(nextLimits.workflows),
           crm_contacts: Number(nextLimits.crmContacts),
           ad_accounts: Number(nextLimits.adAccounts),
+          social_accounts: Number(nextLimits.socialAccounts),
+          goals: Number(nextLimits.goals),
           campaigns: Number(nextLimits.campaigns),
           storage_mb: Number(nextLimits.storageMb),
         },
