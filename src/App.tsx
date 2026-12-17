@@ -63,6 +63,7 @@ const DspSmartShell: React.FC = () => {
     currentSection,
     setCurrentSection,
     hasPermission,
+    isPlatformAdmin,
     toastMessage,
     activeOrganization,
     supabaseRecoveryMode,
@@ -91,7 +92,7 @@ const DspSmartShell: React.FC = () => {
     reports: ['reports.read'], settings: ['org.manage','settings.manage'],
   };
   const sectionAllowed = (section: string) =>
-    section === 'staff_portal' || section === 'upgrade' || Boolean(user?.isPlatformSuperAdmin) ||
+    section === 'staff_portal' || section === 'upgrade' || Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin) ||
     (sectionPermissions[section] || []).some((permission) => hasPermission(permission));
 
 
@@ -152,7 +153,7 @@ const DspSmartShell: React.FC = () => {
     if (user && currentSection !== 'staff_portal' && !sectionAllowed(currentSection)) {
       setCurrentSection('staff_portal');
     }
-  }, [user, currentSection, workspace?.permissions.join('|')]);
+  }, [user, isPlatformAdmin, currentSection, workspace?.permissions.join('|')]);
 
   const navigatePublic = (view: PublicView, targetPath: string) => {
     window.scrollTo({ top: 0 });
