@@ -9,11 +9,5 @@
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
-  ],
-  "crons": [
-    {
-      "path": "/api/internal/content/scheduler/run",
-      "schedule": "* * * * *"
-    }
   ]
 }
