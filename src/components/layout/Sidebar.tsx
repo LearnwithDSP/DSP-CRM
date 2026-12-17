@@ -84,6 +84,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   } = useApp();
 
   const openInboxCount = workspace?.inboxThreads.filter((t) => t.status === 'open').length || 0;
+  const liveProgrammaticCount = (workspace?.programmaticCampaigns || []).filter((c) => c.status === 'delivering').length;
+  const pendingProgrammaticCount = (workspace?.programmaticCampaigns || []).filter((c) => c.status === 'pending_approval').length;
+  const verifiedPublisherCount = (workspace?.publisherProperties || []).filter((p) => p.verificationStatus === 'verified' && p.eligibility === 'eligible').length;
+  const livePlacementCount = (workspace?.publisherPlacements || []).filter((p) => p.status === 'active').length;
+  const healthySupplyCount = (workspace?.supplyPartners || []).filter((p) => p.healthStatus === 'healthy').length;
   const pendingApprovals = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
   const billingSummary = workspace?.billingSummary;
   const showPlatformAdminLink = Boolean(
@@ -143,6 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       label: string;
       icon: React.ReactNode;
       badge?: number;
+      status?: string;
       visible?: boolean;
     }[];
   }[] = [
@@ -190,10 +196,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Programmatic advertising',
       items: [
-        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, visible: canOpen(['programmatic.read','programmatic.write']) && isEntitled('programmatic') },
-        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('publishers')) },
-        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('inventory')) },
-        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('supply')) },
+        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming soon', visible: canOpen(['programmatic.read','programmatic.write']) && isEntitled('programmatic') },
+        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('publishers')) },
+        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('inventory')) },
+        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('supply')) },
       ],
     },
     {
@@ -338,6 +344,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                           {item.icon}
                         </span>
                         <span className="truncate">{item.label}</span>
+                        {item.status && <span className="ml-auto shrink-0 rounded-full border border-[#d3b76b]/30 bg-[#8b6a25]/20 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#f2d58b]">{item.status}</span>}
                         {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
                         {item.badge !== undefined && (
                           <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[10px] font-extrabold tabular-nums">
