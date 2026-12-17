@@ -5,12 +5,16 @@ interface HomepageHeaderProps {
   onNavigateSection: (sectionId: string) => void;
   onLogin: () => void;
   onStartTrial: () => void;
+  isAuthenticated?: boolean;
+  onDashboard?: () => void;
 }
 
 export const HomepageHeader: React.FC<HomepageHeaderProps> = ({
   onNavigateSection,
   onLogin,
   onStartTrial,
+  isAuthenticated = false,
+  onDashboard,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<'solutions' | 'resources' | null>(null);
@@ -167,6 +171,12 @@ export const HomepageHeader: React.FC<HomepageHeaderProps> = ({
 
         {/* Right Auth & Primary CTA */}
         <div className="hidden lg:flex items-center gap-5 shrink-0">
+          {isAuthenticated ? (
+            <button type="button" onClick={onDashboard} aria-label="Return to dashboard" title="Return to dashboard" className="inline-flex items-center gap-2 rounded-full border border-[#31533b] bg-[#10251a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1a3a27]">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#a4f53b] text-[#06160a]"><span className="text-xs font-black">D</span></span>
+              Dashboard
+            </button>
+          ) : <>
           <button
             type="button"
             onClick={onLogin}
@@ -181,6 +191,7 @@ export const HomepageHeader: React.FC<HomepageHeaderProps> = ({
           >
             Start Free Trial
           </button>
+          </>}
         </div>
 
         {/* Mobile Menu Trigger */}
@@ -215,6 +226,9 @@ export const HomepageHeader: React.FC<HomepageHeaderProps> = ({
             </button>
           ))}
           <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
+            {isAuthenticated ? (
+              <button type="button" onClick={() => { setMobileOpen(false); onDashboard?.(); }} className="w-full rounded-lg bg-[#a4f53b] px-4 py-3 text-left text-sm font-bold text-[#06160a]">Return to dashboard</button>
+            ) : null}
             <button
               type="button"
               onClick={() => {
