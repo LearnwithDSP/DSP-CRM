@@ -2233,13 +2233,13 @@ STRICT RULES:
         .maybeSingle();
 
       if (!existing) return res.status(404).json({ error: 'Content post not found in active workspace.' });
-      const pubCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'publish', existing.project_id || null);
-      if (pubCap.enforced && !pubCap.allowed) return res.status(403).json({ error: 'Your Content Studio assignment does not allow publishing this project.' });
       if (!['approved', 'scheduled', 'manual_required', 'failed'].includes(existing.status)) {
         return res.status(422).json({
           error: 'Approve this post before scheduling it on the publishing calendar.',
         });
       }
+      const pubCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'publish', existing.project_id || null);
+      if (pubCap.enforced && !pubCap.allowed) return res.status(403).json({ error: 'Your Content Studio assignment does not allow publishing this project.' });
 
       const body = req.body || {};
       const scheduledDate = String(body.scheduledDate || existing.target_date || '').trim();
