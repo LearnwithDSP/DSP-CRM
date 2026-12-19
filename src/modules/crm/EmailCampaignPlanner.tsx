@@ -5,12 +5,12 @@ import {useApp} from '../../contexts/AppContext';
 type Campaign={id:string;name:string;subject:string;status:string;approval_status:string;next_run_at:string|null;timezone:string;recurrence_enabled:boolean;recurrence_days:number[];delivery_times:string[];sent_count:number;failed_count:number;send_immediately?:boolean};
 const weekdays=[{value:1,label:'Mon'},{value:2,label:'Tue'},{value:3,label:'Wed'},{value:4,label:'Thu'},{value:5,label:'Fri'},{value:6,label:'Sat'},{value:7,label:'Sun'}];
 
-export const EmailCampaignPlanner:React.FC<{contactIds:string[];audienceLabel:string}>=({contactIds:audienceContactIds,audienceLabel})=>{
+export const EmailCampaignPlanner:React.FC<{contactIds:string[];audienceLabel:string;initialDraft?:{name:string;subject:string;htmlContent:string};sourceTopicId?:string}>=({contactIds:audienceContactIds,audienceLabel,initialDraft,sourceTopicId})=>{
  const {activeOrgId,hasPermission,showToast}=useApp();
  const editor=useRef<HTMLDivElement>(null);
- const [name,setName]=useState('Email campaign');
- const [subject,setSubject]=useState('');
- const [html,setHtml]=useState('');
+ const [name,setName]=useState(initialDraft?.name||'Email campaign');
+ const [subject,setSubject]=useState(initialDraft?.subject||'');
+ const [html,setHtml]=useState(initialDraft?.htmlContent||'');
  const [imageUrl,setImageUrl]=useState('');
  const [segment,setSegment]=useState('All contacts');
  const [recurring,setRecurring]=useState(true);
@@ -27,6 +27,7 @@ export const EmailCampaignPlanner:React.FC<{contactIds:string[];audienceLabel:st
 
  const load=async()=>{if(!activeOrgId||activeOrgId==='all')return;setLoading(true);try{const [result,resend]=await Promise.all([apiRequest<{campaigns:Campaign[]}>('/api/email/campaign-plans',{headers:{'X-Organization-Id':activeOrgId}}),apiRequest<{connected:boolean}>('/api/email/resend-connection')]);setCampaigns(result.campaigns||[]);setResendConnected(Boolean(resend.connected));}catch(e:any){setError(e?.message||'Unable to load email calendar.');}finally{setLoading(false);}};
  useEffect(()=>{void load();},[activeOrgId]);
+ useEffect(()=>{if(initialDraft){setName(initialDraft.name);setSubject(initialDraft.subject);setHtml(initialDraft.htmlContent);if(editor.current)editor.current.innerHTML=initialDraft.htmlContent;}},[initialDraft?.name,initialDraft?.subject,initialDraft?.htmlContent]);
  const command=(cmd:string,value?:string)=>{editor.current?.focus();document.execCommand(cmd,false,value);if(editor.current)setHtml(editor.current.innerHTML);};
  const addImage=()=>{const url=imageUrl.trim();if(!/^https:\/\//i.test(url)){setError('Use a secure HTTPS image URL.');return;}command('insertImage',url);setImageUrl('');};
  const toggleDay=(day:number)=>setDays(old=>old.includes(day)?old.filter(x=>x!==day):[...old,day].sort((a,b)=>a-b));
@@ -38,7 +39,7 @@ export const EmailCampaignPlanner:React.FC<{contactIds:string[];audienceLabel:st
  if(!sendImmediately&&recurring&&(!days.length||!times.length)){setError('Select at least one weekday and delivery time.');return;}
  if(!sendImmediately&&!recurring&&!scheduledAt){setError('Choose a send date and time.');return;}
  setSaving(true);setError('');
- try{const result=await apiRequest<{campaign:Campaign;dispatchEnabled:boolean}>('/api/email/campaign-plans',{method:'POST',headers:{'X-Organization-Id':activeOrgId},body:JSON.stringify({name,subject,htmlContent:body,audienceSegment:segment,contactIds:ids,recurrenceEnabled:sendImmediately?false:recurring,sendNow:sendImmediately,recurrenceDays:days,deliveryTimes:times,timezone:'Africa/Lagos',scheduledAt:sendImmediately||recurring?null:new Date(scheduledAt).toISOString()})});
+ try{const result=await apiRequest<{campaign:Campaign;dispatchEnabled:boolean}>('/api/email/campaign-plans',{method:'POST',headers:{'X-Organization-Id':activeOrgId},body:JSON.stringify({name,subject,htmlContent:body,audienceSegment:segment,contactIds:ids,sourceTopicId:sourceTopicId||null,recurrenceEnabled:sendImmediately?false:recurring,sendNow:sendImmediately,recurrenceDays:days,deliveryTimes:times,timezone:'Africa/Lagos',scheduledAt:sendImmediately||recurring?null:new Date(scheduledAt).toISOString()})});
  setCampaigns(old=>[result.campaign,...old]);setSubject('');setHtml('');if(editor.current)editor.current.innerHTML='';showToast(sendImmediately?'Saved as pending approval. Once approved, it is queued for immediate dispatch.':'Campaign saved for approval and scheduling.');
  }catch(e:any){setError(e?.message||'Campaign could not be saved.');}finally{setSaving(false);}
  };
