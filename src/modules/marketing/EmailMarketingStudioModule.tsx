@@ -17,15 +17,15 @@ const datePlus=(n:number)=>{const d=new Date();d.setDate(d.getDate()+n);return d
 
 const htmlToText=(html:string)=>{const el=document.createElement('div');el.innerHTML=html;return (el.innerText||el.textContent||'').trim();};
 const escapeHtml=(value:string)=>value.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]||c));
-const plainEmailHtml=(value:string)=>'<div>'+value.split(/\\n\\s*\\n/).map(p=>'<p>'+escapeHtml(p).replace(/\\n/g,'<br>')+'</p>').join('')+'</div>';
+const plainEmailHtml=(value:string)=>'<div>'+value.split(/\n\s*\n/).map(p=>'<p>'+escapeHtml(p).replace(/\n/g,'<br>')+'</p>').join('')+'</div>';
 const RichEmailEditor:React.FC<{value:string;fallbackText:string;onChange:(html:string,text:string)=>void}>=({value,fallbackText,onChange})=>{
  const editor=React.useRef<HTMLDivElement>(null);
  const [imageUrl,setImageUrl]=useState('');
  const [linkUrl,setLinkUrl]=useState('');
  useEffect(()=>{if(editor.current&&editor.current.innerHTML!==(value||plainEmailHtml(fallbackText)))editor.current.innerHTML=value||plainEmailHtml(fallbackText);},[value,fallbackText]);
  const command=(name:string,arg?:string)=>{editor.current?.focus();document.execCommand(name,false,arg);if(editor.current)onChange(editor.current.innerHTML,htmlToText(editor.current.innerHTML));};
- const insertImage=()=>{const url=imageUrl.trim();if(!/^https:\\/\\//i.test(url)){return;}command('insertImage',url);setImageUrl('');};
- const insertLink=()=>{const url=linkUrl.trim();if(!/^https:\\/\\//i.test(url)){return;}command('createLink',url);setLinkUrl('');};
+ const insertImage=()=>{const url=imageUrl.trim();if(!/^https:\/\//i.test(url)){return;}command('insertImage',url);setImageUrl('');};
+ const insertLink=()=>{const url=linkUrl.trim();if(!/^https:\/\//i.test(url)){return;}command('createLink',url);setLinkUrl('');};
  return <div className="rounded-xl border border-[#dfe7e1] overflow-hidden">
   <div className="flex flex-wrap items-center gap-1 bg-[#f7faf8] border-b p-2">
    <button type="button" title="Bold" onClick={()=>command('bold')} className="p-2 rounded hover:bg-white"><Bold size={15}/></button>
