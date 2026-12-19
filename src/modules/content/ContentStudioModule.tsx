@@ -278,6 +278,8 @@ export const ContentStudioModule: React.FC = () => {
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [generatingAiCreative, setGeneratingAiCreative] = useState(false);
   const [aiCreativePrompt, setAiCreativePrompt] = useState('');
+  const [carouselSlideCount, setCarouselSlideCount] = useState(3);
+  const [carouselSlidePrompts, setCarouselSlidePrompts] = useState<string[]>(Array(3).fill(''));
   const [aiCreativeRatio, setAiCreativeRatio] = useState<'1:1' | '4:5' | '9:16' | '1.91:1'>('1:1');
   const [aiCreativeQuality, setAiCreativeQuality] = useState<'standard' | 'pro'>('standard');
   const [draftingCopy, setDraftingCopy] = useState(false);
@@ -372,6 +374,8 @@ export const ContentStudioModule: React.FC = () => {
     setEditStatus('awaiting_approval');
     setEditMediaAssetId(null);
     setEditMediaAssetIds([]);
+    setCarouselSlideCount(3);
+    setCarouselSlidePrompts(Array(3).fill(''));
     setEditMediaMimeType(null);
     setEditMediaFileName(null);
     setEditCreativeSource('none');
@@ -407,6 +411,8 @@ export const ContentStudioModule: React.FC = () => {
     setEditStatus(post.status);
     setEditMediaAssetId(post.mediaAssetId || null);
     setEditMediaAssetIds(post.mediaAssetIds?.length ? [...post.mediaAssetIds] : (post.mediaAssetId ? [post.mediaAssetId] : []));
+    setCarouselSlideCount(Math.max(2, Math.min(10, post.mediaAssetIds?.length || 3)));
+    setCarouselSlidePrompts(Array(Math.max(2, Math.min(10, post.mediaAssetIds?.length || 3))).fill(''));
     setEditMediaMimeType(post.mediaMimeType || null);
     setEditMediaFileName(post.mediaFileName || null);
     setEditCreativeSource(post.creativeSource || 'none');
@@ -2177,7 +2183,43 @@ export const ContentStudioModule: React.FC = () => {
               </div>
             )}
 
-            {canWrite && editStatus !== 'published' && (
+            {canWrite && editStatus !== 'published' && editFormat === 'carousel' && (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-[#dfe7e1] bg-white p-3">
+                  <label className="block text-xs font-bold text-[#15221b]">How many graphics?</label>
+                  <select value={carouselSlideCount} onChange={(e) => { const n = Number(e.target.value); setCarouselSlideCount(n); setCarouselSlidePrompts((p) => Array.from({length:n},(_,i)=>p[i]||'')); setEditMediaAssetIds((p)=>p.slice(0,n)); }} className="mt-2 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-sm font-semibold">
+                    {[2,3,4,5,6,7,8,9,10].map((n)=><option key={n} value={n}>{n} graphics</option>)}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={()=>setCreativeChoice('ai')} className={`rounded-lg border px-3 py-2 text-xs font-bold ${creativeChoice==='ai'?'border-[#16834b] bg-[#effaf2] text-[#145c36]':'border-[#dfe7e1] bg-white text-[#52635a]'}`}>Create with Paddy AI</button>
+                  <button type="button" onClick={()=>setCreativeChoice('upload')} className={`rounded-lg border px-3 py-2 text-xs font-bold ${creativeChoice==='upload'?'border-[#16834b] bg-[#effaf2] text-[#145c36]':'border-[#dfe7e1] bg-white text-[#52635a]'}`}>Upload my graphics</button>
+                </div>
+                <div className="space-y-2">
+                  {Array.from({length:carouselSlideCount},(_,i)=>{
+                    const asset=libraryAssets.find(a=>a.id===editMediaAssetIds[i]);
+                    return <div key={i} className="grid grid-cols-1 sm:grid-cols-[88px_1fr] gap-3 rounded-xl border border-[#e1e9e3] bg-white p-3">
+                      <div className="flex h-22 min-h-[88px] items-center justify-center overflow-hidden rounded-lg border border-dashed border-[#cfd9d2] bg-[#f7faf8]">
+                        {asset?<ContentMediaPreview orgId={effectiveOrgId} assetId={asset.id} mimeType={asset.mimeType} fileName={asset.fileName} alt={asset.title} className="h-full w-full object-cover"/>:<span className="px-2 text-center text-[10px] text-[#718078]">Slide {i+1} preview</span>}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="mb-2 flex justify-between"><b className="text-xs text-[#15221b]">Slide {i+1}</b><span className="text-[10px] text-[#718078]">{asset?'Ready':'Not added yet'}</span></div>
+                        {creativeChoice==='ai'?<textarea rows={2} value={carouselSlidePrompts[i]||''} onChange={e=>setCarouselSlidePrompts(p=>p.map((v,j)=>j===i?e.target.value:v))} placeholder={`Describe graphic ${i+1}…`} className="w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs"/>:<label className="flex cursor-pointer items-center gap-2 rounded-lg border-2 border-dashed border-[#16834b] bg-[#f0faf3] px-3 py-3 text-xs font-extrabold text-[#145c36]"><Upload className="h-4 w-4"/> {asset?'REPLACE FILE':'CHOOSE FILE'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploadingMedia} onChange={handleFileUpload} className="sr-only"/></label>}
+                        {asset&&<p className="mt-1 truncate text-[10px] text-[#718078]">{asset.title}</p>}
+                      </div>
+                    </div>;
+                  })}
+                </div>
+                {creativeChoice==='ai'&&<button type="button" disabled={generatingAiCreative} onClick={async()=>{
+                  if(!effectiveOrgId)return; setGeneratingAiCreative(true);setModalError(null);
+                  try{const postId=await ensureSavedPostId();if(!postId)return;const ids:string[]=[];
+                    for(let i=0;i<carouselSlideCount;i++){const out=await apiRequest<{asset:BrandCreativeAsset;post:ContentPost;modelUsed:string}>(`/api/content/posts/${postId}/generate-creative`,{method:'POST',headers:{'X-Organization-Id':effectiveOrgId},body:JSON.stringify({prompt:carouselSlidePrompts[i]||`Create slide ${i+1} of ${carouselSlideCount} in a consistent branded carousel.`,aspectRatio:aiCreativeRatio,qualityMode:aiCreativeQuality})});ids.push(out.asset.id);setLibraryAssets(p=>[out.asset,...p.filter(a=>a.id!==out.asset.id)]);}
+                    await apiRequest(`/api/content/posts/${postId}`,{method:'PATCH',headers:{'X-Organization-Id':effectiveOrgId},body:JSON.stringify({mediaAssetIds:ids,mediaAssetId:ids[0],creativeSource:'ai_generated'})});setEditMediaAssetIds(ids);setEditMediaAssetId(ids[0]);setEditCreativeSource('ai_generated');showToast(`Created ${ids.length} carousel graphics.`);
+                  }catch(err:any){setModalError(err?.message||'Carousel generation failed.');}finally{setGeneratingAiCreative(false);}
+                }} className="w-full rounded-lg bg-[#16834b] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{generatingAiCreative?'Creating graphics…':`Generate ${carouselSlideCount} graphics`}</button>}
+              </div>
+            )}
+            {canWrite && editStatus !== 'published' && editFormat !== 'carousel' && (
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
