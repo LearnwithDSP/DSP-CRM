@@ -204,35 +204,25 @@ export async function getActiveStaffAssignmentsForUser(
   if (!UUID_REGEX.test(orgId) || !UUID_REGEX.test(authUserId)) {
     return { staffProfile: null, assignments: [] };
   }
-  try {
-    const { data: staffProfile, error: spErr } = await db
-      .from('staff_profiles')
-      .select('*')
-      .eq('organization_id', orgId)
-      .eq('auth_user_id', authUserId)
-      .maybeSingle();
-
-    if (spErr || !staffProfile) return { staffProfile: null, assignments: [] };
-    if (staffProfile.employment_status === 'deactivated' || staffProfile.employment_status === 'suspended') {
-      return { staffProfile, assignments: [] };
-    }
-
-    const { data: rows, error: aErr } = await db
-      .from('staff_workspace_assignments')
-      .select('*')
-      .eq('organization_id', orgId)
-      .eq('staff_id', staffProfile.id)
-      .eq('status', 'active');
-
-    if (aErr) {
-      // Table not migrated yet — degrade gracefully without crashing existing workspace flows
-      return { staffProfile, assignments: [] };
-    }
-    const active = (rows || []).filter((r: any) => isAssignmentCurrentlyActive(r));
-    return { staffProfile, assignments: active };
-  } catch {
-    return { staffProfile: null, assignments: [] };
+  const { data: staffProfile, error: spErr } = await db
+    .from('staff_profiles')
+    .select('*')
+    .eq('organization_id', orgId)
+    .eq('auth_user_id', authUserId)
+    .maybeSingle();
+  if (spErr) throw new Error('Unable to verify staff profile.');
+  if (!staffProfile) return { staffProfile: null, assignments: [] };
+  if (staffProfile.employment_status === 'deactivated' || staffProfile.employment_status === 'suspended') {
+    return { staffProfile, assignments: [] };
   }
+  const { data: rows, error: aErr } = await db
+    .from('staff_workspace_assignments')
+    .select('*')
+    .eq('organization_id', orgId)
+    .eq('staff_id', staffProfile.id)
+    .eq('status', 'active');
+  if (aErr) throw new Error('Unable to verify workspace assignments.');
+  return { staffProfile, assignments: (rows || []).filter((r: any) => isAssignmentCurrentlyActive(r)) };
 }
 
 export async function userHasStaffModuleCapability(
@@ -240,59 +230,54 @@ export async function userHasStaffModuleCapability(
   orgId: string,
   authUserId: string,
   moduleKey: StaffModuleKey,
-  capability: StaffCapability
+  capability: StaffCapability,
+  projectId?: string | null
 ): Promise<{ enforced: boolean; allowed: boolean; assignment?: any }> {
   try {
-    const { data: mem } = await db
+    if (!UUID_REGEX.test(orgId) || !UUID_REGEX.test(authUserId)) {
+      return { enforced: true, allowed: false };
+    }
+    const { data: mem, error: memErr } = await db
       .from('organization_members')
       .select('role_id, organization_roles(role_key)')
       .eq('organization_id', orgId)
       .eq('user_id', authUserId)
       .eq('membership_status', 'active')
       .maybeSingle();
+    if (memErr) return { enforced: true, allowed: false };
 
     const roleKey = String((mem as any)?.organization_roles?.role_key || '');
     const privilegedRoles = new Set([
-      'org_owner',
-      'org_admin',
-      'client_owner',
-      'client_admin',
-      'agency_owner',
-      'agency_admin',
-      'agency_account_manager',
-      'client_content_manager',
-      'agency_content_manager',
-      'client_marketing_manager',
-      'agency_marketing_manager',
+      'org_owner', 'org_admin', 'client_owner', 'client_admin',
+      'agency_owner', 'agency_admin', 'agency_account_manager',
+      'client_content_manager', 'agency_content_manager',
+      'client_marketing_manager', 'agency_marketing_manager',
     ]);
-    if (roleKey && privilegedRoles.has(roleKey)) {
-      return { enforced: false, allowed: true };
-    }
+    if (roleKey && privilegedRoles.has(roleKey)) return { enforced: false, allowed: true };
 
     const { staffProfile, assignments } = await getActiveStaffAssignmentsForUser(db, orgId, authUserId);
-    if (!staffProfile) return { enforced: false, allowed: true };
-    if (staffProfile.employment_status === 'deactivated' || staffProfile.employment_status === 'suspended') {
+    if (!staffProfile) {
+      // Missing staff profiles are not an implicit grant for execution-role users.
       return { enforced: true, allowed: false };
     }
-
-    // Only enforce granular assignment capability checks for execution-role staff (client_staff / org_staff)
+    if (staffProfile.employment_status !== 'active') return { enforced: true, allowed: false };
     if (roleKey !== 'client_staff' && roleKey !== 'org_staff') {
-      return { enforced: false, allowed: true };
-    }
-
-    const matching = assignments.filter((a: any) => a.module_key === moduleKey && isAssignmentCurrentlyActive(a));
-    if (matching.length === 0) {
       return { enforced: true, allowed: false };
     }
 
+    const matching = assignments.filter((a: any) =>
+      a.module_key === moduleKey &&
+      (a.project_id == null || (projectId != null && a.project_id === projectId)) &&
+      isAssignmentCurrentlyActive(a)
+    );
     const allowedRow = matching.find((a: any) => {
       const caps = Array.isArray(a.capabilities) ? a.capabilities : [];
-      if (caps.includes('manage')) return true;
-      return caps.includes(capability);
+      return caps.includes('manage') || caps.includes(capability);
     });
     return { enforced: true, allowed: Boolean(allowedRow), assignment: allowedRow || matching[0] };
   } catch {
-    return { enforced: false, allowed: true };
+    // Authorization must fail closed on every database or runtime error.
+    return { enforced: true, allowed: false };
   }
 }
 
