@@ -1453,10 +1453,16 @@ STRICT RULES:
         return res.status(400).json({ error: 'Workspace context mismatch.' });
       }
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
-      const createCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'create');
-      if (createCap.enforced && !createCap.allowed) {
-        return res.status(403).json({ error: 'Your Content Studio assignment does not allow creating posts.' });
+      const body = req.body || {};
+      const requestedProjectId = typeof body.projectId === 'string' && UUID_REGEX.test(body.projectId) ? body.projectId : null;
+      if (body.projectId && !requestedProjectId) return res.status(400).json({ error: 'Invalid project ID.' });
+      if (requestedProjectId) {
+        const { data: project, error: projectError } = await db.from('dsp_projects').select('id')
+          .eq('id', requestedProjectId).eq('organization_id', orgId).maybeSingle();
+        if (projectError || !project) return res.status(404).json({ error: 'Project not found in active workspace.' });
       }
+      const createCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'create', requestedProjectId);
+      if (createCap.enforced && !createCap.allowed) return res.status(403).json({ error: 'Your Content Studio assignment does not allow creating posts in this project.' });
 
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId);
       if (!gate.allowed) {
@@ -1467,7 +1473,6 @@ STRICT RULES:
         });
       }
 
-      const body = req.body || {};
       const title = String(body.title || '').trim();
       const platform = body.platform as ContentPost['platform'];
       const format = (body.format || 'static') as ContentPost['format'];
@@ -1521,6 +1526,7 @@ STRICT RULES:
         .from('content_posts')
         .insert({
           organization_id: orgId,
+          project_id: requestedProjectId,
           content_plan_id:
             typeof body.contentPlanId === 'string' && UUID_REGEX.test(body.contentPlanId)
               ? body.contentPlanId
@@ -1583,11 +1589,6 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
-      const editCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'edit');
-      if (editCap.enforced && !editCap.allowed) {
-        return res.status(403).json({ error: 'Your Content Studio assignment does not allow editing posts.' });
-      }
-
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
 
@@ -1599,6 +1600,8 @@ STRICT RULES:
         .maybeSingle();
 
       if (!existing) return res.status(404).json({ error: 'Content post not found in active workspace.' });
+      const editCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'edit', existing.project_id || null);
+      if (editCap.enforced && !editCap.allowed) return res.status(403).json({ error: 'Your Content Studio assignment does not allow editing this project.' });
       if (existing.status === 'published') {
         return res.status(409).json({ error: 'Already published posts cannot be modified.' });
       }
@@ -1748,11 +1751,6 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
-      const approveCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'approve');
-      if (approveCap.enforced && !approveCap.allowed) {
-        return res.status(403).json({ error: 'Only managers or approvers can approve content posts.' });
-      }
-
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
 
@@ -1763,6 +1761,8 @@ STRICT RULES:
         .eq('organization_id', orgId)
         .maybeSingle();
       if (!existing) return res.status(404).json({ error: 'Content post not found in active workspace.' });
+      const approveCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'approve', existing.project_id || null);
+      if (approveCap.enforced && !approveCap.allowed) return res.status(403).json({ error: 'Your Content Studio assignment does not allow approving this project.' });
       if (existing.status === 'published') {
         return res.status(409).json({ error: 'Post is already published.' });
       }
@@ -1866,21 +1866,18 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
-      const deleteCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'delete');
-      if (deleteCap.enforced && !deleteCap.allowed) {
-        return res.status(403).json({ error: 'Your Content Studio assignment does not allow deleting posts.' });
-      }
-
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
 
       const { data: existing } = await db
         .from('content_posts')
-        .select('id, title, media_asset_id')
+        .select('id, title, media_asset_id, project_id')
         .eq('id', postId)
         .eq('organization_id', orgId)
         .maybeSingle();
       if (!existing) return res.status(404).json({ error: 'Content post not found.' });
+      const deleteCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'delete', existing.project_id || null);
+      if (deleteCap.enforced && !deleteCap.allowed) return res.status(403).json({ error: 'Your Content Studio assignment does not allow deleting this project.' });
 
       const { error: delErr } = await db
         .from('content_posts')
