@@ -2214,11 +2214,6 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
-      const pubCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'publish');
-      if (pubCap.enforced && !pubCap.allowed) {
-        return res.status(403).json({ error: 'Your Content Studio assignment does not allow scheduling or publishing posts.' });
-      }
-
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
 
@@ -2230,6 +2225,8 @@ STRICT RULES:
         .maybeSingle();
 
       if (!existing) return res.status(404).json({ error: 'Content post not found in active workspace.' });
+      const pubCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'publish', existing.project_id || null);
+      if (pubCap.enforced && !pubCap.allowed) return res.status(403).json({ error: 'Your Content Studio assignment does not allow publishing this project.' });
       if (!['approved', 'scheduled', 'manual_required', 'failed'].includes(existing.status)) {
         return res.status(422).json({
           error: 'Approve this post before scheduling it on the publishing calendar.',
