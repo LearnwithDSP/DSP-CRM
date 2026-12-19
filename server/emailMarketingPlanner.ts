@@ -20,15 +20,15 @@ function plannedDates(start:string,end:string,sendDays:unknown,max=45):string[]{
 const htmlEscape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
 function sanitizeEmailHtml(input:string):string{
  let html=String(input||'').slice(0,60000);
- html=html.replace(/<(script|style|iframe|object|embed|form|input|button)[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi,'');
- html=html.replace(/<(script|style|iframe|object|embed|form|input|button)\\b[^>]*\\/?\s*>/gi,'');
- html=html.replace(/\\s+on[a-z]+\\s*=\\s*("[^"]*"|'[^']*'|[^\\s>]+)/gi,'');
- html=html.replace(/\\s+(href|src)\\s*=\\s*(['"])(.*?)\\2/gi,(match,attr,quote,url)=>{
-  const safe=/^https:\\/\\//i.test(url.trim())||(/^mailto:/i.test(url.trim())&&String(attr).toLowerCase()==='href');
+ html=html.replace(/<(script|style|iframe|object|embed|form|input|button)[^>]*>[\s\S]*?<\/\1\s*>/gi,'');
+ html=html.replace(/<(script|style|iframe|object|embed|form|input|button)\b[^>]*\/?\s*>/gi,'');
+ html=html.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,'');
+ html=html.replace(/\s+(href|src)\s*=\s*(['"])(.*?)\2/gi,(match,attr,quote,url)=>{
+  const safe=/^https:\/\//i.test(url.trim())||(/^mailto:/i.test(url.trim())&&String(attr).toLowerCase()==='href');
   return safe?' '+String(attr).toLowerCase()+'="'+url.replace(/"/g,'&quot;')+'"':'';
  });
- html=html.replace(/<(?!\\/?(?:div|p|br|h2|h3|strong|b|em|i|u|ul|ol|li|a|img|blockquote|hr)\\b)[^>]*>/gi,'');
- html=html.replace(/\\s+style\\s*=\\s*("[^"]*"|'[^']*')/gi,'');
+ html=html.replace(/<(?!\/?(?:div|p|br|h2|h3|strong|b|em|i|u|ul|ol|li|a|img|blockquote|hr)\b)[^>]*>/gi,'');
+ html=html.replace(/\s+style\s*=\s*("[^"]*"|'[^']*')/gi,'');
  return html;
 }
 function plainToHtml(body:string):string{return '<div style="font-family:Arial,sans-serif;line-height:1.65;color:#202820">'+body.split(/\n\s*\n/).map(p=>'<p>'+htmlEscape(p).replace(/\n/g,'<br>')+'</p>').join('')+'</div>';}
