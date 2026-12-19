@@ -94,6 +94,8 @@ export const IntegrationsModule: React.FC = () => {
   };
 
   const integrations = workspace?.integrations || [];
+  const gmailConnected = integrations.some((item) => item.providerKey === 'google_gmail' && item.status === 'connected');
+  const metaAdsConnected = integrations.some((item) => item.providerKey === 'meta_ads' && item.status === 'connected');
   const scopeName =
     activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Active Workspace';
 
@@ -150,10 +152,10 @@ export const IntegrationsModule: React.FC = () => {
         <button
           type="button"
           onClick={connectGmail}
-          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingGmail}
+          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingGmail || gmailConnected}
           className="shrink-0 rounded-lg bg-[#16834b] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {connectingGmail ? 'Redirecting to Google…' : 'Connect Gmail'}
+          {connectingGmail ? 'Redirecting to Google…' : gmailConnected ? 'Account Connected' : 'Connect Gmail'}
         </button>
       </div>
 
@@ -167,10 +169,10 @@ export const IntegrationsModule: React.FC = () => {
         <button
           type="button"
           onClick={connectMeta}
-          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingMeta}
+          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingMeta || metaAdsConnected}
           className="shrink-0 rounded-lg bg-[#1877f2] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {connectingMeta ? 'Redirecting to Meta…' : 'Connect Meta Ads'}
+          {connectingMeta ? 'Redirecting to Meta…' : metaAdsConnected ? 'Account Connected' : 'Connect Meta Ads'}
         </button>
       </div>
 
