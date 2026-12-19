@@ -4,6 +4,7 @@ import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
+import { WorkspaceTeamsPanel } from './WorkspaceTeamsPanel';
 
 export const TeamApprovalsModule: React.FC = () => {
   const {
@@ -102,6 +103,7 @@ export const TeamApprovalsModule: React.FC = () => {
       />
 
       <InlineQuotaNotice metric="seats" featureName="team seats" />
+      <WorkspaceTeamsPanel />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
