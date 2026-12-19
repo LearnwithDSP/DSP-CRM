@@ -512,17 +512,44 @@ export async function getUserPermissionsForOrgDb(
         if (staffRec && staffRec.employment_status !== 'deactivated' && staffRec.employment_status !== 'suspended') {
           const { data: assignRows, error: assignErr } = await supabase
             .from('staff_workspace_assignments')
-            .select('module_key, access_level, capabilities, status, starts_at, expires_at')
+            .select('module_key, access_level, capabilities, status, starts_at, expires_at, project_id')
             .eq('organization_id', orgId)
             .eq('staff_id', staffRec.id)
             .eq('status', 'active');
           if (!assignErr && Array.isArray(assignRows)) {
-            const activeAssigns = assignRows.filter((row: any) => isAssignmentCurrentlyActive(row));
-            assignedPerms.push(...derivePermissionsFromAssignments(activeAssigns));
+            const activeWorkspaceAssigns = assignRows.filter((row: any) => !row.project_id && isAssignmentCurrentlyActive(row));
+            assignedPerms.push(...derivePermissionsFromAssignments(activeWorkspaceAssigns));
           }
         }
       } catch {
         // Optional table when migration has not yet been applied
+      }
+
+      // Team grants with no project_id are workspace-wide; project-scoped team
+      // grants are checked separately by userHasStaffModuleCapability.
+      try {
+        const { data: teamMemberships, error: teamMembershipError } = await supabase
+          .from('workspace_team_members')
+          .select('team_id')
+          .eq('organization_id', orgId)
+          .eq('user_id', user.id);
+        const teamIds = !teamMembershipError ? (teamMemberships || []).map((row: any) => row.team_id) : [];
+        if (teamIds.length) {
+          const { data: teamAssignments, error: teamAssignmentError } = await supabase
+            .from('workspace_team_access_assignments')
+            .select('module_key, access_level, capabilities, status, starts_at, expires_at, project_id')
+            .eq('organization_id', orgId)
+            .in('team_id', teamIds)
+            .eq('status', 'active')
+            .is('project_id', null);
+          if (!teamAssignmentError && Array.isArray(teamAssignments)) {
+            assignedPerms.push(...derivePermissionsFromAssignments(
+              teamAssignments.filter((row: any) => isAssignmentCurrentlyActive(row))
+            ));
+          }
+        }
+      } catch {
+        // Optional team tables; absence must not grant permissions.
       }
 
       const NEVER_ASSIGN_VIA_PORTAL = new Set([
