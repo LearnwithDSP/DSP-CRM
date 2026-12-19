@@ -690,7 +690,7 @@ async function publishPostToMetaSocial(params: {
         const storageApi = (db as any).storage;
         if (storageApi && typeof storageApi.from === 'function') {
           const { data } = await storageApi.from(PADDY_ASSET_BUCKET).createSignedUrl(slide.asset.storagePath, 600);
-          if (data?.signedUrl && /^https?:\\/\\//i.test(data.signedUrl)) signedUrl = data.signedUrl;
+          if (typeof data?.signedUrl === 'string' && (data.signedUrl.startsWith('https://') || data.signedUrl.startsWith('http://'))) signedUrl = data.signedUrl;
         }
       } catch { signedUrl = null; }
       if (!signedUrl) return { outcome: 'manual_required', detail: `Instagram could not obtain a temporary HTTPS URL for carousel slide ${index + 1}. No carousel was published.` };
