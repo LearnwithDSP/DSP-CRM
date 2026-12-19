@@ -116,12 +116,19 @@ Every sentence must earn its place. Lead with a compelling hook, create a reason
   const db=dbOrFail(res);if(!db)return;
   const id=clean(req.params.id,64);if(!UUID_REGEX.test(id))return res.status(400).json({error:'Invalid email topic.'});
   const action=clean(req.body?.action,30);
-  if(!['approve','request_revision','reject'].includes(action))return res.status(400).json({error:'Unsupported copy review action.'});
+  if(!['save_draft','approve','request_revision','reject'].includes(action))return res.status(400).json({error:'Unsupported copy review action.'});
   const {data:topic,error}=await db.from('email_marketing_topics').select('id,copy_status').eq('id',id).eq('organization_id',orgId).maybeSingle();
   if(error||!topic)return res.status(404).json({error:'Email topic not found.'});
   if(action==='approve'&&topic.copy_status!=='draft')return res.status(409).json({error:'Only a saved draft can be approved.'});
-  const status=action==='approve'?'approved':action==='reject'?'rejected':'revision_requested';
-  const {data:updated,error:updateError}=await db.from('email_marketing_topics').update({copy_status:status,approved_by:action==='approve'?req.user?.id:null,approved_at:action==='approve'?new Date().toISOString():null,updated_at:new Date().toISOString()}).eq('id',id).eq('organization_id',orgId).select('*').single();
+  if(action==='save_draft'&&topic.copy_status==='linked_to_campaign')return res.status(409).json({error:'Copy already linked to a campaign cannot be edited here.'});
+  const status=action==='approve'?'approved':action==='reject'?'rejected':action==='request_revision'?'revision_requested':'draft';
+  const subjectLine=clean(req.body?.subjectLine,180),previewText=clean(req.body?.previewText,250),bodyText=clean(req.body?.bodyText,30000);
+  if(action!=='reject'&&(!subjectLine||!bodyText))return res.status(400).json({error:'Subject line and email body are required.'});
+  const updates:any={copy_status:status,approved_by:action==='approve'?req.user?.id:null,approved_at:action==='approve'?new Date().toISOString():null,updated_at:new Date().toISOString()};
+  if(subjectLine)updates.subject_line=subjectLine;
+  if(previewText)updates.preview_text=previewText;
+  if(bodyText){updates.body_text=bodyText;updates.body_html=plainToHtml(bodyText);}
+  const {data:updated,error:updateError}=await db.from('email_marketing_topics').update(updates).eq('id',id).eq('organization_id',orgId).select('*').single();
   if(updateError||!updated)return res.status(503).json({error:'Email copy review could not be saved.'});
   return res.json({topic:updated});
  });
