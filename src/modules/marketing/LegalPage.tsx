@@ -10,7 +10,7 @@ interface LegalPageProps {
 
 const privacySections = [
   { title: '1. Who we are and scope', body: [
-    'DSP CRM (the “Service”) is a business workspace for managing customer relationships, projects, team activity, marketing operations and supported integrations. This Privacy Policy explains how information is handled when you visit or use the Service.',
+    'DSP CRM (the “Service”) is operated by DSP Academy Ltd, a company registered in Nigeria (“DSP Academy”, “we”, “us” or “our”). The Service is a business workspace for managing customer relationships, projects, team activity, marketing operations and supported integrations. This Privacy Policy explains how information is handled when you visit or use the Service.',
     'The organisation that creates a workspace is responsible for the personal information it adds to that workspace and for ensuring it has an appropriate legal basis and notices for that use. DSP CRM processes that information to provide the Service and its features.'
   ]},
   { title: '2. Information we process', body: [
@@ -66,7 +66,7 @@ const privacySections = [
 
 const termsSections = [
   { title: '1. Agreement and eligibility', body: [
-    'These Terms of Service (“Terms”) govern access to and use of DSP CRM (the “Service”). By creating an account, joining a workspace or using the Service, you agree to these Terms. If you use the Service for an organisation, you confirm that you are authorised to accept these Terms on its behalf.',
+    'These Terms of Service (“Terms”) govern access to and use of DSP CRM (the “Service”), operated by DSP Academy Ltd, a company registered in Nigeria (“DSP Academy”, “we”, “us” or “our”). By creating an account, joining a workspace or using the Service, you agree to these Terms. If you use the Service for an organisation, you confirm that you are authorised to accept these Terms on its behalf.',
     'You must be legally able to enter into a binding agreement to use the Service. The Service is intended for business and professional use.'
   ]},
   { title: '2. Accounts and workspaces', body: [
@@ -124,7 +124,7 @@ const termsSections = [
     'We may update these Terms to reflect changes to the Service, business operations or applicable law. Updated Terms will be posted on this page with a revised effective date. Continued use after the updated Terms take effect constitutes acceptance where permitted by law. If you do not agree, stop using the Service and cancel any applicable subscription.'
   ]},
   { title: '16. Governing law and contact', body: [
-    'These Terms are subject to the laws applicable to the operator of DSP CRM, without limiting any mandatory consumer or data-protection rights that apply to you. Any dispute will be handled by a court with jurisdiction under applicable law.',
+    'These Terms are governed by the laws of the Federal Republic of Nigeria. Subject to any mandatory rights or rules that apply under the law, the courts of competent jurisdiction in Nigeria will have jurisdiction over disputes arising from or relating to these Terms or the Service.',
     'For questions about these Terms, contact the DSP CRM team through the support channel made available in your account or on the Service website.'
   ]}
 ];
