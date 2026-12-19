@@ -1,0 +1,893 @@
+# MASTER IMPLEMENTATION PROMPT: DSP CRM STAFF EXECUTION PORTAL, ACCESS CONTROL & WORKSPACE ASSIGNMENT SYSTEM
+
+## PROJECT CONTEXT
+
+You are working on DSP CRM, an existing production-oriented CRM and business management platform.
+
+Your task is to upgrade and correct the existing Staff Onboarding and Staff Execution Portal.
+
+This is NOT a request to create a separate application, a new CRM, or an isolated staff dashboard.
+
+You must work within the existing DSP CRM codebase, database architecture, authentication system, business logic, integrations, UI components, and established design system.
+
+**The objective is to transform the current staff dashboard into a secure, assignment-driven Staff Execution Portal.**
+
+The main account owner or authorised administrator must be able to assign individual staff members specific responsibilities, daily deliverables, projects, modules, and workspace access.
+
+Each staff member should then see only the tasks, deliverables, projects, tools, and platform resources they have been authorised to use.
+
+For example:
+
+If Staff A is assigned social media management for Project Alpha, the staff member should be able to enter the actual Content Studio workspace belonging to Project Alpha and perform the assigned work using the existing Content Studio functionality.
+
+The staff member should not receive a disconnected or limited imitation of Content Studio.
+
+The real, relevant platform workspace must become accessible inside the Staff Execution Portal, subject to permissions.
+
+---
+
+# PHASE 1: FULL CODEBASE AND DATABASE AUDIT
+
+Before modifying anything, inspect the entire existing implementation relating to:
+
+1. Staff onboarding.
+2. Staff invitations and access links.
+3. Staff registration and authentication.
+4. Staff account activation.
+5. Staff profiles and organisation membership.
+6. Staff roles and permissions.
+7. Staff dashboard and navigation.
+8. Task assignment.
+9. Daily deliverables.
+10. Project management.
+11. Content Studio.
+12. Social media accounts and connected workspaces.
+13. Other existing CRM modules that may be assigned to staff.
+14. Supabase database tables, relationships, triggers, functions and RLS policies.
+15. Existing server-side authorization and API endpoints.
+
+Identify all relevant files, components, routes, hooks, services, database tables, migrations, and access policies.
+
+Understand how the current main account and staff accounts relate to each other.
+
+Do not create duplicate systems where equivalent functionality already exists.
+
+Do not break existing authentication, organisation membership, task management, CRM functionality, or existing administrator workflows.
+
+Prepare a clear implementation plan internally before making changes.
+
+---
+
+# PHASE 2: FIX STAFF ACCESS LINK ERROR
+
+## Current problem
+
+When a staff member opens their staff onboarding link, they sometimes receive:
+
+"Access link unavailable.
+
+This staff access link has already been used."
+
+This is currently preventing the expected onboarding or login experience.
+
+Investigate the actual reason this happens.
+
+Inspect:
+
+- Invitation token generation.
+- Token storage.
+- Token expiration.
+- Token validation.
+- Token consumption.
+- Registration completion.
+- Authentication session creation.
+- Redirect handling.
+- Staff account activation.
+- Existing staff login flow.
+
+## Required behaviour
+
+### A. New staff invitation
+
+When an administrator invites a staff member:
+
+1. Generate a cryptographically secure, unpredictable invitation token.
+2. Store only a secure hash of the token where practical.
+3. Associate it with the correct organisation and staff invitation.
+4. Give it a defined expiration.
+5. Ensure it can only activate the intended staff account.
+6. Ensure it cannot be used by a different organisation or staff member.
+
+### B. First-time invitation activation
+
+When a staff member opens a valid invitation:
+
+1. Validate the token on the server.
+2. Verify that the invitation has not expired or been revoked.
+3. Verify that the invitation is associated with the correct email address.
+4. Allow the staff member to complete the required account activation process.
+5. Create or associate the correct authentication account.
+6. Mark the invitation as consumed only after successful activation.
+7. Establish the correct authenticated session.
+8. Redirect the staff member to their Staff Execution Portal.
+
+Do not consume the invitation prematurely before the activation process succeeds.
+
+### C. Already activated staff
+
+This is especially important.
+
+A staff member who has already activated their account must NOT need to reuse the original invitation link to access their dashboard.
+
+When an activated staff member returns:
+
+- They should use the normal login process.
+- They should authenticate with their existing account.
+- They should be redirected to their Staff Execution Portal.
+- Their account status and organisation membership should be checked.
+- Their existing permissions should be loaded.
+
+The system must distinguish between:
+
+1. An unused valid invitation.
+2. An expired invitation.
+3. A revoked invitation.
+4. An already-consumed invitation.
+5. An already-activated staff account.
+6. An unauthorised user.
+
+A consumed invitation should never be treated as a valid reusable login credential.
+
+However, it must not prevent an already-activated staff member from signing in normally.
+
+### D. Error recovery
+
+Replace the confusing current error experience with appropriate messages and actions.
+
+Examples:
+
+- Invitation expired: Contact your organisation administrator for a new invitation.
+- Invitation revoked: This invitation is no longer active.
+- Invitation already used: Your account may already be activated. Please sign in.
+- Account not activated: Complete your invitation activation.
+- Account suspended: Contact your organisation administrator.
+
+Include a clear Return to Sign In action.
+
+Where appropriate, provide a secure request-for-new-invitation flow.
+
+Do not expose whether unrelated email addresses or accounts exist.
+
+---
+
+# PHASE 3: BUILD A PROPER STAFF EXECUTION DASHBOARD
+
+The current staff dashboard must become an execution-focused environment.
+
+It should not resemble the full administrator dashboard.
+
+It must be clean, professional, modern, mobile-responsive, and consistent with the existing DSP CRM design system.
+
+## Staff dashboard navigation
+
+The default staff navigation should contain only the following:
+
+### 1. My Overview
+
+A personalised summary containing:
+
+- Today's assigned tasks.
+- Today's deliverables.
+- Pending work.
+- Completed work.
+- Overdue tasks.
+- Upcoming deadlines.
+- Recent instructions from the administrator.
+- Assigned projects.
+- Workspace shortcuts for authorised modules.
+
+### 2. My Tasks
+
+Show only tasks assigned to the authenticated staff member.
+
+Each task should display:
+
+- Task title.
+- Description.
+- Assigned project.
+- Priority.
+- Start date.
+- Due date.
+- Expected outcome.
+- Current status.
+- Related deliverable.
+- Related workspace, where applicable.
+- Supporting files or instructions.
+
+Allow the staff member to:
+
+- Open assigned tasks.
+- View instructions.
+- Update permitted task statuses.
+- Submit work.
+- Upload evidence.
+- Add comments or progress updates.
+- Mark work as ready for review.
+
+Do not allow staff to modify assignments, deadlines, priorities, or ownership unless explicitly authorised.
+
+### 3. Daily Deliverables
+
+Create a dedicated area showing the staff member's expected daily outputs.
+
+Each deliverable should include:
+
+- Deliverable name.
+- Description.
+- Project.
+- Expected quantity or output.
+- Deadline.
+- Required completion criteria.
+- Assigned module or workspace.
+- Submission requirements.
+- Review status.
+
+Example:
+
+Staff A:
+- Create 3 social media graphics.
+- Prepare 2 Instagram captions.
+- Schedule 2 approved posts.
+- Submit content for review.
+
+The system must make it easy for staff to complete these deliverables from their assigned workspaces.
+
+Show clear progress indicators and completion status.
+
+### 4. My Assigned Workspaces
+
+This is one of the most important requirements.
+
+Create a dynamic workspace navigation area.
+
+Only modules explicitly assigned to the staff member should appear.
+
+Examples of assignable modules include:
+
+- Content Studio.
+- Social Media Management.
+- Social Media Calendar.
+- Campaign Management.
+- CRM Contacts.
+- Lead Management.
+- Email Marketing.
+- WhatsApp Management.
+- Task Management.
+- Project Management.
+- Reports and Analytics.
+- Other existing DSP CRM modules.
+
+These are examples, not permission to create duplicate modules.
+
+Use the actual modules and capabilities available in the existing codebase.
+
+When an administrator grants access to a module, the relevant workspace should automatically become available in the staff dashboard.
+
+When access is revoked, the workspace must disappear and backend access must be denied.
+
+### 5. My Profile
+
+Allow staff to view and update permitted personal information.
+
+Do not expose organisation-wide account settings, subscription management, billing, administrator settings, API credentials, or other sensitive account-owner functionality.
+
+---
+
+# PHASE 4: DYNAMIC WORKSPACE ASSIGNMENT SYSTEM
+
+The administrator must be able to assign actual platform workspaces to individual staff members.
+
+This must be integrated into the existing staff management interface.
+
+## Administrator assignment interface
+
+When an administrator opens a staff member's profile, provide an area called:
+
+"Workspace & Module Access"
+
+The administrator should be able to:
+
+1. Select the staff member.
+2. Select the relevant project.
+3. Select the module or workspace.
+4. Choose the access level.
+5. Select the permitted capabilities.
+6. Save the assignment.
+7. Modify or revoke the assignment later.
+
+Where appropriate, allow multiple projects and modules to be assigned to one staff member.
+
+## Example: Social media staff assignment
+
+The administrator selects:
+
+Staff: Staff A
+
+Project: Project Alpha
+
+Module: Content Studio
+
+Access level: Contributor
+
+Capabilities:
+- View assigned project content.
+- Create content drafts.
+- Edit own drafts.
+- Upload graphics.
+- Access permitted social media accounts.
+- View assigned content calendar.
+- Submit content for approval.
+
+After saving:
+
+The system should automatically display Project Alpha's Content Studio inside Staff A's Staff Execution Portal.
+
+Staff A should see the relevant project workspace, not an empty placeholder or generic content creation page.
+
+The workspace must be connected to the existing project's data and services.
+
+The staff member must not see other projects that have not been assigned.
+
+## Example: Other staff assignments
+
+Staff B may receive:
+
+Project: Project Beta
+
+Module: CRM Contacts
+
+Access level: Contributor
+
+Capabilities:
+- View assigned contacts.
+- Add permitted contact notes.
+- Update approved contact fields.
+- Submit lead follow-up reports.
+
+Staff C may receive:
+
+Project: Project Gamma
+
+Module: Campaign Management
+
+Access level: Operator
+
+Capabilities:
+- View assigned campaigns.
+- Prepare campaign drafts.
+- Update permitted campaign information.
+- Submit campaign reports.
+
+Each staff member should have a different dashboard based on their own assignments.
+
+---
+
+# PHASE 5: GRANULAR ROLE AND PERMISSION MANAGEMENT
+
+Do not rely exclusively on broad roles such as Admin, Manager, or Staff.
+
+Implement a granular permission model.
+
+An assignment should be able to define:
+
+- Organisation.
+- Staff member.
+- Project.
+- Module.
+- Workspace.
+- Access level.
+- Permitted actions.
+- Assignment status.
+- Start date.
+- Expiration date, where applicable.
+- Assigned by.
+- Created timestamp.
+- Updated timestamp.
+
+Suggested access levels:
+
+1. Viewer.
+2. Contributor.
+3. Operator.
+4. Manager.
+
+These levels should be configurable or mapped to explicit capabilities.
+
+For example:
+
+| Capability | Viewer | Contributor | Operator | Manager |
+|---|---|---|---|---|
+| View workspace | Yes | Yes | Yes | Yes |
+| Create drafts | No | Yes | Yes | Yes |
+| Edit permitted work | No | Own work | Assigned work | Assigned work |
+| Submit work | No | Yes | Yes | Yes |
+| Approve work | No | No | If granted | If granted |
+| Manage assignments | No | No | No | If granted |
+
+Do not automatically grant every permission associated with a role if the administrator has explicitly restricted it.
+
+The effective permission must be determined by the organisation, staff membership, project assignment, module assignment, and individual capability.
+
+---
+
+# PHASE 6: ACTUAL WORKSPACE EMBEDDING AND CONTEXTUAL ACCESS
+
+This requirement must not be misunderstood.
+
+We do not want a staff member to see a menu item that simply opens a disconnected page.
+
+We want the actual relevant platform module to become accessible.
+
+For example:
+
+If Staff A is assigned Project Alpha's Content Studio:
+
+1. Staff A signs in.
+2. The dashboard loads Staff A's assignments.
+3. Project Alpha appears under My Assigned Workspaces.
+4. Staff A opens Content Studio.
+5. The existing Content Studio interface loads.
+6. The system automatically scopes the workspace to Project Alpha.
+7. The staff member sees only permitted social accounts, content records, calendars, drafts and project resources.
+8. The staff member can execute their assigned work.
+9. Work is saved using the existing platform services.
+10. Deliverables are linked to the appropriate task and project.
+11. Submissions become available for administrator review.
+
+Do not build a second Content Studio.
+
+Reuse existing components, routes, APIs, database tables, hooks and services wherever possible.
+
+Apply the same principle to every other assignable module.
+
+### Context-aware routing
+
+The system should understand:
+
+- Authenticated organisation.
+- Authenticated staff member.
+- Assigned project.
+- Assigned module.
+- Permitted actions.
+- Current task or deliverable, where relevant.
+
+When a staff member opens an assigned workspace from a task, the system should automatically open the relevant project and context.
+
+For example:
+
+Task: Prepare Project Alpha's Instagram content.
+
+Action: Open Content Studio.
+
+Expected result: Open the existing Content Studio scoped to Project Alpha, with only the resources the staff member is permitted to access.
+
+Do not require staff to repeatedly select the project manually when the assignment already identifies it.
+
+---
+
+# PHASE 7: DATABASE ARCHITECTURE AND SUPABASE SECURITY
+
+Inspect the existing Supabase schema before deciding whether new tables are needed.
+
+Reuse existing tables where possible.
+
+If new tables are required, create proper migrations.
+
+Suggested logical entities include:
+
+- staff_workspace_assignments
+- staff_module_permissions
+- staff_project_assignments
+- staff_task_assignments
+- staff_deliverable_submissions
+- staff_invitation_tokens
+- staff_activity_logs
+
+These are proposed logical structures. Adapt them to the existing naming conventions and relationships.
+
+Avoid unnecessary duplication.
+
+## Required database security
+
+Implement Row Level Security (RLS) and server-side authorization.
+
+The following rules are mandatory:
+
+1. A staff member can only retrieve their own staff profile and permitted organisation information.
+2. A staff member can only retrieve tasks assigned to them.
+3. A staff member can only retrieve their assigned deliverables.
+4. A staff member can only access projects explicitly assigned to them.
+5. A staff member can only access modules explicitly granted to them.
+6. A staff member cannot access another organisation's records.
+7. A staff member cannot grant themselves additional permissions.
+8. A staff member cannot modify their own workspace assignments.
+9. A staff member cannot approve work where approval rights have not been granted.
+10. Revoked assignments must deny access immediately.
+11. Suspended or deactivated accounts must lose access.
+12. Organisation administrators can manage only the staff and resources belonging to their own organisation.
+
+Do not rely on frontend checks as security.
+
+Every protected API, database query, server action, and relevant storage operation must enforce the correct permissions.
+
+Do not expose Supabase service-role credentials in the browser.
+
+Do not weaken existing RLS policies to make the feature work.
+
+Avoid permissive policies such as unrestricted authenticated-user access.
+
+Where database functions are required, use secure `SECURITY DEFINER` functions only when necessary, set a safe search path, validate the caller's identity, and restrict execution privileges.
+
+Ensure tenant isolation is preserved throughout.
+
+---
+
+# PHASE 8: TASK AND DELIVERABLE INTEGRATION
+
+The staff execution system must connect task assignment, daily deliverables, projects, and workspaces.
+
+These should not operate as separate disconnected features.
+
+## Required workflow
+
+Administrator:
+
+1. Creates or selects a project.
+2. Creates a task.
+3. Assigns the task to a staff member.
+4. Defines the expected deliverable.
+5. Links the relevant module or workspace.
+6. Sets the deadline.
+7. Saves the assignment.
+
+Staff:
+
+1. Receives the task in My Tasks.
+2. Sees the expected deliverable in Daily Deliverables.
+3. Opens the associated workspace.
+4. Completes the work.
+5. Saves drafts or progress.
+6. Submits the deliverable.
+7. Receives submission confirmation.
+
+Administrator:
+
+1. Receives or sees the submitted work.
+2. Reviews the deliverable.
+3. Approves, rejects, or requests changes.
+4. Provides feedback.
+5. Tracks completion and performance.
+
+When work is rejected or changes are requested, the staff member should see the feedback and be able to resubmit.
+
+Maintain an audit trail of all important actions.
+
+## Submission statuses
+
+Use appropriate statuses, such as:
+
+- Not Started.
+- In Progress.
+- Submitted.
+- Under Review.
+- Changes Requested.
+- Approved.
+- Rejected.
+- Overdue.
+
+Adapt these to the existing task and approval architecture.
+
+Do not create duplicate status systems where existing equivalent structures are already available.
+
+---
+
+# PHASE 9: STAFF DASHBOARD USER EXPERIENCE
+
+The staff dashboard must be clean, professional, and execution-oriented.
+
+The staff member should not be overwhelmed by administrative features.
+
+## Dashboard layout
+
+Recommended structure:
+
+HEADER:
+- DSP CRM branding.
+- Staff member's name.
+- Organisation or project context.
+- Notifications.
+- Profile menu.
+- Sign out.
+
+MAIN DASHBOARD:
+- Welcome message.
+- Today's progress.
+- Tasks due today.
+- Pending deliverables.
+- Overdue work.
+- Assigned projects.
+- Assigned workspace shortcuts.
+
+NAVIGATION:
+- Overview.
+- My Tasks.
+- Daily Deliverables.
+- My Assigned Workspaces.
+- My Profile.
+
+Dynamic workspace navigation should appear only when the staff member has active workspace assignments.
+
+Do not display empty modules, disabled administrator menus, or inaccessible pages.
+
+## Visual requirements
+
+- Maintain the current DSP CRM visual identity.
+- Use the existing design tokens, fonts, colours, spacing and components.
+- Maintain a professional SaaS interface.
+- Make the dashboard fully responsive.
+- Ensure excellent mobile usability.
+- Use clear status indicators.
+- Provide meaningful empty states.
+- Include loading states and error handling.
+- Avoid unnecessary visual complexity.
+
+The dashboard must work properly on desktop, tablets and mobile phones.
+
+---
+
+# PHASE 10: ADMINISTRATOR STAFF MANAGEMENT
+
+Improve the existing staff management experience so the administrator can control the entire staff execution process.
+
+For each staff member, provide:
+
+- Name.
+- Email.
+- Account status.
+- Assigned role.
+- Assigned projects.
+- Assigned tasks.
+- Daily deliverables.
+- Assigned modules.
+- Workspace permissions.
+- Recent activity.
+- Last login, if available.
+- Invitation status.
+
+The administrator should be able to:
+
+1. Invite staff.
+2. Resend invitations securely.
+3. Revoke invitations.
+4. Activate or deactivate staff where authorised.
+5. Suspend staff.
+6. Assign projects.
+7. Assign tasks.
+8. Create daily deliverables.
+9. Grant workspace access.
+10. Restrict workspace capabilities.
+11. Revoke workspace access.
+12. Review submissions.
+13. View staff activity.
+14. Review individual staff performance.
+
+When a staff member is deactivated or removed from an organisation, all relevant access must be revoked appropriately.
+
+Do not delete important historical records or submitted work simply because staff access is removed.
+
+---
+
+# PHASE 11: AUDIT LOGGING AND ACCOUNTABILITY
+
+Record important staff activities.
+
+Examples:
+
+- Invitation created.
+- Invitation accepted.
+- Staff login.
+- Workspace access granted.
+- Workspace access revoked.
+- Project assigned.
+- Task assigned.
+- Deliverable submitted.
+- Deliverable approved.
+- Changes requested.
+- Task completed.
+- Account suspended.
+
+Each event should record the relevant organisation, actor, affected staff member, project or resource, timestamp and appropriate metadata.
+
+Do not log passwords, invitation tokens, API keys, access tokens, or other secrets.
+
+Staff should not be able to alter audit records.
+
+---
+
+# PHASE 12: TESTING AND ACCEPTANCE CRITERIA
+
+Do not consider this implementation complete simply because the interface looks correct.
+
+Perform actual functional and security testing.
+
+## Test 1: Staff invitation
+
+- Administrator invites Staff A.
+- Staff A receives a valid invitation.
+- Staff A activates their account.
+- The invitation becomes consumed.
+- Staff A is redirected to the correct portal.
+
+## Test 2: Returning staff login
+
+- Staff A signs out.
+- Staff A returns later.
+- Staff A signs in normally.
+- Staff A reaches the Staff Execution Portal.
+- The consumed invitation does not prevent login.
+
+## Test 3: Invalid invitation
+
+- Attempt to use an expired token.
+- Attempt to use a revoked token.
+- Attempt to use an already-consumed token for activation again.
+
+The system must reject these attempts safely and provide appropriate guidance.
+
+## Test 4: Social media workspace assignment
+
+- Create Project Alpha.
+- Assign Staff A to Project Alpha.
+- Grant Content Studio access.
+- Assign a social media content deliverable.
+- Sign in as Staff A.
+- Confirm that Project Alpha appears.
+- Open Content Studio.
+- Confirm that the actual existing Content Studio workspace loads.
+- Confirm that only permitted project resources are accessible.
+- Create a draft.
+- Save it.
+- Submit it for review.
+- Confirm that the administrator can review the submission.
+
+## Test 5: Different staff assignments
+
+- Assign Staff B to a different project and module.
+- Sign in as Staff B.
+- Confirm that Staff B sees only their own assignments and permitted workspaces.
+- Confirm that Staff B cannot access Staff A's project or resources.
+
+## Test 6: Revoked access
+
+- Revoke Staff A's Content Studio access.
+- Refresh the staff dashboard.
+- Confirm that Content Studio disappears.
+- Attempt direct access through the old URL.
+- Confirm that the backend denies access.
+
+## Test 7: Organisation isolation
+
+- Create or use two separate organisations.
+- Verify that staff from one organisation cannot access the other organisation's staff, projects, tasks, deliverables or workspaces.
+
+## Test 8: Direct API and database access
+
+Attempt unauthorised access through direct API requests and database queries.
+
+Confirm that security is enforced even when a user bypasses the frontend.
+
+## Test 9: Mobile usability
+
+Test the complete staff onboarding, login, dashboard, task and workspace experience on mobile devices.
+
+## Test 10: Existing functionality
+
+Verify that the administrator dashboard, task management, projects, Content Studio, authentication, and other existing platform modules still work correctly.
+
+---
+
+# PHASE 13: IMPLEMENTATION AND DEPLOYMENT RULES
+
+Follow these instructions strictly.
+
+1. Work within the existing DSP CRM project.
+2. Do not create a separate application.
+3. Do not redesign unrelated parts of DSP CRM.
+4. Do not remove existing functionality.
+5. Do not replace working authentication unnecessarily.
+6. Do not create duplicate task, project, content, or staff management systems.
+7. Reuse existing services and components.
+8. Preserve existing organisation and tenant relationships.
+9. Use secure database migrations.
+10. Preserve and strengthen existing RLS policies.
+11. Do not hardcode organisation IDs, user IDs, project IDs or permissions.
+12. Do not expose secrets.
+13. Do not weaken authentication or authorisation to bypass errors.
+14. Do not silently swallow errors.
+15. Provide useful loading, success and error states.
+16. Ensure all changes are production-quality and type-safe.
+17. Run all relevant tests.
+18. Run the production build.
+19. Fix any TypeScript, linting, build or test errors introduced by the implementation.
+
+Do not modify the WhatsApp integration or unrelated Meta OAuth functionality as part of this task.
+
+Do not modify any other product or repository.
+
+## Deployment safety
+
+First implement and validate the changes in the existing development or preview workflow.
+
+Review the database migrations and security policies before applying them to production.
+
+Do not automatically deploy an untested implementation to production.
+
+Do not execute destructive migrations.
+
+Preserve existing staff records, invitations, tasks, projects, deliverables and submitted work.
+
+If any migration requires data transformation, provide a safe, reversible migration strategy where possible.
+
+---
+
+# FINAL EXPECTED RESULT
+
+At the end of this implementation, DSP CRM must have a fully functional Staff Execution Portal.
+
+The expected experience is:
+
+**For the organisation administrator:**
+
+The administrator controls who can access what, which projects each staff member works on, which modules they can use, which tasks they must complete, and which daily deliverables are expected.
+
+**For the staff member:**
+
+The staff member signs in normally and sees a clean, personalised dashboard containing only their assigned tasks, daily deliverables, projects and permitted workspaces.
+
+When the administrator assigns Content Studio access, the actual relevant Content Studio workspace appears inside that staff member's dashboard.
+
+When the administrator assigns another module, that module becomes available in the same way.
+
+When access is revoked, the staff member immediately loses access.
+
+**The central principle:**
+
+THE STAFF EXECUTION PORTAL MUST BE ASSIGNMENT-DRIVEN, PROJECT-AWARE, PERMISSION-BASED AND SECURE.
+
+It must not be a second, disconnected platform.
+
+It must be a controlled execution layer of the existing DSP CRM platform.
+
+---
+
+# FINAL IMPLEMENTATION REPORT
+
+After completing the work, provide a report containing:
+
+1. Root cause of the consumed invitation-link error.
+2. How the onboarding and returning-login flow was corrected.
+3. Files and components changed.
+4. Database tables and migrations created or modified.
+5. RLS policies and backend authorisation changes.
+6. How workspace assignment works.
+7. How existing modules are loaded into staff dashboards.
+8. How daily deliverables connect to tasks and projects.
+9. Security tests performed and their results.
+10. Production build and test results.
+11. Any outstanding limitations or work requiring manual configuration.
+
+Do not report a feature as complete unless it has actually been implemented and tested.
+
+If an existing architectural limitation prevents a requirement from being implemented, explain the limitation and implement the safest compatible solution rather than pretending it works.
+
+**Begin by auditing the existing codebase and database. Then implement the complete solution systematically, preserving all existing working functionality.**

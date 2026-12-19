@@ -12,10 +12,47 @@ import {
   Check,
   RefreshCw,
   AlertCircle,
+  Briefcase,
+  PauseCircle,
+  ClipboardPlus,
+  CheckCircle2,
+  XCircle,
+  Mail,
 } from 'lucide-react';
 import { apiRequest } from '../../services/apiClient';
-import type { StaffAccessInvitationSummary, StaffProfileRecord } from '../../types/dspSmart';
+import type {
+  StaffAccessInvitationSummary,
+  StaffModuleKey,
+  StaffPortalTask,
+  StaffProfileRecord,
+  StaffProjectSummary,
+} from '../../types/dspSmart';
 import { ModalShell, StatusLabel } from '../../components/ui/DataPrimitives';
+import { StaffWorkspaceAccessModal } from './StaffWorkspaceAccessModal';
+
+interface StaffInvitationRequestRow {
+  id: string;
+  staff_id?: string | null;
+  requested_email: string;
+  reason?: string | null;
+  created_at: string;
+}
+
+const TASK_MODULE_OPTIONS: Array<{ key: StaffModuleKey; label: string }> = [
+  { key: 'content', label: 'Content Studio' },
+  { key: 'crm', label: 'CRM & Pipeline' },
+  { key: 'engagement', label: 'Lead Engagement' },
+  { key: 'marketing', label: 'Marketing Campaigns' },
+  { key: 'ads', label: 'Advertising' },
+  { key: 'inbox', label: 'Unified Inbox' },
+  { key: 'automation', label: 'Automations' },
+  { key: 'reports', label: 'Reports & Analytics' },
+  { key: 'intelligence', label: 'Business Intelligence' },
+  { key: 'students', label: 'Students & Coaching' },
+  { key: 'programmatic', label: 'DSP Command Desk' },
+  { key: 'finance', label: 'Media Finance' },
+  { key: 'contracts', label: 'Contracts & Invoices' },
+];
 
 interface StaffReconcileCandidate {
   kind: 'link_existing_staff' | 'create_from_member';
@@ -51,9 +88,25 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   const [directStaff, setDirectStaff] = useState<StaffProfileRecord[] | null>(null);
   const [staffLoading, setStaffLoading] = useState(false);
   const [staffLoadError, setStaffLoadError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'invited' | 'deactivated'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'invited' | 'suspended' | 'deactivated'>('all');
   const [candidates, setCandidates] = useState<StaffReconcileCandidate[]>([]);
   const [reconciling, setReconciling] = useState(false);
+
+  const [inviteRequests, setInviteRequests] = useState<StaffInvitationRequestRow[]>([]);
+  const [projects, setProjects] = useState<StaffProjectSummary[]>([]);
+  const [staffTasks, setStaffTasks] = useState<StaffPortalTask[]>([]);
+  const [accessTarget, setAccessTarget] = useState<StaffProfileRecord | null>(null);
+  const [taskTarget, setTaskTarget] = useState<StaffProfileRecord | null>(null);
+  const [taskForm, setTaskForm] = useState({
+    title: '',
+    description: '',
+    moduleKey: '' as '' | StaffModuleKey,
+    projectId: '',
+    priority: 'medium' as 'low' | 'medium' | 'high' | 'urgent',
+    dueDate: '',
+  });
+  const [reviewingTaskId, setReviewingTaskId] = useState<string | null>(null);
+  const [reviewFeedback, setReviewFeedback] = useState<Record<string, string>>({});
 
   const [createOpen, setCreateOpen] = useState(false);
   const [assignTarget, setAssignTarget] = useState<StaffProfileRecord | null>(null);
@@ -62,6 +115,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [linkTarget, setLinkTarget] = useState<StaffProfileRecord | null>(null);
+  const [linkRequestIdToFulfill, setLinkRequestIdToFulfill] = useState<string | null>(null);
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkSummary, setLinkSummary] = useState<StaffAccessInvitationSummary | null>(null);
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
@@ -72,20 +126,38 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
     if (!orgId) return;
     setStaffLoading(true);
     setStaffLoadError(null);
+    const headers = { 'X-Organization-Id': orgId };
     try {
-      const [rows, candidateRes] = await Promise.all([
-        apiRequest<StaffProfileRecord[]>('/api/bi/staff', {
-          headers: { 'X-Organization-Id': orgId },
-        }),
+      const [rows, candidateRes, requestRes, projRes, taskRes] = await Promise.all([
+        apiRequest<StaffProfileRecord[]>('/api/bi/staff', { headers }),
         canManageStaff
           ? apiRequest<{ candidates: StaffReconcileCandidate[] }>(
               '/api/bi/staff/reconcile/candidates',
-              { headers: { 'X-Organization-Id': orgId } }
+              { headers }
             ).catch(() => ({ candidates: [] }))
           : Promise.resolve({ candidates: [] }),
+        canManageStaff
+          ? apiRequest<{ requests: StaffInvitationRequestRow[] }>(
+              '/api/bi/staff-invitation-requests',
+              { headers }
+            ).catch(() => ({ requests: [] }))
+          : Promise.resolve({ requests: [] }),
+        canManageStaff
+          ? apiRequest<{ projects: StaffProjectSummary[] }>('/api/bi/projects', { headers }).catch(
+              () => ({ projects: [] })
+            )
+          : Promise.resolve({ projects: [] }),
+        canManageStaff
+          ? apiRequest<{ tasks: StaffPortalTask[] }>('/api/bi/staff-tasks', { headers }).catch(
+              () => ({ tasks: [] })
+            )
+          : Promise.resolve({ tasks: [] }),
       ]);
       setDirectStaff(Array.isArray(rows) ? rows : []);
       setCandidates(Array.isArray(candidateRes?.candidates) ? candidateRes.candidates : []);
+      setInviteRequests(Array.isArray(requestRes?.requests) ? requestRes.requests : []);
+      setProjects(Array.isArray(projRes?.projects) ? projRes.projects : []);
+      setStaffTasks(Array.isArray(taskRes?.tasks) ? taskRes.tasks : []);
     } catch (err: any) {
       setStaffLoadError(err?.message || 'Unable to load workspace staff directory.');
     } finally {
@@ -96,15 +168,18 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   useEffect(() => {
     setDirectStaff(null);
     setCandidates([]);
+    setInviteRequests([]);
+    setStaffTasks([]);
     void loadDirectory();
   }, [loadDirectory]);
 
   const effectiveStaff = directStaff !== null ? directStaff : staff;
 
   const statusCounts = useMemo(() => {
-    const counts = { all: effectiveStaff.length, active: 0, invited: 0, deactivated: 0 };
+    const counts = { all: effectiveStaff.length, active: 0, invited: 0, suspended: 0, deactivated: 0 };
     for (const s of effectiveStaff) {
       if (s.employmentStatus === 'deactivated') counts.deactivated += 1;
+      else if (s.employmentStatus === 'suspended') counts.suspended += 1;
       else if (s.employmentStatus === 'invited') counts.invited += 1;
       else counts.active += 1;
     }
@@ -116,13 +191,36 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
     if (statusFilter === 'deactivated') {
       return effectiveStaff.filter((s) => s.employmentStatus === 'deactivated');
     }
+    if (statusFilter === 'suspended') {
+      return effectiveStaff.filter((s) => s.employmentStatus === 'suspended');
+    }
     if (statusFilter === 'invited') {
       return effectiveStaff.filter((s) => s.employmentStatus === 'invited');
     }
     return effectiveStaff.filter(
-      (s) => s.employmentStatus !== 'deactivated' && s.employmentStatus !== 'invited'
+      (s) =>
+        s.employmentStatus !== 'deactivated' &&
+        s.employmentStatus !== 'suspended' &&
+        s.employmentStatus !== 'invited'
     );
   }, [effectiveStaff, statusFilter]);
+
+  const submittedTasks = useMemo(
+    () =>
+      staffTasks.filter(
+        (t) =>
+          t.reviewStatus === 'pending_review' ||
+          t.reviewStatus === 'submitted_for_review' ||
+          t.status === 'ready_for_review'
+      ),
+    [staffTasks]
+  );
+
+  const staffNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of effectiveStaff) map.set(s.id, s.fullName);
+    return map;
+  }, [effectiveStaff]);
 
   const refreshAll = useCallback(async () => {
     await Promise.all([loadDirectory(), onRefresh()]);
@@ -209,8 +307,10 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
     }
   };
 
-  const handleToggleStatus = async (member: StaffProfileRecord) => {
-    const nextStatus = member.employmentStatus === 'deactivated' ? 'active' : 'deactivated';
+  const handleSetStatus = async (
+    member: StaffProfileRecord,
+    nextStatus: 'active' | 'suspended' | 'deactivated'
+  ) => {
     try {
       await apiRequest(`/api/bi/staff/${member.id}`, {
         method: 'PATCH',
@@ -221,10 +321,102 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
       onNotify(
         nextStatus === 'deactivated'
           ? `${member.fullName} deactivated.`
+          : nextStatus === 'suspended'
+          ? `${member.fullName} suspended — access blocked immediately.`
           : `${member.fullName} reactivated.`
       );
     } catch (err: any) {
       onNotify(err?.message || 'Failed to update staff status.');
+    }
+  };
+
+  const handleToggleStatus = (member: StaffProfileRecord) => {
+    const nextStatus =
+      member.employmentStatus === 'deactivated' || member.employmentStatus === 'suspended'
+        ? 'active'
+        : 'deactivated';
+    void handleSetStatus(member, nextStatus);
+  };
+
+  const handleDismissInviteRequest = async (
+    requestId: string,
+    status: 'fulfilled' | 'dismissed' = 'dismissed'
+  ) => {
+    try {
+      await apiRequest(`/api/bi/staff-invitation-requests/${requestId}`, {
+        method: 'PATCH',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({ status }),
+      });
+      setInviteRequests((prev) => prev.filter((r) => r.id !== requestId));
+      onNotify(status === 'fulfilled' ? 'Access link request marked fulfilled.' : 'Request dismissed.');
+    } catch (err: any) {
+      onNotify(err?.message || 'Could not update request.');
+    }
+  };
+
+  const handleAssignTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!taskTarget || !taskForm.title.trim()) return;
+    setSaving(true);
+    try {
+      await apiRequest('/api/bi/staff-tasks', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          assignedStaffId: taskTarget.id,
+          title: taskForm.title.trim(),
+          description: taskForm.description.trim(),
+          moduleKey: taskForm.moduleKey || undefined,
+          projectId: taskForm.projectId || undefined,
+          priority: taskForm.priority,
+          dueDate: taskForm.dueDate || undefined,
+        }),
+      });
+      const targetName = taskTarget.fullName;
+      setTaskTarget(null);
+      setTaskForm({
+        title: '',
+        description: '',
+        moduleKey: '',
+        projectId: '',
+        priority: 'medium',
+        dueDate: '',
+      });
+      await loadDirectory();
+      onNotify(`Task assigned to ${targetName}.`);
+    } catch (err: any) {
+      onNotify(err?.message || 'Could not assign task.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReviewTask = async (
+    taskId: string,
+    decision: 'approved' | 'changes_requested' | 'rejected'
+  ) => {
+    setReviewingTaskId(taskId);
+    try {
+      await apiRequest(`/api/bi/staff-tasks/${taskId}/review`, {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          decision,
+          feedback: (reviewFeedback[taskId] || '').trim(),
+        }),
+      });
+      setReviewFeedback((prev) => {
+        const next = { ...prev };
+        delete next[taskId];
+        return next;
+      });
+      await loadDirectory();
+      onNotify(`Task marked ${decision.replace(/_/g, ' ')}.`);
+    } catch (err: any) {
+      onNotify(err?.message || 'Could not submit review decision.');
+    } finally {
+      setReviewingTaskId(null);
     }
   };
 
@@ -265,8 +457,9 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
     }
   };
 
-  const openAccessLinkModal = async (member: StaffProfileRecord) => {
+  const openAccessLinkModal = async (member: StaffProfileRecord, requestId?: string) => {
     setLinkTarget(member);
+    setLinkRequestIdToFulfill(requestId || null);
     setLinkSummary(null);
     setGeneratedUrl(null);
     setCopiedUrl(false);
@@ -302,6 +495,15 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
       });
       setLinkSummary(res.invitation);
       setGeneratedUrl(res.inviteUrl);
+      if (linkRequestIdToFulfill) {
+        await apiRequest(`/api/bi/staff-invitation-requests/${linkRequestIdToFulfill}`, {
+          method: 'PATCH',
+          headers: { 'X-Organization-Id': orgId },
+          body: JSON.stringify({ status: 'fulfilled' }),
+        }).catch(() => undefined);
+        setInviteRequests((prev) => prev.filter((r) => r.id !== linkRequestIdToFulfill));
+        setLinkRequestIdToFulfill(null);
+      }
       await onRefresh();
       onNotify(`One-time access link generated for ${linkTarget.fullName}.`);
     } catch (err: any) {
@@ -391,6 +593,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
               { id: 'all', label: `All (${statusCounts.all})` },
               { id: 'active', label: `Active (${statusCounts.active})` },
               { id: 'invited', label: `Invited (${statusCounts.invited})` },
+              { id: 'suspended', label: `Suspended (${statusCounts.suspended})` },
               { id: 'deactivated', label: `Deactivated (${statusCounts.deactivated})` },
             ] as const
           ).map((tab) => (
@@ -408,6 +611,59 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
             </button>
           ))}
         </div>
+
+        {canManageStaff && inviteRequests.length > 0 && (
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+              <Mail className="w-4 h-4 shrink-0" />
+              Pending Access Link Requests ({inviteRequests.length})
+            </div>
+            <div className="space-y-2">
+              {inviteRequests.map((req) => {
+                const matched = effectiveStaff.find(
+                  (s) =>
+                    (req.staff_id && s.id === req.staff_id) ||
+                    s.email.toLowerCase() === String(req.requested_email || '').toLowerCase()
+                );
+                return (
+                  <div
+                    key={req.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#15221b] truncate">
+                        {matched ? `${matched.fullName} · ` : ''}
+                        {req.requested_email}
+                      </div>
+                      <div className="text-[11px] text-[#718078]">
+                        {req.reason ? `"${req.reason}" · ` : ''}
+                        Requested {new Date(req.created_at).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {matched && (
+                        <button
+                          type="button"
+                          onClick={() => void openAccessLinkModal(matched, req.id)}
+                          className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                        >
+                          Issue new link
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDismissInviteRequest(req.id, 'dismissed')}
+                        className="rounded-lg border border-[#dfe7e1] bg-white hover:bg-[#f7faf8] text-[#52635a] px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {canManageStaff && candidates.length > 0 && (
           <div className="mb-4 rounded-xl border border-[#dcebe1] bg-[#f5faf6] p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -504,7 +760,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                         tone={
                           m.employmentStatus === 'deactivated'
                             ? 'danger'
-                            : m.employmentStatus === 'invited'
+                            : m.employmentStatus === 'invited' || m.employmentStatus === 'suspended'
                             ? 'warning'
                             : 'success'
                         }
@@ -513,6 +769,34 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                     {canManageStaff && (
                       <td className="py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAccessTarget(m)}
+                            title="Manage module & project access and view activity log"
+                            className="px-2 py-1 rounded border border-[#dcebe1] bg-white text-[#15221b] hover:bg-[#f5faf6] text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Briefcase className="inline w-3 h-3 mr-1 text-[#16834b]" />
+                            Workspace Access
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTaskTarget(m);
+                              setTaskForm({
+                                title: '',
+                                description: '',
+                                moduleKey: '',
+                                projectId: '',
+                                priority: 'medium',
+                                dueDate: '',
+                              });
+                            }}
+                            title="Assign an execution task to this staff member"
+                            className="px-2 py-1 rounded border border-[#dfe7e1] hover:bg-[#f7faf8] text-[11px] font-semibold cursor-pointer"
+                          >
+                            <ClipboardPlus className="inline w-3 h-3 mr-1" />
+                            Assign Task
+                          </button>
                           <button
                             type="button"
                             onClick={() => void openAccessLinkModal(m)}
@@ -532,7 +816,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                             className="px-2 py-1 rounded border border-[#dfe7e1] hover:bg-[#f7faf8] text-[11px] font-semibold cursor-pointer"
                           >
                             <Target className="inline w-3 h-3 mr-1" />
-                            Assign
+                            Goal
                           </button>
                           <button
                             type="button"
@@ -543,15 +827,28 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                             <KeyRound className="inline w-3 h-3 mr-1" />
                             Reset
                           </button>
+                          {m.employmentStatus !== 'deactivated' &&
+                            m.employmentStatus !== 'suspended' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSetStatus(m, 'suspended')}
+                                title="Temporarily suspend access immediately"
+                                className="px-2 py-1 rounded border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold cursor-pointer"
+                              >
+                                <PauseCircle className="inline w-3 h-3 mr-1" />
+                                Suspend
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => handleToggleStatus(m)}
                             className="px-2 py-1 rounded border border-[#dfe7e1] hover:bg-[#f7faf8] text-[11px] font-semibold cursor-pointer"
                           >
-                            {m.employmentStatus === 'deactivated' ? (
+                            {m.employmentStatus === 'deactivated' ||
+                            m.employmentStatus === 'suspended' ? (
                               <>
                                 <UserCheck className="inline w-3 h-3 mr-1" />
-                                Activate
+                                Reactivate
                               </>
                             ) : (
                               <>
@@ -570,6 +867,88 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
           </div>
         )}
       </section>
+
+      {canManageStaff && submittedTasks.length > 0 && (
+        <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
+          <div className="mb-3">
+            <h3 className="text-sm font-bold text-[#15221b]">
+              Submitted Tasks Awaiting Review ({submittedTasks.length})
+            </h3>
+            <p className="text-[11px] text-[#718078] mt-0.5">
+              Review work submitted from staff execution portals with optional feedback.
+            </p>
+          </div>
+          <div className="space-y-3">
+            {submittedTasks.map((task) => {
+              const assignee = task.assignedStaffId
+                ? staffNameById.get(task.assignedStaffId) || 'Assigned staff'
+                : 'Unassigned';
+              return (
+                <div
+                  key={task.id}
+                  className="rounded-lg border border-[#e6ece8] bg-[#fafcfb] p-3.5 space-y-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-[#15221b]">{task.title}</div>
+                      <div className="text-[11px] text-[#718078] mt-0.5">
+                        {assignee}
+                        {task.moduleKey ? ` · ${task.moduleKey}` : ''}
+                        {task.projectName ? ` · ${task.projectName}` : ''}
+                        {task.submittedAt
+                          ? ` · Submitted ${new Date(task.submittedAt).toLocaleString()}`
+                          : ''}
+                      </div>
+                    </div>
+                    <StatusLabel label={task.status.replace(/_/g, ' ')} tone="warning" />
+                  </div>
+                  {task.staffNotes && (
+                    <p className="text-[11px] text-[#33453a] bg-white border border-[#eef2ef] rounded-md p-2">
+                      {task.staffNotes}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      value={reviewFeedback[task.id] || ''}
+                      onChange={(e) =>
+                        setReviewFeedback((prev) => ({ ...prev, [task.id]: e.target.value }))
+                      }
+                      placeholder="Optional review feedback…"
+                      className="min-w-[200px] flex-1 rounded-lg border border-[#dfe7e1] bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={reviewingTaskId === task.id}
+                      onClick={() => void handleReviewTask(task.id, 'approved')}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-3 py-1.5 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingTaskId === task.id}
+                      onClick={() => void handleReviewTask(task.id, 'changes_requested')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      Request changes
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingTaskId === task.id}
+                      onClick={() => void handleReviewTask(task.id, 'rejected')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <ModalShell
         isOpen={createOpen}
@@ -852,7 +1231,11 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={linkLoading || linkTarget?.employmentStatus === 'deactivated'}
+                disabled={
+                  linkLoading ||
+                  linkTarget?.employmentStatus === 'deactivated' ||
+                  linkTarget?.employmentStatus === 'suspended'
+                }
                 onClick={() => void handleGenerateAccessLink()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-3.5 py-2 text-xs font-bold disabled:opacity-40 cursor-pointer"
               >
@@ -875,6 +1258,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
               type="button"
               onClick={() => {
                 setLinkTarget(null);
+                setLinkRequestIdToFulfill(null);
                 setGeneratedUrl(null);
                 setLinkError(null);
               }}
@@ -885,6 +1269,125 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
           </div>
         </div>
       </ModalShell>
+
+      <ModalShell
+        isOpen={Boolean(taskTarget)}
+        title={`Assign task · ${taskTarget?.fullName || ''}`}
+        subtitle="Creates a scoped execution task visible immediately in the staff member's portal."
+        onClose={() => setTaskTarget(null)}
+      >
+        <form onSubmit={handleAssignTask} className="space-y-3 text-xs">
+          <label className="block font-semibold text-[#52635a]">
+            Task title
+            <input
+              required
+              value={taskForm.title}
+              onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
+              placeholder="e.g. Draft 3 Q1 launch posts"
+              className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
+            />
+          </label>
+          <label className="block font-semibold text-[#52635a]">
+            Instructions / description
+            <textarea
+              rows={3}
+              value={taskForm.description}
+              onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })}
+              placeholder="Deliverable details, brand voice notes, or acceptance criteria…"
+              className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
+            />
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block font-semibold text-[#52635a]">
+              Linked module (optional)
+              <select
+                value={taskForm.moduleKey}
+                onChange={(e) =>
+                  setTaskForm({ ...taskForm, moduleKey: e.target.value as '' | StaffModuleKey })
+                }
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
+              >
+                <option value="">General operations</option>
+                {TASK_MODULE_OPTIONS.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block font-semibold text-[#52635a]">
+              Project (optional)
+              <select
+                value={taskForm.projectId}
+                onChange={(e) => setTaskForm({ ...taskForm, projectId: e.target.value })}
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
+              >
+                <option value="">No project scope</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block font-semibold text-[#52635a]">
+              Priority
+              <select
+                value={taskForm.priority}
+                onChange={(e) =>
+                  setTaskForm({
+                    ...taskForm,
+                    priority: e.target.value as 'low' | 'medium' | 'high' | 'urgent',
+                  })
+                }
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </label>
+            <label className="block font-semibold text-[#52635a]">
+              Due date (optional)
+              <input
+                type="date"
+                value={taskForm.dueDate}
+                onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })}
+                className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
+              />
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setTaskTarget(null)}
+              className="rounded-lg border border-[#dfe7e1] px-4 py-2 font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2 font-bold disabled:opacity-50 cursor-pointer"
+            >
+              {saving ? 'Assigning…' : 'Assign task'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+
+      <StaffWorkspaceAccessModal
+        orgId={orgId}
+        staff={accessTarget}
+        onClose={() => setAccessTarget(null)}
+        onNotify={(msg) => {
+          onNotify(msg);
+          void loadDirectory();
+        }}
+      />
     </div>
   );
 };

@@ -214,17 +214,27 @@ function createFakeServiceDb() {
             };
           },
           select() {
-            const filters: Record<string, any> = {};
+            const filters: Array<(c: any) => boolean> = [];
             return {
               eq(col: string, val: any) {
-                filters[col] = val;
+                filters.push((c) => (c as any)[col] === val);
+                return this;
+              },
+              not(col: string, operator: string, val: any) {
+                if (operator === 'is' && val === null) {
+                  filters.push((c) => (c as any)[col] !== null && (c as any)[col] !== undefined);
+                } else {
+                  filters.push((c) => (c as any)[col] !== val);
+                }
                 return this;
               },
               maybeSingle: async () => {
-                const match = connections.find((c) =>
-                  Object.entries(filters).every(([k, v]) => (c as any)[k] === v)
-                );
+                const match = connections.find((c) => filters.every((fn) => fn(c)));
                 return { data: match ? { ...match } : null, error: null };
+              },
+              then(resolve: any) {
+                const matched = connections.filter((c) => filters.every((fn) => fn(c)));
+                resolve({ data: matched, count: matched.length, error: null });
               },
             };
           },
@@ -256,6 +266,40 @@ function createFakeServiceDb() {
             return { error: null };
           },
         };
+      }
+
+      const billingTables = new Set([
+        'organizations',
+        'organization_members',
+        'organization_subscriptions',
+        'subscription_plans',
+        'platform_settings',
+        'organization_usage_counters',
+        'contacts',
+        'workflows',
+        'marketing_campaigns',
+        'ad_campaigns',
+        'programmatic_campaigns',
+        'business_goals',
+        'brand_creative_assets',
+        'subscription_events',
+        'invoices',
+      ]);
+      if (billingTables.has(table)) {
+        const query: any = {
+          select() { return query; },
+          eq() { return query; },
+          neq() { return query; },
+          not() { return query; },
+          in() { return query; },
+          order() { return query; },
+          limit() { return query; },
+          maybeSingle: async () => ({ data: null, error: null }),
+          then(resolve: any) {
+            resolve({ data: [], count: 0, error: null });
+          },
+        };
+        return query;
       }
 
       throw new Error(`Unexpected table access in test mock: ${table}`);

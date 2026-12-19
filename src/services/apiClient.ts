@@ -8,6 +8,7 @@ export interface ApiError extends Error {
     warningTier: 0 | 50 | 80 | 100;
     lifecycleState: string;
   };
+  payload?: Record<string, any>;
 }
 
 let memoryAuthToken: string | null = null;
@@ -69,6 +70,7 @@ export async function apiRequest<T>(
     if (typeof data === 'object' && data) {
       err.upgradeRequired = Boolean(data.upgradeRequired);
       err.upgradePrompt = data.upgradePrompt;
+      err.payload = data;
     }
     throw err;
   }

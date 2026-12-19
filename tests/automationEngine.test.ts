@@ -331,6 +331,16 @@ function createAutomationMemoryDb() {
         filters.push((r) => r?.[col] === val);
         return builder;
       },
+      not(col: string, op: string, val: any) {
+        if (op === 'is' && val === null) {
+          filters.push((r) => r?.[col] !== null && r?.[col] !== undefined);
+        } else if (op === 'eq') {
+          filters.push((r) => r?.[col] !== val);
+        } else {
+          filters.push((r) => r?.[col] !== val);
+        }
+        return builder;
+      },
       or(expr: string) {
         // Handle lease check: lock_token.is.null,lease_expires_at.lt.<iso>
         const parts = expr.split(',');

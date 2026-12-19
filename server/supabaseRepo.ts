@@ -6,6 +6,10 @@ import {
   ROLE_PERMISSIONS,
   resolveRolePermissions,
 } from './dataStore.ts';
+import {
+  derivePermissionsFromAssignments,
+  isAssignmentCurrentlyActive,
+} from './staffPortalRoutes.ts';
 import { resolveOrchestratorTextModelConfig } from './openaiConfig.ts';
 import type {
   AdCampaign,
@@ -272,6 +276,8 @@ export async function fetchPlatformSettingsDb(supabase: SupabaseClient): Promise
       workflows: Number(lim.workflows ?? 3),
       crmContacts: Number(lim.crm_contacts ?? lim.crmContacts ?? 500),
       adAccounts: Number(lim.ad_accounts ?? lim.adAccounts ?? 2),
+      socialAccounts: Number(lim.social_accounts ?? lim.socialAccounts ?? 2),
+      goals: Number(lim.goals ?? 3),
       campaigns: Number(lim.campaigns ?? 5),
       storageMb: Number(lim.storage_mb ?? lim.storageMb ?? 500),
     },
@@ -362,7 +368,7 @@ export async function getAccessibleOrganizationsDb(
       .eq('auth_user_id', user.id);
     if (!deactivatedRes.error && Array.isArray(deactivatedRes.data)) {
       for (const sp of deactivatedRes.data) {
-        if (sp.employment_status === 'deactivated' && sp.organization_id) {
+        if ((sp.employment_status === 'deactivated' || sp.employment_status === 'suspended') && sp.organization_id) {
           orgIds.delete(sp.organization_id);
         }
       }
@@ -390,7 +396,7 @@ async function isOrgStaffDeactivated(
       .eq('organization_id', orgId)
       .eq('auth_user_id', userId)
       .maybeSingle();
-    if (!error && data && data.employment_status === 'deactivated') {
+    if (!error && data && (data.employment_status === 'deactivated' || data.employment_status === 'suspended')) {
       return true;
     }
   } catch {
@@ -484,7 +490,7 @@ export async function getUserPermissionsForOrgDb(
       .filter(Boolean);
 
     let effectivePerms = dbPerms.length > 0 ? dbPerms : resolveRolePermissions(roleKeyRaw);
-    // Apply explicit per-user grants/revocations to non-owner workspace members.
+    // Apply explicit per-user grants/revocations & active workspace assignments to non-owner workspace members.
     if (!roleKeyRaw || !ORG_ADMIN_EQUIVALENT_ROLES.has(roleKeyRaw)) {
       const { data: overrides } = await supabase
         .from('organization_member_permission_overrides')
@@ -493,7 +499,49 @@ export async function getUserPermissionsForOrgDb(
         .eq('user_id', user.id);
       const grants = (overrides || []).filter((row: any) => row.granted).map((row: any) => String(row.permission_key));
       const revokes = new Set((overrides || []).filter((row: any) => !row.granted).map((row: any) => String(row.permission_key)));
-      effectivePerms = Array.from(new Set([...effectivePerms.filter((permission) => !revokes.has(permission)), ...grants]));
+
+      // Merge active, non-expired workspace & module assignments for this staff member
+      const assignedPerms: string[] = [];
+      try {
+        const { data: staffRec } = await supabase
+          .from('staff_profiles')
+          .select('id, employment_status')
+          .eq('organization_id', orgId)
+          .eq('auth_user_id', user.id)
+          .maybeSingle();
+        if (staffRec && staffRec.employment_status !== 'deactivated' && staffRec.employment_status !== 'suspended') {
+          const { data: assignRows, error: assignErr } = await supabase
+            .from('staff_workspace_assignments')
+            .select('module_key, access_level, capabilities, status, starts_at, expires_at')
+            .eq('organization_id', orgId)
+            .eq('staff_id', staffRec.id)
+            .eq('status', 'active');
+          if (!assignErr && Array.isArray(assignRows)) {
+            const activeAssigns = assignRows.filter((row: any) => isAssignmentCurrentlyActive(row));
+            assignedPerms.push(...derivePermissionsFromAssignments(activeAssigns));
+          }
+        }
+      } catch {
+        // Optional table when migration has not yet been applied
+      }
+
+      const NEVER_ASSIGN_VIA_PORTAL = new Set([
+        'org.manage',
+        'team.manage',
+        'staff.manage',
+        'billing.manage',
+        'salary.approve',
+        'integrations.write',
+      ]);
+      const safeAssigned = assignedPerms.filter((p) => !NEVER_ASSIGN_VIA_PORTAL.has(p));
+
+      effectivePerms = Array.from(
+        new Set([
+          ...effectivePerms.filter((permission) => !revokes.has(permission)),
+          ...safeAssigned.filter((permission) => !revokes.has(permission)),
+          ...grants,
+        ])
+      );
     }
     if (roleKeyRaw && ORG_ADMIN_EQUIVALENT_ROLES.has(roleKeyRaw)) {
       return Array.from(new Set([...effectivePerms, ...resolveRolePermissions(roleKeyRaw)]));

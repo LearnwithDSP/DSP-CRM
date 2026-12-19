@@ -34,6 +34,7 @@ import {
 } from './supabaseRepo.ts';
 import { normalizeEnvValue } from './dataStore.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
+import { sanitizeEvidenceItems, recordStaffActivityLog } from './staffPortalRoutes.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (
@@ -107,6 +108,15 @@ function mapStaffRow(row: any): StaffProfileRecord {
     inviteStatus: row.invite_status || 'pending',
     lastInvitedAt: row.last_invited_at || null,
     passwordSetupRequired: Boolean(row.password_setup_required ?? true),
+    bio: String(row.bio || ''),
+    timezone: String(row.timezone || 'Africa/Lagos'),
+    notificationPreferences:
+      row.notification_preferences && typeof row.notification_preferences === 'object'
+        ? row.notification_preferences
+        : { tasks: true, deliverables: true, reviews: true },
+    lastActiveAt: row.last_active_at || null,
+    suspendedAt: row.suspended_at || null,
+    suspendedReason: row.suspended_reason || null,
     createdAt: row.created_at || new Date().toISOString(),
   };
 }
@@ -2210,12 +2220,18 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       }
       if (
         typeof body.employmentStatus === 'string' &&
-        ['active', 'invited', 'on_leave', 'deactivated'].includes(body.employmentStatus)
+        ['active', 'invited', 'on_leave', 'suspended', 'deactivated'].includes(body.employmentStatus)
       ) {
         patch.employment_status = body.employmentStatus;
-        if (body.employmentStatus === 'deactivated') {
-          patch.invite_status = 'deactivated';
-          // Strictly org-scoped deactivation: suspend only THIS org membership (never ban Auth globally)
+        if (body.employmentStatus === 'deactivated' || body.employmentStatus === 'suspended') {
+          if (body.employmentStatus === 'deactivated') {
+            patch.invite_status = 'deactivated';
+          } else {
+            patch.suspended_at = new Date().toISOString();
+            patch.suspended_reason =
+              typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : null;
+          }
+          // Strictly org-scoped deactivation/suspension: suspend only THIS org membership (never ban Auth globally)
           if (existing.auth_user_id) {
             const { error: suspendErr } = await db
               .from('organization_members')
@@ -2239,8 +2255,21 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           if (revokeInvErr && !isMissingTableError(revokeInvErr)) {
             return res.status(400).json({ error: revokeInvErr.message });
           }
+          // Immediately suspend active workspace assignments when staff is suspended/deactivated
+          try {
+            await db
+              .from('staff_workspace_assignments')
+              .update({ status: body.employmentStatus === 'deactivated' ? 'revoked' : 'suspended' })
+              .eq('organization_id', orgId)
+              .eq('staff_id', staffId)
+              .eq('status', 'active');
+          } catch {
+            // Optional table before migration
+          }
         } else if (body.employmentStatus === 'active' && existing.auth_user_id) {
           patch.invite_status = 'active';
+          patch.suspended_at = null;
+          patch.suspended_reason = null;
           const { error: activateErr } = await db
             .from('organization_members')
             .update({ membership_status: 'active' })
@@ -2548,7 +2577,32 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       return { ok: false as const, status: 410, code: 'revoked', error: 'This staff access link has been revoked by an administrator.' };
     }
     if (invite.status === 'accepted') {
-      return { ok: false as const, status: 410, code: 'used', error: 'This staff access link has already been used.' };
+      const { data: activatedStaff } = await db
+        .from('staff_profiles')
+        .select('id, organization_id, auth_user_id, email, employment_status, password_setup_required')
+        .eq('id', invite.staff_id)
+        .eq('organization_id', invite.organization_id)
+        .maybeSingle();
+
+      if (activatedStaff?.employment_status === 'suspended' || activatedStaff?.employment_status === 'deactivated') {
+        return {
+          ok: false as const,
+          status: 403,
+          code: activatedStaff.employment_status,
+          error: `Your staff access for this workspace is currently ${activatedStaff.employment_status}. Contact your workspace administrator.`,
+        };
+      }
+      const isActivated = Boolean(activatedStaff && !activatedStaff.password_setup_required && activatedStaff.auth_user_id);
+      return {
+        ok: false as const,
+        status: 410,
+        code: isActivated ? 'account_already_activated' : 'used',
+        invite,
+        activatedStaff: activatedStaff || null,
+        error: isActivated
+          ? 'Your staff account has already been activated. Sign in with your email and password to open your Staff Execution Portal.'
+          : 'This staff access link has already been used. Sign in if you have already set your password, or request a fresh invitation link from your administrator.',
+      };
     }
     if (invite.status === 'expired' || new Date(invite.expires_at).getTime() <= Date.now()) {
       if (invite.status === 'pending') {
@@ -2577,8 +2631,16 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
     if (!staff || !org) {
       return { ok: false as const, status: 404, code: 'invalid', error: 'Associated staff profile or workspace was not found.' };
     }
-    if (staff.employment_status === 'deactivated' || org.status === 'archived') {
-      return { ok: false as const, status: 403, code: 'deactivated', error: 'Staff access for this workspace is deactivated.' };
+    if (staff.employment_status === 'deactivated' || staff.employment_status === 'suspended' || org.status === 'archived') {
+      return {
+        ok: false as const,
+        status: 403,
+        code: staff.employment_status === 'suspended' ? 'suspended' : 'deactivated',
+        error:
+          staff.employment_status === 'suspended'
+            ? 'Your staff access for this workspace is temporarily suspended.'
+            : 'Staff access for this workspace is deactivated.',
+      };
     }
     return { ok: true as const, invite, staff, org, tokenHash };
   }
@@ -2644,6 +2706,18 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       return { ok: false as const, status: 409, error: 'This staff access link has already been used or revoked.' };
     }
 
+    const revertPendingToken = async () => {
+      try {
+        await db
+          .from('staff_access_invitations')
+          .update({ status: 'pending', accepted_at: null, accepted_by_user_id: null })
+          .eq('id', invite.id)
+          .eq('status', 'accepted');
+      } catch {
+        // Best-effort rollback so transient DB failure never burns an unused invite link
+      }
+    };
+
     const initials =
       `${String(staff.first_name || '')[0] || ''}${String(staff.last_name || '')[0] || ''}`.toUpperCase() ||
       'ST';
@@ -2657,7 +2731,10 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       },
       { onConflict: 'id' }
     );
-    if (upErr) return { ok: false as const, status: 400, error: upErr.message };
+    if (upErr) {
+      await revertPendingToken();
+      return { ok: false as const, status: 400, error: upErr.message };
+    }
 
     const { error: memErr } = await db.from('organization_members').upsert(
       {
@@ -2668,7 +2745,10 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       },
       { onConflict: 'organization_id,user_id' }
     );
-    if (memErr) return { ok: false as const, status: 400, error: memErr.message };
+    if (memErr) {
+      await revertPendingToken();
+      return { ok: false as const, status: 400, error: memErr.message };
+    }
 
     const { error: spErr } = await db
       .from('staff_profiles')
@@ -2680,7 +2760,10 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       })
       .eq('id', staff.id)
       .eq('organization_id', invite.organization_id);
-    if (spErr) return { ok: false as const, status: 400, error: spErr.message };
+    if (spErr) {
+      await revertPendingToken();
+      return { ok: false as const, status: 400, error: spErr.message };
+    }
 
     return { ok: true as const };
   }
@@ -2692,9 +2775,37 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       if (!db) return res.status(503).json({ error: 'Database unavailable.' });
       const check = await validateStaffInvitationToken(db, String(req.query?.token || ''));
       if (!check.ok) {
+        let canOpenPortal = false;
+        let organizationId: string | undefined;
+        const authAdmin = getAuthAdmin(req);
+        const authHeader = String(req.headers?.authorization || '');
+        if (
+          check.code === 'account_already_activated' &&
+          authHeader.startsWith('Bearer ') &&
+          authAdmin?.auth?.getUser &&
+          (check as any).activatedStaff?.auth_user_id
+        ) {
+          try {
+            const { data: callerData } = await authAdmin.auth.getUser(authHeader.slice(7).trim());
+            const callerId = callerData?.user?.id;
+            const callerEmail = String(callerData?.user?.email || '').trim().toLowerCase();
+            if (
+              callerId &&
+              (callerId === (check as any).activatedStaff.auth_user_id ||
+                callerEmail === String((check as any).activatedStaff.email || '').trim().toLowerCase())
+            ) {
+              canOpenPortal = true;
+              organizationId = (check as any).activatedStaff.organization_id;
+            }
+          } catch {
+            // Keep default false
+          }
+        }
         return res.status(check.status).json({
           valid: false,
           status: check.code,
+          canOpenPortal,
+          ...(organizationId ? { organizationId } : {}),
           error: check.error,
         });
       }
@@ -2722,6 +2833,75 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           hasExistingAccount: Boolean(existingProfile?.id) && !staff.password_setup_required,
         },
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Rate-limited, zero-enumeration invitation re-request endpoint
+  const inviteRequestRateMap = new Map<string, number[]>();
+  app.post('/api/staff-invitations/request-new', async (req: any, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const reason = String(req.body?.reason || '').trim().slice(0, 400);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Enter a valid work email address.' });
+      }
+      const clientIp = String(req.ip || req.headers?.['x-forwarded-for'] || 'unknown');
+      const ipKey = crypto.createHash('sha256').update(clientIp).digest('hex').slice(0, 16);
+      const now = Date.now();
+      const recent = (inviteRequestRateMap.get(ipKey) || []).filter((t) => now - t < 15 * 60 * 1000);
+      if (recent.length >= 5) {
+        return res.status(429).json({ error: 'Too many requests. Please wait a few minutes before trying again.' });
+      }
+      recent.push(now);
+      inviteRequestRateMap.set(ipKey, recent);
+
+      const neutralResponse = {
+        requested: true,
+        message: 'If your email is registered with an active workspace, your administrator has been notified to send a fresh access link.',
+      };
+
+      const db = getDb(req);
+      if (!db) return res.json(neutralResponse);
+
+      const { data: matches } = await db
+        .from('staff_profiles')
+        .select('id, organization_id, first_name, last_name, email, employment_status')
+        .eq('email', email)
+        .limit(5);
+
+      for (const sp of matches || []) {
+        if (sp.employment_status === 'deactivated') continue;
+        try {
+          await db.from('staff_invitation_requests').insert({
+            organization_id: sp.organization_id,
+            staff_id: sp.id,
+            email,
+            reason: reason || 'Requested a new onboarding access link from expired/used link page.',
+            status: 'pending',
+            ip_hash: ipKey,
+          });
+        } catch {
+          // Table may not be migrated yet
+        }
+        try {
+          await insertNotification(db, {
+            organizationId: sp.organization_id,
+            recipientUserId: null,
+            staffId: null,
+            notificationType: 'staff_invite_requested',
+            title: `New access link requested: ${sp.first_name} ${sp.last_name}`.trim(),
+            body: `${email} requested a fresh Staff Execution Portal invitation link.`,
+            entityType: 'staff_profiles',
+            entityId: sp.id,
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
+      res.json(neutralResponse);
     } catch (err) {
       next(err);
     }
@@ -3044,10 +3224,10 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         .maybeSingle();
 
       if (staffErr) return res.status(400).json({ error: staffErr.message });
-      if (staffRow && staffRow.employment_status === 'deactivated') {
+      if (staffRow && (staffRow.employment_status === 'deactivated' || staffRow.employment_status === 'suspended')) {
         return res
           .status(403)
-          .json({ error: 'Your staff access for this workspace has been deactivated.' });
+          .json({ error: `Your staff access for this workspace has been ${staffRow.employment_status}.` });
       }
 
       if (!staffRow) {
@@ -3202,7 +3382,7 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         .eq('auth_user_id', req.user.id)
         .maybeSingle();
 
-      if (!isManager && (!myStaff || myStaff.employment_status === 'deactivated' || deliv.assigned_staff_id !== myStaff.id)) {
+      if (!isManager && (!myStaff || myStaff.employment_status === 'deactivated' || myStaff.employment_status === 'suspended' || deliv.assigned_staff_id !== myStaff.id)) {
         return res.status(403).json({ error: 'Active workspace staff access is required for your assigned deliverables.' });
       }
 
@@ -3234,11 +3414,16 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           .json({ error: 'Only managers or administrators can set review approval status.' });
       }
 
-      const evidenceItems = Array.isArray(body.evidenceItems)
-        ? body.evidenceItems
-        : Array.isArray(deliv.evidence_items)
-        ? deliv.evidence_items
-        : [];
+      let evidenceItems: Array<{ title: string; url?: string; notes?: string }> = [];
+      try {
+        evidenceItems = Array.isArray(body.evidenceItems)
+          ? sanitizeEvidenceItems(body.evidenceItems)
+          : Array.isArray(deliv.evidence_items)
+          ? deliv.evidence_items
+          : [];
+      } catch (evErr: any) {
+        return res.status(400).json({ error: evErr?.message || 'Evidence links must use http:// or https://.' });
+      }
       if (
         executionStatus === 'completed' &&
         deliv.requires_evidence &&
@@ -3310,6 +3495,18 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         entityType: 'daily_deliverables',
         entityId: deliverableId,
         details: `Reported status=${executionStatus} (${Math.round(completionRatio * 100)}%).`,
+      });
+
+      await recordStaffActivityLog(db, {
+        organizationId: orgId,
+        staffId: deliv.assigned_staff_id || myStaff?.id || null,
+        actorUserId: req.user.id,
+        action: 'DELIVERABLE_PROGRESS_REPORTED',
+        moduleKey: deliv.module_key || null,
+        projectId: deliv.project_id || null,
+        entityType: 'daily_deliverables',
+        entityId: deliverableId,
+        summary: `Reported "${deliv.title}" as ${executionStatus.replace(/_/g, ' ')} (${Math.round(completionRatio * 100)}%).`,
       });
 
       res.json(mapDeliverableRow(updated));

@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, AlertTriangle, ArrowRight, LogOut, Lock } from 'lucide-react';
+import {
+  ShieldCheck,
+  AlertTriangle,
+  ArrowRight,
+  LogOut,
+  Lock,
+  CheckCircle2,
+  Mail,
+  RefreshCw,
+} from 'lucide-react';
 import { apiRequest } from '../../services/apiClient';
 import { useApp } from '../../contexts/AppContext';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
@@ -18,6 +27,21 @@ interface ValidatedInvite {
   hasExistingAccount: boolean;
 }
 
+type InviteErrorState = {
+  code:
+    | 'expired'
+    | 'revoked'
+    | 'used'
+    | 'account_already_activated'
+    | 'suspended'
+    | 'deactivated'
+    | 'invalid'
+    | 'error';
+  message: string;
+  canOpenPortal?: boolean;
+  organizationId?: string;
+};
+
 export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const { user, logout, hydrateWithToken, setCurrentSection, showToast } = useApp();
   const [token] = useState<string>(() => {
@@ -26,23 +50,34 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
   });
   const [checking, setChecking] = useState(true);
   const [invite, setInvite] = useState<ValidatedInvite | null>(null);
-  const [statusError, setStatusError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<InviteErrorState | null>(null);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [requiresSignIn, setRequiresSignIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // Request new invitation form state
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [requestEmail, setRequestEmail] = useState('');
+  const [requestNote, setRequestNote] = useState('');
+  const [requestSending, setRequestSending] = useState(false);
+  const [requestConfirmation, setRequestConfirmation] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     const validate = async () => {
       if (!token.trim()) {
-        setStatusError('No staff access link token was found in this URL.');
+        setErrorState({
+          code: 'invalid',
+          message: 'No staff access link token was found in this URL.',
+        });
         setChecking(false);
         return;
       }
       setChecking(true);
-      setStatusError(null);
+      setErrorState(null);
       try {
         const res = await apiRequest<{
           valid: boolean;
@@ -54,7 +89,32 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
         }
       } catch (err: any) {
         if (!cancelled) {
-          setStatusError(err?.message || 'This staff access link is invalid, expired, or revoked.');
+          const payload = err?.payload || {};
+          const rawCode = String(payload.status || '').toLowerCase();
+          const code: InviteErrorState['code'] =
+            rawCode === 'expired' ||
+            rawCode === 'revoked' ||
+            rawCode === 'used' ||
+            rawCode === 'account_already_activated' ||
+            rawCode === 'suspended' ||
+            rawCode === 'deactivated' ||
+            rawCode === 'invalid'
+              ? (rawCode as InviteErrorState['code'])
+              : err?.message?.toLowerCase().includes('already been used')
+              ? 'account_already_activated'
+              : err?.message?.toLowerCase().includes('expired')
+              ? 'expired'
+              : err?.message?.toLowerCase().includes('revoked')
+              ? 'revoked'
+              : 'error';
+          setErrorState({
+            code,
+            message:
+              err?.message ||
+              'This staff access link is invalid, expired, or has already been used.',
+            canOpenPortal: Boolean(payload.canOpenPortal),
+            organizationId: payload.organizationId,
+          });
         }
       } finally {
         if (!cancelled) setChecking(false);
@@ -73,13 +133,18 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
     user && invite && signedInEmail && signedInEmail === invitedEmail
   );
 
-  const navigateToPortal = (orgId: string) => {
+  const navigateToPortal = () => {
     if (typeof window !== 'undefined') {
       window.history.replaceState({}, '', '/staff-portal');
     }
     setCurrentSection('staff_portal');
-    void orgId;
     onDone();
+  };
+
+  const navigateToSignIn = () => {
+    if (typeof window !== 'undefined') {
+      window.location.assign('/login');
+    }
   };
 
   const handleAcceptAsSignedInUser = async () => {
@@ -101,7 +166,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
         }
       }
       showToast(`Welcome to ${invite.organizationName}. Your execution portal is ready.`);
-      navigateToPortal(res.organizationId);
+      navigateToPortal();
     } catch (err: any) {
       setSubmitError(err?.message || 'Unable to activate your staff access.');
     } finally {
@@ -161,7 +226,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
           if (error || !data.session?.access_token) {
             throw new Error(
               error?.message ||
-                'Account activated, please sign in on the login page to enter your portal.'
+                'Account activated. Please sign in on the login page to enter your portal.'
             );
           }
           await hydrateWithToken(data.session.access_token, targetOrgId);
@@ -169,7 +234,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
       }
 
       showToast(`Access activated for ${invite.organizationName}.`);
-      navigateToPortal(targetOrgId);
+      navigateToPortal();
     } catch (err: any) {
       if (err?.message?.toLowerCase().includes('already exists')) {
         setRequiresSignIn(true);
@@ -180,11 +245,56 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
     }
   };
 
+  const handleRequestNewInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRequestError(null);
+    setRequestConfirmation(null);
+    setRequestSending(true);
+    try {
+      const res = await apiRequest<{ requested: boolean; message: string }>(
+        '/api/staff-invitations/request-new',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: requestEmail.trim(), reason: requestNote.trim() }),
+        }
+      );
+      setRequestConfirmation(
+        res.message ||
+          'If your email is registered with an active workspace, your administrator has been notified.'
+      );
+      setRequestNote('');
+    } catch (err: any) {
+      setRequestError(err?.message || 'Could not submit your request. Please try again.');
+    } finally {
+      setRequestSending(false);
+    }
+  };
+
+  const errorHeading =
+    errorState?.code === 'account_already_activated'
+      ? 'Account already activated'
+      : errorState?.code === 'expired'
+      ? 'Access link expired'
+      : errorState?.code === 'revoked'
+      ? 'Access link revoked'
+      : errorState?.code === 'suspended'
+      ? 'Access temporarily suspended'
+      : errorState?.code === 'deactivated'
+      ? 'Access deactivated'
+      : 'Access link unavailable';
+
+  const isAlreadyActive = errorState?.code === 'account_already_activated';
+  const showRequestOption =
+    errorState?.code === 'expired' ||
+    errorState?.code === 'revoked' ||
+    errorState?.code === 'used' ||
+    errorState?.code === 'invalid';
+
   return (
     <div className="min-h-screen bg-[#031009] text-[#15221b] flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-[#1d3b29] bg-white p-6 sm:p-8 shadow-2xl">
-        <div className="flex items-center gap-2.5 mb-4">
-          <div className="w-9 h-9 rounded-lg bg-[#9ff63a] text-[#06160a] font-black flex items-center justify-center">
+        <div className="flex items-center gap-2.5 mb-5">
+          <div className="w-9 h-9 rounded-lg bg-[#9ff63a] text-[#06160a] font-black flex items-center justify-center shrink-0">
             D
           </div>
           <div>
@@ -198,22 +308,136 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
         </div>
 
         {checking ? (
-          <p className="text-xs text-[#52635a] py-6">Verifying your unique access link…</p>
-        ) : statusError || !invite ? (
+          <div className="flex items-center gap-2.5 text-xs text-[#52635a] py-6">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#16834b]" />
+            Verifying your unique access link…
+          </div>
+        ) : errorState || !invite ? (
           <div className="space-y-4">
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div
+              className={`rounded-xl border p-4 text-xs flex items-start gap-2.5 ${
+                isAlreadyActive
+                  ? 'border-[#cfe8d7] bg-[#f4fbf6] text-[#184b2e]'
+                  : 'border-rose-200 bg-rose-50 text-rose-900'
+              }`}
+            >
+              {isAlreadyActive ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#16834b]" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              )}
               <div>
-                <div className="font-bold">Access link unavailable</div>
-                <p className="mt-1">{statusError}</p>
+                <div className="font-bold">{errorHeading}</div>
+                <p className="mt-1 leading-relaxed">
+                  {errorState?.message || 'This staff access link is unavailable.'}
+                </p>
+                {isAlreadyActive && (
+                  <p className="mt-2 text-[11px] text-[#356347]">
+                    Onboarding links work once for security. Going forward, use the regular sign-in page to open your dashboard.
+                  </p>
+                )}
               </div>
             </div>
+
+            {isAlreadyActive && user && (
+              <button
+                type="button"
+                onClick={navigateToPortal}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2.5 text-xs font-bold cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Open My Execution Portal
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {!isAlreadyActive && !errorState?.canOpenPortal && (
+              <button
+                type="button"
+                onClick={navigateToSignIn}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2.5 text-xs font-bold cursor-pointer"
+              >
+                Go to sign in
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {isAlreadyActive && !user && (
+              <button
+                type="button"
+                onClick={navigateToSignIn}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2.5 text-xs font-bold cursor-pointer"
+              >
+                Sign in to My Execution Portal
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {showRequestOption && (
+              <div className="pt-2 border-t border-[#eef2ef]">
+                {!requestOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => setRequestOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#dfe7e1] bg-white hover:bg-[#f7faf8] px-4 py-2.5 text-xs font-semibold text-[#15221b] cursor-pointer"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#16834b]" />
+                    Request a new access link
+                  </button>
+                ) : (
+                  <form onSubmit={handleRequestNewInvite} className="space-y-2.5">
+                    <div className="text-[11px] font-bold text-[#15221b]">
+                      Notify your workspace administrator
+                    </div>
+                    {requestError && (
+                      <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-900">
+                        {requestError}
+                      </div>
+                    )}
+                    {requestConfirmation && (
+                      <div className="rounded-lg border border-[#cfe8d7] bg-[#f4fbf6] p-2.5 text-[11px] text-[#184b2e]">
+                        {requestConfirmation}
+                      </div>
+                    )}
+                    <input
+                      required
+                      type="email"
+                      value={requestEmail}
+                      onChange={(e) => setRequestEmail(e.target.value)}
+                      placeholder="Your work email address"
+                      className="w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs bg-white outline-none focus:border-[#16834b]"
+                    />
+                    <input
+                      value={requestNote}
+                      onChange={(e) => setRequestNote(e.target.value)}
+                      placeholder="Optional note (e.g. previous link expired)"
+                      className="w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs bg-white outline-none focus:border-[#16834b]"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        disabled={requestSending}
+                        className="flex-1 rounded-lg bg-[#10251a] hover:bg-[#1a3a29] text-white px-3 py-2 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                      >
+                        {requestSending ? 'Sending…' : 'Send request'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRequestOpen(false)}
+                        className="rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs font-semibold text-[#52635a] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined') window.location.assign('/login');
-              }}
-              className="w-full rounded-lg border border-[#dfe7e1] px-4 py-2.5 text-xs font-semibold text-[#15221b] cursor-pointer"
+              onClick={navigateToSignIn}
+              className="w-full rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-semibold text-[#52635a] hover:bg-[#f7faf8] cursor-pointer"
             >
               Return to sign in
             </button>
@@ -279,7 +503,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
                     autoComplete={requiresSignIn ? 'current-password' : 'new-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="block w-full mt-1 border border-[#dfe7e1] rounded-lg px-3 py-2 text-xs bg-white"
+                    className="block w-full mt-1 border border-[#dfe7e1] rounded-lg px-3 py-2 text-xs bg-white outline-none focus:border-[#16834b]"
                   />
                 </label>
                 {!requiresSignIn && (
@@ -292,7 +516,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
                       autoComplete="new-password"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="block w-full mt-1 border border-[#dfe7e1] rounded-lg px-3 py-2 text-xs bg-white"
+                      className="block w-full mt-1 border border-[#dfe7e1] rounded-lg px-3 py-2 text-xs bg-white outline-none focus:border-[#16834b]"
                     />
                   </label>
                 )}

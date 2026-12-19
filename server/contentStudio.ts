@@ -33,6 +33,7 @@ import {
   isMissingTableError,
   recordAuditLogDb,
 } from './supabaseRepo.ts';
+import { userHasStaffModuleCapability } from './staffPortalRoutes.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { normalizeEnvValue } from './dataStore.ts';
 
@@ -1022,6 +1023,22 @@ export function registerContentStudioRoutes(
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.read', 'content.write', 'approvals.review', 'org.manage']))) return;
 
+      const projectIdFilter =
+        typeof req.query?.projectId === 'string' && UUID_REGEX.test(req.query.projectId.trim())
+          ? req.query.projectId.trim()
+          : null;
+
+      let postsQuery = db
+        .from('content_posts')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('target_date', { ascending: true, nullsFirst: false })
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (projectIdFilter) {
+        postsQuery = postsQuery.eq('project_id', projectIdFilter);
+      }
+
       const [orgRes, brandProfile, assets, plansRes, postsRes, metaChannels] = await Promise.all([
         db.from('organizations').select('id, name, timezone, industry, website').eq('id', orgId).maybeSingle(),
         getBrandProfileDb(db, orgId).catch(() => null),
@@ -1032,13 +1049,7 @@ export function registerContentStudioRoutes(
           .eq('organization_id', orgId)
           .order('created_at', { ascending: false })
           .limit(25),
-        db
-          .from('content_posts')
-          .select('*')
-          .eq('organization_id', orgId)
-          .order('target_date', { ascending: true, nullsFirst: false })
-          .order('created_at', { ascending: false })
-          .limit(200),
+        postsQuery,
         fetchConnectedMetaSocialChannels(db, orgId, fetchImpl),
       ]);
 
@@ -1442,6 +1453,10 @@ STRICT RULES:
         return res.status(400).json({ error: 'Workspace context mismatch.' });
       }
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      const createCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'create');
+      if (createCap.enforced && !createCap.allowed) {
+        return res.status(403).json({ error: 'Your Content Studio assignment does not allow creating posts.' });
+      }
 
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId);
       if (!gate.allowed) {
@@ -1568,6 +1583,10 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
+      const editCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'edit');
+      if (editCap.enforced && !editCap.allowed) {
+        return res.status(403).json({ error: 'Your Content Studio assignment does not allow editing posts.' });
+      }
 
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
@@ -1729,6 +1748,10 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
+      const approveCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'approve');
+      if (approveCap.enforced && !approveCap.allowed) {
+        return res.status(403).json({ error: 'Only managers or approvers can approve content posts.' });
+      }
 
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
@@ -1787,6 +1810,10 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
+      const batchApproveCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'approve');
+      if (batchApproveCap.enforced && !batchApproveCap.allowed) {
+        return res.status(403).json({ error: 'Only managers or approvers can batch-approve content posts.' });
+      }
 
       const rawIds = Array.isArray(req.body?.postIds) ? req.body.postIds : [];
       const postIds = rawIds.filter((id: any) => typeof id === 'string' && UUID_REGEX.test(id));
@@ -1839,6 +1866,10 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      const deleteCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'delete');
+      if (deleteCap.enforced && !deleteCap.allowed) {
+        return res.status(403).json({ error: 'Your Content Studio assignment does not allow deleting posts.' });
+      }
 
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
@@ -2186,6 +2217,10 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
+      const pubCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'publish');
+      if (pubCap.enforced && !pubCap.allowed) {
+        return res.status(403).json({ error: 'Your Content Studio assignment does not allow scheduling or publishing posts.' });
+      }
 
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });

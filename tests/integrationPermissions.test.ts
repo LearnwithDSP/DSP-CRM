@@ -429,23 +429,29 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
       }
 
       if (table === 'integration_connections') {
-        const filters: Record<string, any> = {};
+        const filters: Array<(c: any) => boolean> = [];
         return {
           select() {
             return this;
           },
           eq(col: string, val: any) {
-            filters[col] = val;
+            filters.push((c) => (c as any)[col] === val);
+            return this;
+          },
+          not(col: string, operator: string, val: any) {
+            if (operator === 'is' && val === null) {
+              filters.push((c) => (c as any)[col] !== null && (c as any)[col] !== undefined);
+            } else {
+              filters.push((c) => (c as any)[col] !== val);
+            }
             return this;
           },
           maybeSingle: async () => {
-            const match = connections.find((c) =>
-              Object.entries(filters).every(([k, v]) => (c as any)[k] === v)
-            );
+            const match = connections.find((c) => filters.every((fn) => fn(c)));
             return { data: match ? { ...match } : null, error: null };
           },
           then(resolve: any) {
-            const matched = connections.filter((c) => Object.entries(filters).every(([k, v]) => (c as any)[k] === v));
+            const matched = connections.filter((c) => filters.every((fn) => fn(c)));
             resolve({ data: matched, count: matched.length, error: null });
           },
           update(patch: any) {

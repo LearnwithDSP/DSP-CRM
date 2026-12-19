@@ -480,7 +480,6 @@ export interface WorkflowRule {
   category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
   triggerEvent: string;
   actionSummary: string;
-  definition?: Record<string, any>;
   version: number;
   isActive: boolean;
   executionCount: number;
@@ -1669,6 +1668,116 @@ export type DeliverableReviewStatus =
   | 'approved'
   | 'returned_for_correction';
 
+export type StaffModuleKey =
+  | 'content'
+  | 'crm'
+  | 'engagement'
+  | 'marketing'
+  | 'ads'
+  | 'inbox'
+  | 'automation'
+  | 'reports'
+  | 'intelligence'
+  | 'students'
+  | 'programmatic'
+  | 'finance'
+  | 'contracts';
+
+export type StaffAccessLevel = 'viewer' | 'contributor' | 'operator' | 'manager';
+
+export type StaffCapability =
+  | 'view'
+  | 'create'
+  | 'edit'
+  | 'submit_for_review'
+  | 'approve'
+  | 'publish'
+  | 'delete'
+  | 'export'
+  | 'reply'
+  | 'manage';
+
+export interface StaffWorkspaceAssignment {
+  id: string;
+  organizationId: string;
+  staffId: string;
+  projectId: string | null;
+  projectName?: string | null;
+  moduleKey: StaffModuleKey;
+  accessLevel: StaffAccessLevel;
+  capabilities: StaffCapability[];
+  status: 'active' | 'suspended' | 'revoked';
+  startsAt: string;
+  expiresAt: string | null;
+  notes: string;
+  assignedBy: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface StaffProjectSummary {
+  id: string;
+  organizationId: string | null;
+  projectCode: string;
+  name: string;
+  projectType: string;
+  status: string;
+  startDate: string | null;
+  targetEndDate: string | null;
+}
+
+export interface StaffTaskComment {
+  id: string;
+  authorId: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface StaffPortalTask {
+  id: string;
+  organizationId: string;
+  itemKind: 'task' | 'approval';
+  category: string;
+  title: string;
+  description: string;
+  assignedTo: string | null;
+  assignedStaffId: string | null;
+  projectId: string | null;
+  projectName?: string | null;
+  moduleKey: StaffModuleKey | null;
+  linkedDeliverableId: string | null;
+  relatedEntityType: string | null;
+  relatedEntityId: string | null;
+  dueAt: string | null;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  status: 'pending' | 'in_progress' | 'ready_for_review' | 'changes_requested' | 'approved' | 'rejected' | 'completed';
+  reviewStatus: string;
+  staffNotes: string;
+  reviewFeedback: string;
+  evidenceItems: Array<{ title: string; url?: string; notes?: string }>;
+  comments: StaffTaskComment[];
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface StaffActivityLogEntry {
+  id: string;
+  organizationId: string;
+  staffId: string | null;
+  actorUserId: string | null;
+  action: string;
+  moduleKey: string | null;
+  projectId: string | null;
+  entityType: string | null;
+  entityId: string | null;
+  summary: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface StaffProfileRecord {
   id: string;
   organizationId: string;
@@ -1682,15 +1791,21 @@ export interface StaffProfileRecord {
   department: string;
   jobTitle: string;
   staffCode: string | null;
-  employmentStatus: 'active' | 'invited' | 'on_leave' | 'deactivated';
+  employmentStatus: 'active' | 'invited' | 'on_leave' | 'suspended' | 'deactivated';
   roleKey: 'client_owner' | 'client_admin' | 'client_manager' | 'client_staff';
   managerStaffId: string | null;
   startDate: string | null;
   avatarUrl: string | null;
   dailySuccessThreshold: number;
-  inviteStatus: 'pending' | 'invited' | 'active' | 'deactivated';
+  inviteStatus: 'pending' | 'invited' | 'active' | 'expired' | 'revoked' | 'deactivated';
   lastInvitedAt: string | null;
   passwordSetupRequired: boolean;
+  bio?: string;
+  timezone?: string;
+  notificationPreferences?: { tasks?: boolean; deliverables?: boolean; reviews?: boolean };
+  lastActiveAt?: string | null;
+  suspendedAt?: string | null;
+  suspendedReason?: string | null;
   createdAt: string;
 }
 

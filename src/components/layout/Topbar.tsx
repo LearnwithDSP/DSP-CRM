@@ -50,6 +50,18 @@ export const Topbar: React.FC<TopbarProps> = ({
   const totalBadgeCount = unreadNotifs.length + pendingCount;
   const billingSummary = workspace?.billingSummary;
   const canOpenPlatformAdmin = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+  const canSeeWorkspaceShortcuts = Boolean(
+    user?.isPlatformSuperAdmin ||
+      isPlatformAdmin ||
+      workspace?.permissions.includes('*') ||
+      workspace?.permissions.some((p) => ['org.manage', 'crm.read', 'crm.write', 'reports.read'].includes(p))
+  );
+  const canSeeSettings = Boolean(
+    user?.isPlatformSuperAdmin ||
+      isPlatformAdmin ||
+      workspace?.permissions.includes('*') ||
+      workspace?.permissions.some((p) => ['org.manage', 'settings.manage'].includes(p))
+  );
 
   const markRead = async (id: string) => {
     try {
@@ -124,15 +136,17 @@ export const Topbar: React.FC<TopbarProps> = ({
             </button>
           )}
 
-        <div className="hidden md:flex items-center relative">
-          <Search className="w-3.5 h-3.5 text-[#718078] absolute left-3 pointer-events-none" />
-          <input
-            value={globalSearch}
-            onChange={(e) => onGlobalSearchChange(e.target.value)}
-            placeholder="Search clients, leads, campaigns…"
-            className="w-[220px] border border-[#e6ece8] rounded-[9px] py-[8px] pl-8 pr-3 text-[12px] bg-[#fafcfb] outline-none focus:border-[#16834b]"
-          />
-        </div>
+        {canSeeWorkspaceShortcuts && (
+          <div className="hidden md:flex items-center relative">
+            <Search className="w-3.5 h-3.5 text-[#718078] absolute left-3 pointer-events-none" />
+            <input
+              value={globalSearch}
+              onChange={(e) => onGlobalSearchChange(e.target.value)}
+              placeholder="Search clients, leads, campaigns…"
+              className="w-[220px] border border-[#e6ece8] rounded-[9px] py-[8px] pl-8 pr-3 text-[12px] bg-[#fafcfb] outline-none focus:border-[#16834b]"
+            />
+          </div>
+        )}
 
         <button
           type="button"
@@ -141,12 +155,6 @@ export const Topbar: React.FC<TopbarProps> = ({
             const canDashboard = Boolean(workspace?.permissions.includes('*') || workspace?.permissions.some((permission) => ['reports.read','org.manage','dashboard.read'].includes(permission)));
             const section = isPlatform ? 'platform_admin' : canDashboard ? 'dashboard' : 'staff_portal';
             setCurrentSection(section);
-            if (isPlatform) window.location.assign('/admin-dashboard');
-            else {
-              const slug = (user?.email || '').split('@')[0] || 'workspace';
-              const dashboardPath = `/${slug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,48) || 'workspace'}-dashboard`;
-              window.location.assign(section === 'staff_portal' ? '/staff-portal' : dashboardPath);
-            }
           }}
           title="Return to your dashboard"
           aria-label="Return to your dashboard"
@@ -219,22 +227,25 @@ export const Topbar: React.FC<TopbarProps> = ({
           </div>
         )}
 
-        <button
-          onClick={onOpenQuickAction}
-          className="w-9 h-9 border border-[#e6ece8] rounded-[9px] bg-white hover:bg-[#eaf5ee] text-[#16834b] flex items-center justify-center cursor-pointer"
-          aria-label="Quick create"
-          title="Quick Create Lead or Workspace"
-        >
-          <Plus className="w-4 h-4" />
-        </button>
+        {canSeeWorkspaceShortcuts && (
+          <button
+            onClick={onOpenQuickAction}
+            className="w-9 h-9 border border-[#e6ece8] rounded-[9px] bg-white hover:bg-[#eaf5ee] text-[#16834b] flex items-center justify-center cursor-pointer"
+            aria-label="Quick create"
+            title="Quick Create Lead or Workspace"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        )}
 
-        <div
-          onClick={() => setCurrentSection('settings')}
-          title={`${user?.fullName} · Workspace settings`}
+        <button
+          type="button"
+          onClick={() => setCurrentSection(canSeeSettings ? 'settings' : 'staff_portal')}
+          title={canSeeSettings ? `${user?.fullName} · Workspace settings` : `${user?.fullName} · Execution portal`}
           className="w-8 h-8 rounded-full bg-[#d8f0e1] text-[#17633a] flex items-center justify-center font-extrabold text-xs cursor-pointer shrink-0"
         >
           {user?.avatarInitials || 'PE'}
-        </div>
+        </button>
       </div>
     </header>
   );

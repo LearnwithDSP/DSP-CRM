@@ -1,8 +1,8 @@
 -- =============================================================================
 -- DSP CRM — INTELLIGENT AUTOMATION CENTRE & EXECUTION ENGINE MIGRATION
 -- Self-contained, additive, idempotent migration. Safe to run in Supabase SQL Editor.
--- Creates base workflows/workflow_execution_logs tables if absent, then extends
--- them cleanly without altering or dropping existing records.
+-- Creates base tables if absent AND adds any missing columns via ALTER TABLE ...
+-- ADD COLUMN IF NOT EXISTS so pre-existing partial/legacy tables upgrade cleanly.
 -- =============================================================================
 
 DO $$
@@ -13,7 +13,7 @@ BEGIN
 END $$;
 
 -- -----------------------------------------------------------------------------
--- 1. ENSURE BASE WORKFLOWS & WORKFLOW_EXECUTION_LOGS EXIST, THEN EXTEND WORKFLOWS
+-- 1. WORKFLOWS (BASE + EXTENDED COLUMNS)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.workflows (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -29,19 +29,14 @@ CREATE TABLE IF NOT EXISTS public.workflows (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS public.workflow_execution_logs (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-  workflow_id UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
-  idempotency_key TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
-  error_message TEXT,
-  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  finished_at TIMESTAMPTZ,
-  UNIQUE (workflow_id, idempotency_key)
-);
-
 ALTER TABLE public.workflows
+  ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'lead_management',
+  ADD COLUMN IF NOT EXISTS trigger_event TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS definition JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS execution_count INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS last_run_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'draft',
   ADD COLUMN IF NOT EXISTS active_version_id UUID,
@@ -88,9 +83,9 @@ CREATE TABLE IF NOT EXISTS public.workflow_versions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   workflow_id UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
-  version_number INT NOT NULL CHECK (version_number >= 1),
+  version_number INT NOT NULL DEFAULT 1 CHECK (version_number >= 1),
   definition JSONB NOT NULL DEFAULT '{}'::jsonb,
-  trigger_event TEXT NOT NULL,
+  trigger_event TEXT NOT NULL DEFAULT '',
   trigger_config JSONB NOT NULL DEFAULT '{}'::jsonb,
   change_summary TEXT NOT NULL DEFAULT '',
   is_published BOOLEAN NOT NULL DEFAULT FALSE,
@@ -100,6 +95,30 @@ CREATE TABLE IF NOT EXISTS public.workflow_versions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (workflow_id, version_number)
 );
+
+ALTER TABLE public.workflow_versions
+  ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS workflow_id UUID REFERENCES public.workflows(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS version_number INT NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS definition JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS trigger_event TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS trigger_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS change_summary TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS is_published BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS approved_by UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'workflow_versions' AND column_name = 'version'
+  ) THEN
+    EXECUTE 'UPDATE public.workflow_versions SET version_number = COALESCE(version, 1) WHERE version_number = 1 AND version IS NOT NULL';
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_workflow_versions_org_wf
   ON public.workflow_versions (organization_id, workflow_id, version_number DESC);
@@ -124,13 +143,43 @@ CREATE TABLE IF NOT EXISTS public.workflow_events (
   UNIQUE (organization_id, idempotency_key)
 );
 
+ALTER TABLE public.workflow_events
+  ADD COLUMN IF NOT EXISTS event_type TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS entity_type TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS entity_id TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS depth INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS root_event_id UUID,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending',
+  ADD COLUMN IF NOT EXISTS error_message TEXT,
+  ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS idx_workflow_events_org_status
   ON public.workflow_events (organization_id, status, created_at DESC);
 
 -- -----------------------------------------------------------------------------
--- 4. EXTEND PUBLIC.WORKFLOW_EXECUTION_LOGS FOR FULL EXECUTION STATE & TRACE
+-- 4. WORKFLOW EXECUTION LOGS (BASE + EXTENDED STATE & TRACE)
 -- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.workflow_execution_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  workflow_id UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+  idempotency_key TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+  error_message TEXT,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ,
+  UNIQUE (workflow_id, idempotency_key)
+);
+
 ALTER TABLE public.workflow_execution_logs
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'queued',
+  ADD COLUMN IF NOT EXISTS error_message TEXT,
+  ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS workflow_version_id UUID REFERENCES public.workflow_versions(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS event_id UUID REFERENCES public.workflow_events(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS trigger_event TEXT NOT NULL DEFAULT '',
@@ -196,6 +245,23 @@ CREATE TABLE IF NOT EXISTS public.workflow_execution_steps (
   UNIQUE (execution_id, step_id, sequence_index)
 );
 
+ALTER TABLE public.workflow_execution_steps
+  ADD COLUMN IF NOT EXISTS step_id TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS step_type TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS step_label TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS sequence_index INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending',
+  ADD COLUMN IF NOT EXISTS input_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS output_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS error_message TEXT,
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS attempt_count INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS max_attempts INT NOT NULL DEFAULT 3,
+  ADD COLUMN IF NOT EXISTS duration_ms INT,
+  ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS idx_workflow_steps_exec
   ON public.workflow_execution_steps (organization_id, execution_id, sequence_index ASC);
 
@@ -225,6 +291,23 @@ CREATE TABLE IF NOT EXISTS public.workflow_jobs (
   UNIQUE (organization_id, idempotency_key)
 );
 
+ALTER TABLE public.workflow_jobs
+  ADD COLUMN IF NOT EXISTS workflow_version_id UUID REFERENCES public.workflow_versions(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS step_id TEXT,
+  ADD COLUMN IF NOT EXISTS job_type TEXT NOT NULL DEFAULT 'execute_execution',
+  ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'queued',
+  ADD COLUMN IF NOT EXISTS run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS lock_token TEXT,
+  ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS max_attempts INT NOT NULL DEFAULT 4,
+  ADD COLUMN IF NOT EXISTS last_error TEXT,
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS idx_workflow_jobs_due
   ON public.workflow_jobs (status, run_at ASC)
   WHERE status IN ('queued', 'locked');
@@ -251,6 +334,21 @@ CREATE TABLE IF NOT EXISTS public.workflow_approvals (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.workflow_approvals
+  ADD COLUMN IF NOT EXISTS execution_id UUID REFERENCES public.workflow_execution_logs(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS step_id TEXT,
+  ADD COLUMN IF NOT EXISTS approval_type TEXT NOT NULL DEFAULT 'step_execution',
+  ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS summary TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS proposed_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending',
+  ADD COLUMN IF NOT EXISTS requested_by UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS review_notes TEXT,
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS idx_workflow_approvals_org_status
   ON public.workflow_approvals (organization_id, status, created_at DESC);
 
@@ -272,6 +370,17 @@ CREATE TABLE IF NOT EXISTS public.workflow_schedules (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (workflow_id)
 );
+
+ALTER TABLE public.workflow_schedules
+  ADD COLUMN IF NOT EXISTS workflow_version_id UUID REFERENCES public.workflow_versions(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS schedule_type TEXT NOT NULL DEFAULT 'daily',
+  ADD COLUMN IF NOT EXISTS schedule_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'Africa/Lagos',
+  ADD COLUMN IF NOT EXISTS next_run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS last_run_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS idx_workflow_schedules_due
   ON public.workflow_schedules (is_active, next_run_at ASC)
@@ -296,6 +405,17 @@ CREATE TABLE IF NOT EXISTS public.workflow_dead_letters (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.workflow_dead_letters
+  ADD COLUMN IF NOT EXISTS job_id UUID REFERENCES public.workflow_jobs(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS step_id TEXT,
+  ADD COLUMN IF NOT EXISTS failure_reason TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS retry_count INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'open',
+  ADD COLUMN IF NOT EXISTS retried_by UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS retried_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS idx_workflow_dead_letters_org
   ON public.workflow_dead_letters (organization_id, status, created_at DESC);
 
@@ -316,6 +436,19 @@ CREATE TABLE IF NOT EXISTS public.workflow_action_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (organization_id, idempotency_key)
 );
+
+ALTER TABLE public.workflow_action_logs
+  ADD COLUMN IF NOT EXISTS step_id TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS action_type TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS target_entity_type TEXT,
+  ADD COLUMN IF NOT EXISTS target_entity_id TEXT,
+  ADD COLUMN IF NOT EXISTS provider_key TEXT,
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'succeeded',
+  ADD COLUMN IF NOT EXISTS request_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS response_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS error_message TEXT,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS idx_workflow_action_logs_exec
   ON public.workflow_action_logs (organization_id, execution_id, created_at ASC);

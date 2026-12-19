@@ -80,9 +80,9 @@ const DspSmartShell: React.FC = () => {
 
   const sectionPermissions: Record<string, string[]> = {
     dashboard: ['reports.read','org.manage','dashboard.read'], clients: ['org.manage','clients.read'],
-    crm: ['crm.read','crm.write'], engagement: ['marketing.read','marketing.write'],
+    crm: ['crm.read','crm.write'], engagement: ['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write'],
     intelligence: ['reports.read','okr.read','okr.review','org.manage'], marketing: ['marketing.read','marketing.write'],
-    content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.reply'],
+    content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.write','inbox.reply'],
     programmatic: ['programmatic.read','programmatic.write'], publishers: ['publishers.read','publishers.write'],
     inventory: ['inventory.read','inventory.write'], supply: ['supply.read','supply.write'], ai: ['ai.use'],
     automation: ['automation.read','automation.write'], students: ['students.read','students.write'],
@@ -142,8 +142,9 @@ const DspSmartShell: React.FC = () => {
       currentSection === 'dashboard' &&
       hasPermission('okr.self') &&
       !hasPermission('reports.read') &&
-      !hasPermission('crm.read') &&
       !hasPermission('org.manage') &&
+      !hasPermission('team.manage') &&
+      !hasPermission('staff.manage') &&
       !user.isPlatformSuperAdmin
     ) {
       setCurrentSection('staff_portal');
