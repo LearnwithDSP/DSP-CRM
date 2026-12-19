@@ -8,6 +8,7 @@ import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
 import { PublicHomepage } from './modules/marketing/PublicHomepage';
 import { HelpCenter } from './modules/marketing/HelpCenter';
+import { LegalPage } from './modules/marketing/LegalPage';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 const CommandCentreModule = React.lazy(() => import('./modules/dashboard/CommandCentreModule').then((m) => ({ default: m.CommandCentreModule })));
@@ -42,12 +43,14 @@ import {
 } from './components/billing/ContextualUpgradeBanner';
 import { ModalShell } from './components/ui/DataPrimitives';
 
-type PublicView = 'home' | 'login' | 'register' | 'admin_login' | 'help';
+type PublicView = 'home' | 'login' | 'register' | 'admin_login' | 'help' | 'privacy' | 'terms';
 
 function resolveInitialPublicView(): PublicView {
   if (typeof window === 'undefined') return 'home';
   const path = window.location.pathname.toLowerCase();
   if (path.startsWith('/help')) return 'help';
+  if (path.startsWith('/privacy-policy')) return 'privacy';
+  if (path.startsWith('/terms-of-service')) return 'terms';
   if (path.startsWith('/platform-admin')) return 'admin_login';
   if (path.startsWith('/register') || path.startsWith('/signup')) return 'register';
   if (path.startsWith('/login') || path.startsWith('/signin') || path.startsWith('/upgrade')) {
@@ -186,6 +189,8 @@ const DspSmartShell: React.FC = () => {
   }
 
   if (publicView === 'help') return <HelpCenter />;
+  if (publicView === 'privacy') return <LegalPage kind="privacy" onBack={() => navigatePublic('home', '/')} />;
+  if (publicView === 'terms') return <LegalPage kind="terms" onBack={() => navigatePublic('home', '/')} />;
 
   if (supabaseRecoveryMode) {
     return (

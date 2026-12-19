@@ -22,6 +22,7 @@ import { registerMetaOAuthRoutes, type MetaOAuthOptions } from './server/metaOAu
 import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
 import { registerProviderConnectionRoutes, type ProviderRoutesOptions } from './server/providerConnections.ts';
 import { registerCentralEmailRoutes } from './server/centralEmail.ts';
+import { registerExternalOAuthRoutes } from './server/externalOAuth.ts';
 import { registerEmailCampaignPlanRoutes } from './server/emailCampaignPlans.ts';
 import { registerEmailCampaignDispatcher } from './server/emailCampaignDispatcher.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
@@ -4812,6 +4813,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   registerCentralEmailRoutes(app, {
+    serviceDb: metaServiceDb,
+    requireAuth,
+    assertOrgAccess,
+  });
+
+  registerExternalOAuthRoutes(app, {
     serviceDb: metaServiceDb,
     requireAuth,
     assertOrgAccess,
