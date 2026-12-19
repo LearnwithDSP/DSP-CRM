@@ -2259,8 +2259,10 @@ export const ContentStudioModule: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    disabled={['video', 'short', 'story'].includes(editFormat)}
                     onClick={() => setCreativeChoice('ai')}
-                    className={`px-2.5 py-2 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                    title={['video', 'short', 'story'].includes(editFormat) ? 'Paddy AI image generation is available for image and carousel formats only.' : 'Create an image with Paddy AI'}
+                    className={`px-2.5 py-2 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-35 ${
                       creativeChoice === 'ai'
                         ? 'bg-white border-[#16834b] text-[#15221b]'
                         : 'bg-white/60 border-[#dfe7e1] text-[#647168]'
