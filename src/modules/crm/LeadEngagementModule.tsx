@@ -12,7 +12,7 @@ export const LeadEngagementModule: React.FC = () => {
   const contacts = workspace?.contacts || [];
   const [channel, setChannel] = useState<'email' | 'whatsapp'>('email');
   const [segment, setSegment] = useState('all');
-  const [savedSegments, setSavedSegments] = useState<Array<{id:string;name:string}>>([]);
+  const [savedSegments, setSavedSegments] = useState<Array<{id:string;name:string;description?:string;conditions?:Array<{field:string;operator:string;value?:unknown}>;match_mode?:'all'|'any';segment_type?:'manual'|'dynamic'}>>([]);
   const [savedSegmentContactIds, setSavedSegmentContactIds] = useState<string[] | null>(null);
   const [objective, setObjective] = useState('');
   const [draft, setDraft] = useState('');
@@ -27,8 +27,23 @@ export const LeadEngagementModule: React.FC = () => {
   const [consentEvidence, setConsentEvidence] = useState<Record<string, string>>({});
 
   const segments = useMemo(() => Array.from(new Set(contacts.flatMap((contact) => contact.tags || []))).sort(), [contacts]);
-  useEffect(() => { if (!activeOrgId || activeOrgId === 'all') { setSavedSegments([]); return; } let cancelled=false; apiRequest<Array<{id:string;name:string}>>('/api/crm/lead-segments',{headers:{'X-Organization-Id':activeOrgId}}).then(rows=>{if(!cancelled)setSavedSegments(rows||[]);}).catch(()=>{if(!cancelled)setSavedSegments([]);}); return ()=>{cancelled=true;}; },[activeOrgId]);
+  useEffect(() => { setSegment('all'); setSavedSegmentContactIds(null); if (!activeOrgId || activeOrgId === 'all') { setSavedSegments([]); return; } let cancelled=false; apiRequest<Array<{id:string;name:string;description?:string;conditions?:Array<{field:string;operator:string;value?:unknown}>;match_mode?:'all'|'any';segment_type?:'manual'|'dynamic'}>>('/api/crm/lead-segments',{headers:{'X-Organization-Id':activeOrgId}}).then(rows=>{if(!cancelled)setSavedSegments(rows||[]);}).catch(()=>{if(!cancelled)setSavedSegments([]);}); return ()=>{cancelled=true;}; },[activeOrgId]);
   useEffect(() => { if (!segment.startsWith('saved:') || !activeOrgId || activeOrgId === 'all') { setSavedSegmentContactIds(null); return; } let cancelled=false; const id=segment.slice(6); apiRequest<{contactIds:string[]}>(`/api/crm/lead-segments/${id}/preview`,{method:'POST',headers:{'X-Organization-Id':activeOrgId},body:'{}'}).then(r=>{if(!cancelled)setSavedSegmentContactIds(r.contactIds||[]);}).catch((e:any)=>{if(!cancelled){setSavedSegmentContactIds([]);setError(e?.message||'Could not evaluate saved segment.');}}); return ()=>{cancelled=true;}; },[segment,activeOrgId]);
+  const selectedSavedSegment = useMemo(
+    () => segment.startsWith('saved:') ? savedSegments.find((item) => item.id === segment.slice(6)) || null : null,
+    [segment, savedSegments]
+  );
+  const audienceSegmentLabel = segment === 'all'
+    ? 'All contacts'
+    : selectedSavedSegment?.name || (segment.startsWith('saved:') ? 'Selected saved segment' : segment);
+  const audienceSegmentDefinition = selectedSavedSegment
+    ? JSON.stringify({
+        type: selectedSavedSegment.segment_type || 'dynamic',
+        description: selectedSavedSegment.description || '',
+        matchMode: selectedSavedSegment.match_mode || 'all',
+        conditions: selectedSavedSegment.conditions || [],
+      })
+    : segment === 'all' ? 'All contacts in this workspace' : JSON.stringify({ type: 'CRM tag', tag: segment });
   const audience = contacts.filter((contact) => segment === 'all' || (segment.startsWith('saved:') ? (savedSegmentContactIds||[]).includes(contact.id) : (contact.tags || []).includes(segment)));
   const eligible = audience.filter((contact) => channel === 'email' && channelConsents[contact.id] === 'opted_in' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email?.trim() || ''));
   const missing = audience.length - eligible.length;
@@ -89,7 +104,9 @@ export const LeadEngagementModule: React.FC = () => {
             'Follow my objective precisely. Make the opening specific to the audience and situation, explain a concrete relevant benefit, and include one clear call to action.',
             'For email, format as Subject: on the first line, then Preview: on the second line, then the complete email with natural paragraphs and sign-off. No generic filler or invented prices, offers, dates, testimonials, or guarantees.',
             'Channel: ' + channel + '.',
-            'Audience segment: ' + (segment === 'all' ? 'All contacts' : segment) + '.',
+            'Audience segment name: ' + audienceSegmentLabel + '.',
+            'Audience segment definition: ' + audienceSegmentDefinition + '.',
+            'Audience size: ' + audience.length + ' contacts. Tailor the message to the segment criteria, needs, and likely context. Do not assume every contact has identical circumstances or invent personal details.',
             'Objective: ' + objective.trim() + '.',
             'Tone: ' + tone + '.',
             'Use the project brand profile and verified business context available to you.',
@@ -118,7 +135,7 @@ export const LeadEngagementModule: React.FC = () => {
     setSaving(true);
     setError(null);
     try {
-      const campaignName = `${channel === 'email' ? 'Email' : 'WhatsApp'} nurture · ${segment === 'all' ? 'All contacts' : segment}`;
+      const campaignName = `${channel === 'email' ? 'Email' : 'WhatsApp'} nurture · ${audienceSegmentLabel}`;
       const savedCampaign = await apiRequest<{ recipientSnapshot?: { eligible: number; excluded: number } }>('/api/marketing/campaigns', {
         method: 'POST',
         headers: { 'X-Organization-Id': organizationId },
@@ -126,7 +143,7 @@ export const LeadEngagementModule: React.FC = () => {
           organizationId,
           name: campaignName,
           channel,
-          audienceSegment: `${segment === 'all' ? 'All contacts' : segment} · ${eligible.length} currently eligible`,
+          audienceSegment: `${audienceSegmentLabel} · ${eligible.length} currently eligible`,
           subjectOrTemplate: channel === 'email' ? (draft.split('\n')[0] || 'Email follow-up') : 'WhatsApp follow-up',
           bodyContent: draft,
           contactIds: audience.map((contact) => contact.id),
@@ -196,6 +213,6 @@ export const LeadEngagementModule: React.FC = () => {
         <div className="mt-4 p-3 rounded-lg bg-[#f7f9f7] border border-[#e8eee9] flex gap-2"><AlertCircle className="w-4 h-4 text-[#718078] shrink-0 mt-0.5"/><p className="text-[11px] leading-relaxed text-[#647168]">This screen submits campaigns for approval; it does not send immediately. Use the email delivery panel below to choose Resend campaign delivery or open Gmail conversations in Unified Inbox.</p></div>
       </section>
     </div>
-    {channel === 'email' && <EmailCampaignPlanner contactIds={audience.filter(contact => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contact.email?.trim() || '')).map(contact => contact.id)} audienceLabel={segment === 'all' ? 'All contacts' : segment} />}
+    {channel === 'email' && <EmailCampaignPlanner contactIds={audience.filter(contact => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contact.email?.trim() || '')).map(contact => contact.id)} audienceLabel={audienceSegmentLabel} />}
   </div>;
 };
