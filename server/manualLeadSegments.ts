@@ -7,7 +7,7 @@ const str=(v:unknown,n=120)=>typeof v==='string'?v.trim().slice(0,n):'';
 export function registerManualLeadSegmentRoutes(app:Express,o:{serviceDb:SupabaseClient|null;requireAuth:Auth;assertOrgAccess:Authorize}){
  const {serviceDb,requireAuth,assertOrgAccess}=o;
  app.post('/api/crm/lead-segments/:id/members',requireAuth,async(req:any,res:Response)=>{
-  const org=str(req.header('x-organization-id'),64),id=str(req.params.id,64),ids=Array.isArray(req.body?.contactIds)?[...new Set(req.body.contactIds.filter((x:unknown)=>typeof x==='string'&&UUID.test(x)))].slice(0,500):[];
+  const org=str(req.header('x-organization-id'),64),id=str(req.params.id,64),ids:string[]=Array.isArray(req.body?.contactIds)?Array.from(new Set<string>((req.body.contactIds as unknown[]).filter((x):x is string=>typeof x==='string'&&UUID.test(x)))).slice(0,500):[];
   if(!UUID.test(org)||!UUID.test(id)||!ids.length)return res.status(400).json({error:'Select a segment and at least one valid contact.'});
   if(!(await assertOrgAccess(req,res,org,'crm.write')))return;
   if(!serviceDb)return res.status(503).json({error:'Segment service unavailable.'});
