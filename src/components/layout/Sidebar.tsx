@@ -43,6 +43,7 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   clients: 'Client workspaces',
   crm: 'CRM & pipeline',
   engagement: 'Lead engagement',
+  email_marketing: 'Email Marketing Studio',
   intelligence: 'Business intelligence',
   staff_portal: 'My execution portal',
   marketing: 'Marketing campaigns',
@@ -107,6 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     clients: 'Manage client workspaces and their account-level information.',
     crm: 'Manage contacts, lead records, opportunities and sales pipeline stages.',
     engagement: 'Prepare and review email and WhatsApp follow-up campaigns for lead segments.',
+    email_marketing: 'Build email strategy, develop persuasive copy, approve campaigns and connect delivery automation.',
     marketing: 'Plan and monitor marketing campaigns across your connected channels.',
     content: 'Create, review, approve and schedule project content.',
     ads: 'Manage advertising campaigns, budgets and performance.',
@@ -184,6 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       items: [
         { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: canOpen(['crm.read','crm.write']) && isEntitled('crm') },
         { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: canOpen(['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write']) && isEntitled('crm') },
+        { key: 'email_marketing', label: 'Email Marketing Studio', icon: <Mail className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
         { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
         { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: canOpen(['content.read','content.write']) && isEntitled('content') },
         { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: canOpen(['ads.read','ads.write']) && isEntitled('ads') },
