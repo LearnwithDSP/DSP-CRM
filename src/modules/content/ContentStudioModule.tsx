@@ -2314,12 +2314,31 @@ export const ContentStudioModule: React.FC = () => {
                     {editMediaAssetIds.map((id, index) => {
                       const asset = libraryAssets.find((item) => item.id === id);
                       return (
-                        <div key={id} className="flex items-center gap-2 rounded-md bg-[#f7faf8] p-2">
-                          <span className="text-xs font-bold text-[#16834b] w-5">{index + 1}</span>
-                          <span className="text-[11px] text-[#33453a] flex-1 truncate">{asset?.title || id}</span>
-                          <button type="button" disabled={index === 0} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Up</button>
-                          <button type="button" disabled={index === editMediaAssetIds.length - 1} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Down</button>
-                          <button type="button" onClick={() => setEditMediaAssetIds((prev) => prev.filter((item) => item !== id))} className="text-[10px] text-[#a13636] px-1">Remove</button>
+                        <div key={id} className="flex items-center gap-3 rounded-md bg-[#f7faf8] p-2">
+                          <span className="text-xs font-bold text-[#16834b] w-5 shrink-0">{index + 1}</span>
+                          <div className="w-20 h-20 shrink-0 overflow-hidden rounded-md border border-[#e1e9e3] bg-white flex items-center justify-center">
+                            {asset ? (
+                              <ContentMediaPreview
+                                orgId={effectiveOrgId}
+                                assetId={asset.id}
+                                mimeType={asset.mimeType}
+                                fileName={asset.fileName}
+                                alt={asset.title || `Carousel slide ${index + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-[9px] text-[#718078] text-center px-1">Preview unavailable</span>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-semibold text-[#33453a] truncate">{asset?.title || id}</div>
+                            <div className="text-[10px] text-[#718078]">{asset?.mimeType || 'Image'}</div>
+                          </div>
+                          <div className="flex flex-col gap-1 shrink-0">
+                            <button type="button" disabled={index === 0} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Up</button>
+                            <button type="button" disabled={index === editMediaAssetIds.length - 1} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Down</button>
+                            <button type="button" onClick={() => setEditMediaAssetIds((prev) => prev.filter((item) => item !== id))} className="text-[10px] text-[#a13636] px-1">Remove</button>
+                          </div>
                         </div>
                       );
                     })}
