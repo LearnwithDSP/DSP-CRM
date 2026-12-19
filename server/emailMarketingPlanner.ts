@@ -10,7 +10,7 @@ type Options={serviceDb:SupabaseClient|null;requireAuth:Auth;assertOrgAccess:Aut
 const clean=(v:unknown,max=2000)=>typeof v==='string'?v.trim().slice(0,max):'';
 function plannedDates(start:string,end:string,sendDays:unknown,max=45):string[]{
  const s=new Date(start+'T00:00:00Z'),e=new Date(end+'T00:00:00Z');
- if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||Number.isNaN(s.getTime())||Number.isNaN(e.getTime())||e<s)throw new Error('Choose a valid email planning date range.');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||Number.isNaN(s.getTime())||Number.isNaN(e.getTime())||s.toISOString().slice(0,10)!==start||e.toISOString().slice(0,10)!==end||e<s)throw new Error('Choose a valid email planning date range.');
  const selected=new Set((Array.isArray(sendDays)?sendDays:[]).map(Number).filter(n=>Number.isInteger(n)&&n>=0&&n<=6));
  const result:string[]=[];
  for(let ms=s.getTime();ms<=e.getTime()&&result.length<max;ms+=86400000){if(!selected.size||selected.has(new Date(ms).getUTCDay()))result.push(new Date(ms).toISOString().slice(0,10));}
@@ -39,7 +39,7 @@ export function registerEmailMarketingPlannerRoutes(app:Express,opts:Options):vo
   if(consentError)return res.status(503).json({error:'Email consent records could not be verified.'});
   const allowed=new Set((consents||[]).map((c:any)=>String(c.contact_id)));
   const suppressed=new Set((suppressions||[]).map((x:any)=>String(x.email||'').toLowerCase()));
-  const contacts=(rows||[]).filter((c:any)=>allowed.has(String(c.id))&&!suppressed.has(String(c.email||'').toLowerCase())&&/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(c.email||''))).map((c:any)=>({id:c.id,firstName:c.first_name||'',lastName:c.last_name||'',email:c.email,company:c.company||'',tags:c.tags||[]}));
+  const contacts=(rows||[]).filter((c:any)=>allowed.has(String(c.id))&&!suppressed.has(String(c.email||'').toLowerCase())&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(c.email||''))).map((c:any)=>({id:c.id,firstName:c.first_name||'',lastName:c.last_name||'',email:c.email,company:c.company||'',tags:c.tags||[]}));
   return res.setHeader('Cache-Control','no-store').json({contacts});
  });
 
@@ -115,6 +115,7 @@ Use the brand/business facts supplied. Do not invent claims, offers, prices, cas
   try{
    const {data:topic,error}=await db.from('email_marketing_topics').select('*').eq('id',id).eq('organization_id',orgId).maybeSingle();
    if(error||!topic)return res.status(404).json({error:'Email topic not found.'});
+   if(topic.copy_status==='linked_to_campaign')return res.status(409).json({error:'Copy already linked to a campaign cannot be regenerated.'});
    const ctx=await loadTenantStrategyContextDb(db,orgId),client=opts.textClient||createOpenAiTextClient(),body=req.body||{};
    const systemInstruction=`You are Paddy, a world-class direct-response email copy chief and commercially minded sales strategist. Write like an exceptionally sharp salesperson who understands psychology, timing, desire, friction and objections. Be bold, human, clear, specific and persuasive. Use original language; do not imitate any living writer.
 Every sentence must earn its place. Lead with a compelling hook, create a reason to keep reading, deliver a meaningful insight/story/proof, handle one real objection where appropriate, and make one clear CTA. Match the requested purpose and tone. Educational emails teach generously before asking. Nurture emails build familiarity and trust. Sales emails make the offer and next step unmistakable. Authority emails demonstrate expertise without boasting. Storytelling emails use only supplied facts. No fake scarcity, fake social proof, fabricated outcomes, unsupported claims, or manipulative pressure. If proof is missing, flag it. Produce clean email copy and strict JSON.`;
@@ -137,8 +138,8 @@ Every sentence must earn its place. Lead with a compelling hook, create a reason
   if(!['save_draft','approve','request_revision','reject'].includes(action))return res.status(400).json({error:'Unsupported copy review action.'});
   const {data:topic,error}=await db.from('email_marketing_topics').select('id,copy_status').eq('id',id).eq('organization_id',orgId).maybeSingle();
   if(error||!topic)return res.status(404).json({error:'Email topic not found.'});
+  if(topic.copy_status==='linked_to_campaign')return res.status(409).json({error:'Copy already linked to a campaign is locked and cannot be edited or reviewed again.'});
   if(action==='approve'&&topic.copy_status!=='draft')return res.status(409).json({error:'Only a saved draft can be approved.'});
-  if(action==='save_draft'&&topic.copy_status==='linked_to_campaign')return res.status(409).json({error:'Copy already linked to a campaign cannot be edited here.'});
   const status=action==='approve'?'approved':action==='reject'?'rejected':action==='request_revision'?'revision_requested':'draft';
   const subjectLine=clean(req.body?.subjectLine,180),previewText=clean(req.body?.previewText,250),bodyText=clean(req.body?.bodyText,30000);
   if(action!=='reject'&&(!subjectLine||!bodyText))return res.status(400).json({error:'Subject line and email body are required.'});
