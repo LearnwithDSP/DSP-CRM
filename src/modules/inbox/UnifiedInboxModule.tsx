@@ -12,6 +12,7 @@ export const UnifiedInboxModule: React.FC = () => {
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(threads[0]?.id || null);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
+  const [syncingGmail, setSyncingGmail] = useState(false);
   const [draftingAi, setDraftingAi] = useState(false);
   const [providerNotice, setProviderNotice] = useState<string | null>(null);
 
@@ -111,21 +112,27 @@ export const UnifiedInboxModule: React.FC = () => {
         <div className="flex justify-end mb-3">
           <button
             type="button"
+            disabled={syncingGmail}
+            aria-busy={syncingGmail}
             onClick={async () => {
+              if (syncingGmail) return;
+              setSyncingGmail(true);
               try {
-                const result = await apiRequest<{ importedMessages: number; skippedThreads: number }>(
+                const result = await apiRequest<{ success: boolean; importedMessages: number; skippedThreads: number }>(
                   '/api/integrations/google_gmail/mailbox/sync',
                   { method: 'POST', body: JSON.stringify({ maxResults: 20, q: 'in:inbox' }) }
                 );
                 await refreshWorkspace();
-                showToast(`Gmail sync complete: ${result.importedMessages} messages imported.`);
+                showToast(`Gmail sync complete: ${result.importedMessages} messages imported; ${result.skippedThreads} threads skipped.`);
               } catch (err: any) {
-                showToast(err?.message || 'Gmail sync failed.');
+                showToast(err?.message || 'Gmail sync failed. Check the Gmail connection and try again.');
+              } finally {
+                setSyncingGmail(false);
               }
             }}
-            className="px-3 py-2 rounded-lg border border-[#d4ebdc] bg-[#eaf5ee] text-[#17683c] text-xs font-bold cursor-pointer"
+            className="px-3 py-2 rounded-lg border border-[#d4ebdc] bg-[#eaf5ee] text-[#17683c] text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
-            Sync Gmail inbox
+            {syncingGmail ? 'Syncing Gmail…' : 'Sync Gmail inbox'}
           </button>
         </div>
       )}
