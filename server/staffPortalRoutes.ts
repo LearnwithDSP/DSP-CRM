@@ -246,7 +246,15 @@ export async function userHasStaffModuleCapability(
       .maybeSingle();
     if (memErr) return { enforced: true, allowed: false };
 
-    const roleKey = String((mem as any)?.organization_roles?.role_key || '');
+    let roleKey = String((mem as any)?.organization_roles?.role_key || '');
+    // Some Supabase clients/mocks do not hydrate the embedded relation. Resolve
+    // the role explicitly rather than treating a verified owner as unprivileged.
+    if (mem && !roleKey && mem.role_id) {
+      const { data: roleRow, error: roleErr } = await db.from('organization_roles')
+        .select('role_key').eq('id', mem.role_id).maybeSingle();
+      if (roleErr) return { enforced: true, allowed: false };
+      roleKey = String(roleRow?.role_key || '');
+    }
     const privilegedRoles = new Set([
       'org_owner', 'org_admin', 'client_owner', 'client_admin',
       'agency_owner', 'agency_admin', 'agency_account_manager',
