@@ -142,7 +142,14 @@ function createContentStudioMockDb() {
     organization_usage_counters: [],
     platform_settings: [],
     subscription_events: [],
-    organization_members: [],
+    organization_roles: [
+      { id: 'role-vision-content-manager', organization_id: ORG_VISION, role_key: 'client_content_manager', name: 'Content Manager' },
+      { id: 'role-other-owner', organization_id: ORG_OTHER, role_key: 'client_owner', name: 'Owner' },
+    ],
+    organization_members: [
+      { id: 'member-vision-marketer', organization_id: ORG_VISION, user_id: USER_MARKETER, role_id: 'role-vision-content-manager', membership_status: 'active' },
+      { id: 'member-other-owner', organization_id: ORG_OTHER, user_id: USER_OTHER_ORG, role_id: 'role-other-owner', membership_status: 'active' },
+    ],
     integration_connections: [],
   };
 
