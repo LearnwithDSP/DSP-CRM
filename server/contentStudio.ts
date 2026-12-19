@@ -615,6 +615,13 @@ async function publishPostToMetaSocial(params: {
     .filter(Boolean)
     .join('\n\n');
 
+  if (String(post.format || '').toLowerCase() === 'carousel') {
+    return {
+      outcome: 'manual_required',
+      detail: 'Carousel slide publishing is not yet enabled for this Meta publishing worker. Your ordered slide assets are saved; publish the carousel manually until carousel publishing is enabled.',
+    };
+  }
+
   let loadedMedia: { asset: any; buffer: Buffer } | null = null;
   if (post.media_asset_id) {
     loadedMedia = await loadAssetBinaryForOrgDb(db, post.organization_id, post.media_asset_id);
