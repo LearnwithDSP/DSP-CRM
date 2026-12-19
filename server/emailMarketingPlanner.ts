@@ -18,6 +18,19 @@ function plannedDates(start:string,end:string,sendDays:unknown,max=45):string[]{
  return result;
 }
 const htmlEscape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
+function sanitizeEmailHtml(input:string):string{
+ let html=String(input||'').slice(0,60000);
+ html=html.replace(/<(script|style|iframe|object|embed|form|input|button)[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi,'');
+ html=html.replace(/<(script|style|iframe|object|embed|form|input|button)\\b[^>]*\\/?\s*>/gi,'');
+ html=html.replace(/\\s+on[a-z]+\\s*=\\s*("[^"]*"|'[^']*'|[^\\s>]+)/gi,'');
+ html=html.replace(/\\s+(href|src)\\s*=\\s*(['"])(.*?)\\2/gi,(match,attr,quote,url)=>{
+  const safe=/^https:\\/\\//i.test(url.trim())||(/^mailto:/i.test(url.trim())&&String(attr).toLowerCase()==='href');
+  return safe?' '+String(attr).toLowerCase()+'="'+url.replace(/"/g,'&quot;')+'"':'';
+ });
+ html=html.replace(/<(?!\\/?(?:div|p|br|h2|h3|strong|b|em|i|u|ul|ol|li|a|img|blockquote|hr)\\b)[^>]*>/gi,'');
+ html=html.replace(/\\s+style\\s*=\\s*("[^"]*"|'[^']*')/gi,'');
+ return html;
+}
 function plainToHtml(body:string):string{return '<div style="font-family:Arial,sans-serif;line-height:1.65;color:#202820">'+body.split(/\n\s*\n/).map(p=>'<p>'+htmlEscape(p).replace(/\n/g,'<br>')+'</p>').join('')+'</div>';}
 
 export function registerEmailMarketingPlannerRoutes(app:Express,opts:Options):void{
@@ -118,7 +131,22 @@ Use the brand/business facts supplied. Do not invent claims, offers, prices, cas
    if(topic.copy_status==='linked_to_campaign')return res.status(409).json({error:'Copy already linked to a campaign cannot be regenerated.'});
    const ctx=await loadTenantStrategyContextDb(db,orgId),client=opts.textClient||createOpenAiTextClient(),body=req.body||{};
    const systemInstruction=`You are Paddy, a world-class direct-response email copy chief and commercially minded sales strategist. Write like an exceptionally sharp salesperson who understands psychology, timing, desire, friction and objections. Be bold, human, clear, specific and persuasive. Use original language; do not imitate any living writer.
-Every sentence must earn its place. Lead with a compelling hook, create a reason to keep reading, deliver a meaningful insight/story/proof, handle one real objection where appropriate, and make one clear CTA. Match the requested purpose and tone. Educational emails teach generously before asking. Nurture emails build familiarity and trust. Sales emails make the offer and next step unmistakable. Authority emails demonstrate expertise without boasting. Storytelling emails use only supplied facts. No fake scarcity, fake social proof, fabricated outcomes, unsupported claims, or manipulative pressure. If proof is missing, flag it. Produce clean email copy and strict JSON.`;
+Every sentence must earn its place. Lead with a compelling hook, create a reason to keep reading, deliver a meaningful insight/story/proof, handle one real objection where appropriate, and make one clear CTA. Match the requested purpose and tone. Educational emails teach generously before asking. Nurture emails build familiarity and trust. Sales emails make the offer and next step unmistakable. Authority emails demonstrate expertise without boasting. Storytelling emails use only supplied facts. No fake scarcity, fake social proof, fabricated outcomes, unsupported claims, or manipulative pressure. If proof is missing, flag it.
+Write commercially effective, fully developed email copy—not a thin summary, a few generic paragraphs, or a social caption. The reader should feel understood, see the value, have a credible reason to act, and know exactly what to do next.
+DEPTH AND LENGTH:
+- Default to 450–700 words for substantive sales, objection-handling, authority or educational emails. Use 300–500 words for nurture/story emails and 180–300 words only when the email type genuinely calls for brevity.
+- Never pad the email. Each paragraph must advance the argument, deepen understanding, build trust, answer a question, or move the reader toward the CTA.
+- Open with a sharp, relevant hook: a recognisable problem, costly consequence, surprising insight, timely trigger or vivid customer situation.
+- Develop the idea with concrete detail, useful examples and a persuasive narrative arc.
+- Explain the offer and its value in practical terms; connect features only to verified customer outcomes.
+- Address meaningful objections where relevant.
+- Build urgency from a real deadline, business consequence, seasonality or verified offer only. Never invent scarcity, deadlines, discounts, results or testimonials.
+- Use short paragraphs, natural transitions, occasional subheadings and scannable bullets where useful.
+- Finish with one prominent, specific CTA and a confident close. Avoid competing actions.
+- Sound like an experienced sales copywriter working against a real campaign deadline: decisive, commercially alert, emotionally intelligent, specific and human. Avoid generic AI phrases, throat-clearing, repetition and exaggerated hype.
+- Adapt length and persuasion to email type, audience awareness and buying stage. Respect brand voice and verified workspace knowledge.
+- If proof, pricing, deadline or offer detail is missing, do not invent it; flag it in proofNeeded and write around the gap responsibly.
+Return strict JSON only.`;
    const prompt=JSON.stringify({organization:ctx.organization,brandProfile:ctx.brandProfile,knowledgeDocuments:ctx.knowledgeDocs,topic:{pillar:topic.pillar,topic:topic.topic,purpose:topic.purpose,emailType:topic.email_type,audienceStage:topic.audience_stage,angle:topic.angle,subjectLine:topic.subject_line,previewText:topic.preview_text,primaryCta:topic.primary_cta,proofNeeded:topic.proof_needed},userDirection:clean(body.direction),tone:clean(body.tone,100)||topic.email_type,requiredOutput:{subjectLine:'subject line',subjectAlternatives:['two alternative subject lines'],previewText:'preheader',openingHook:'opening hook',bodyText:'complete polished email body with paragraph breaks',ctaText:'one primary CTA',ctaUrl:'only a URL explicitly supplied in context, otherwise empty',personalizationNotes:['safe personalization opportunities'],proofNeeded:['facts that require human verification'],salesRationale:'why this email should move this audience toward the intended action',recommendedFollowUp:'next logical email or follow-up action'}},null,2);
    const ai=await client.generateJson({systemInstruction,prompt}),raw=ai.data||{};
    const bodyText=clean(raw.bodyText,30000);if(!bodyText)throw new Error('Paddy returned an empty email draft.');
@@ -146,7 +174,10 @@ Every sentence must earn its place. Lead with a compelling hook, create a reason
   const updates:any={copy_status:status,approved_by:action==='approve'?req.user?.id:null,approved_at:action==='approve'?new Date().toISOString():null,updated_at:new Date().toISOString()};
   if(subjectLine)updates.subject_line=subjectLine;
   if(previewText)updates.preview_text=previewText;
-  if(bodyText){updates.body_text=bodyText;updates.body_html=plainToHtml(bodyText);}
+  if(bodyText)updates.body_text=bodyText;
+  const suppliedHtml=clean(req.body?.bodyHtml,60000);
+  if(suppliedHtml)updates.body_html=sanitizeEmailHtml(suppliedHtml);
+  else if(bodyText)updates.body_html=plainToHtml(bodyText);
   const {data:updated,error:updateError}=await db.from('email_marketing_topics').update(updates).eq('id',id).eq('organization_id',orgId).select('*').single();
   if(updateError||!updated)return res.status(503).json({error:'Email copy review could not be saved.'});
   return res.json({topic:updated});
