@@ -594,7 +594,7 @@ export const ContentStudioModule: React.FC = () => {
               fileName: file.name,
               mimeType: file.type,
               dataBase64,
-              saveToLibrary: saveUploadToLibrary,
+              saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary,
             }),
           }
         );
@@ -2231,17 +2231,28 @@ export const ContentStudioModule: React.FC = () => {
 
                 {creativeChoice === 'upload' && (
                   <div className="rounded-lg border border-dashed border-[#cfd9d2] bg-white p-4 space-y-2">
-                    <label className="block text-xs font-semibold text-[#15221b]">
-                      {editFormat === 'carousel' ? 'Upload multiple carousel graphics (PNG, JPG, WebP; up to 10 MB each). File selection order becomes slide order.' : 'Upload PNG, JPG, WebP (up to 10 MB) or MP4, MOV, WebM video (up to 25 MB)'}
-                      <input
-                        type="file"
-                        multiple={editFormat === 'carousel'}
-                        accept={editFormat === 'carousel' ? 'image/png,image/jpeg,image/webp' : 'image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm'}
-                        disabled={uploadingMedia}
-                        onChange={handleFileUpload}
-                        className="mt-2 block w-full text-xs text-[#52635a]"
-                      />
-                    </label>
+                    <div className="rounded-xl border-2 border-dashed border-[#16834b] bg-[#f0faf3] p-4">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex items-center gap-2 rounded-lg bg-[#16834b] px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#116d3e] cursor-pointer transition-colors">
+                          <Upload className="h-4 w-4" />
+                          {uploadingMedia ? 'Uploading…' : editFormat === 'carousel' ? 'CHOOSE FILES' : 'CHOOSE FILE'}
+                          <input
+                            type="file"
+                            multiple={editFormat === 'carousel'}
+                            accept={editFormat === 'carousel' ? 'image/png,image/jpeg,image/webp' : 'image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm'}
+                            disabled={uploadingMedia}
+                            onChange={handleFileUpload}
+                            className="sr-only"
+                          />
+                        </label>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#145c36]">Upload from your device</div>
+                          <div className="mt-0.5 text-[10px] text-[#52635a]">
+                            {editFormat === 'carousel' ? 'Select multiple PNG, JPG or WebP slide graphics (10 MB max each). Selection order becomes slide order.' : 'Choose an image (10 MB max) or video (25 MB max).'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                     <label className="inline-flex items-center gap-2 text-[11px] text-[#52635a]">
                       <input
                         type="checkbox"
