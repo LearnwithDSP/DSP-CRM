@@ -905,7 +905,10 @@ export async function processDueWorkflowJobs(params: {
     const lockToken = crypto.randomUUID();
     const leaseExpires = new Date(Date.now() + 60_000).toISOString();
 
-    const { data: claimed } = await db
+    // Claim with compare-and-set semantics. Multiple workers can read the same
+    // candidate list, so the update must still match the state observed above.
+    // Otherwise a second worker could overwrite the first worker's live lease.
+    let claimQuery = db
       .from('workflow_jobs')
       .update({
         status: 'locked',
@@ -915,10 +918,24 @@ export async function processDueWorkflowJobs(params: {
         attempts: Number(job.attempts || 0) + 1,
       })
       .eq('id', job.id)
-      .eq('organization_id', job.organization_id)
-      .select('*')
-      .maybeSingle();
+      .eq('organization_id', job.organization_id);
 
+    if (job.status === 'queued') {
+      claimQuery = claimQuery.eq('status', 'queued');
+    } else {
+      claimQuery = claimQuery
+        .eq('status', 'locked')
+        .eq('lock_token', job.lock_token);
+      if (job.lease_expires_at) {
+        claimQuery = claimQuery.lte('lease_expires_at', jobsCutoffIso);
+      } else {
+        claimQuery = claimQuery.is('lease_expires_at', null);
+      }
+    }
+
+    const { data: claimed } = await claimQuery.select('*').maybeSingle();
+
+    // A null result means another worker claimed or changed this job first.
     if (!claimed || claimed.lock_token !== lockToken) continue;
 
     jobsProcessed += 1;
