@@ -2236,6 +2236,9 @@ STRICT RULES:
         .eq('organization_id', orgId)
         .maybeSingle();
       if (!post) return res.status(404).json({ error: 'Content post not found in active workspace.' });
+      if (['video', 'short', 'story'].includes(String(post.format || '').toLowerCase())) {
+        return res.status(400).json({ error: 'Paddy AI image generation is not available for video, short, story, or reel formats. Upload a file or choose one from the workspace library.' });
+      }
 
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'ai_requests', 1);
       if (!gate.allowed) {
