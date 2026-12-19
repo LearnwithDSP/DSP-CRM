@@ -1830,6 +1830,7 @@ STRICT RULES:
         nextMediaId = null;
         patch.creative_source = 'none';
         patch.media_asset_id = null;
+        patch.media_asset_ids = [];
         patch.media_urls = [];
         patch.media_mime_type = null;
         patch.media_kind = null;
@@ -1857,6 +1858,7 @@ STRICT RULES:
             ? body.creativeSource
             : 'library';
         patch.media_asset_id = asset.id;
+        patch.media_asset_ids = [];
         patch.media_urls = [`/api/content/media/${asset.id}/file`];
         patch.media_mime_type = asset.mime_type;
         patch.media_kind = kind;
