@@ -15,6 +15,7 @@ const CommandCentreModule = React.lazy(() => import('./modules/dashboard/Command
 const ClientWorkspacesModule = React.lazy(() => import('./modules/organizations/ClientWorkspacesModule').then((m) => ({ default: m.ClientWorkspacesModule })));
 const CrmPipelineModule = React.lazy(() => import('./modules/crm/CrmPipelineModule').then((m) => ({ default: m.CrmPipelineModule })));
 const LeadEngagementModule = React.lazy(() => import('./modules/crm/LeadEngagementModule').then((m) => ({ default: m.LeadEngagementModule })));
+const EmailMarketingStudioModule = React.lazy(() => import('./modules/marketing/EmailMarketingStudioModule').then((m) => ({ default: m.EmailMarketingStudioModule })));
 const BusinessIntelligenceModule = React.lazy(() => import('./modules/analytics/BusinessIntelligenceModule').then((m) => ({ default: m.BusinessIntelligenceModule })));
 const StaffPortalModule = React.lazy(() => import('./modules/analytics/StaffPortalModule').then((m) => ({ default: m.StaffPortalModule })));
 const MarketingCampaignsModule = React.lazy(() => import('./modules/marketing/MarketingCampaignsModule').then((m) => ({ default: m.MarketingCampaignsModule })));
@@ -83,7 +84,7 @@ const DspSmartShell: React.FC = () => {
 
   const sectionPermissions: Record<string, string[]> = {
     dashboard: ['reports.read','org.manage','dashboard.read'], clients: ['org.manage','clients.read'],
-    crm: ['crm.read','crm.write'], engagement: ['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write'],
+    crm: ['crm.read','crm.write'], engagement: ['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write'], email_marketing: ['marketing.read','marketing.write'],
     intelligence: ['reports.read','okr.read','okr.review','org.manage'], marketing: ['marketing.read','marketing.write'],
     content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.write','inbox.reply'],
     programmatic: ['programmatic.read','programmatic.write'], publishers: ['publishers.read','publishers.write'],
@@ -129,7 +130,7 @@ const DspSmartShell: React.FC = () => {
         : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
       const requestedModule = new URLSearchParams(window.location.search).get('module');
       const allowedModules = new Set([
-        'dashboard', 'clients', 'crm', 'engagement', 'intelligence', 'staff_portal',
+        'dashboard', 'clients', 'crm', 'engagement', 'email_marketing', 'intelligence', 'staff_portal',
         'marketing', 'content', 'ads', 'inbox', 'programmatic', 'publishers',
         'inventory', 'supply', 'ai', 'automation', 'students', 'finance',
         'contracts', 'integrations', 'imports', 'team', 'billing', 'upgrade',
@@ -270,6 +271,8 @@ const DspSmartShell: React.FC = () => {
         return <CrmPipelineModule />;
       case 'engagement':
         return <LeadEngagementModule />;
+      case 'email_marketing':
+        return <EmailMarketingStudioModule />;
       case 'intelligence':
         return <BusinessIntelligenceModule />;
       case 'staff_portal':
