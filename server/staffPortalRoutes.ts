@@ -263,21 +263,41 @@ export async function userHasStaffModuleCapability(
     ]);
     if (roleKey && privilegedRoles.has(roleKey)) return { enforced: false, allowed: true };
 
-    const { staffProfile, assignments } = await getActiveStaffAssignmentsForUser(db, orgId, authUserId);
-    if (!staffProfile) {
-      // Missing staff profiles are not an implicit grant for execution-role users.
-      return { enforced: true, allowed: false };
-    }
-    if (staffProfile.employment_status !== 'active') return { enforced: true, allowed: false };
     if (roleKey !== 'client_staff' && roleKey !== 'org_staff') {
       return { enforced: true, allowed: false };
     }
+    const { staffProfile, assignments } = await getActiveStaffAssignmentsForUser(db, orgId, authUserId);
+    if (staffProfile && staffProfile.employment_status !== 'active') {
+      return { enforced: true, allowed: false };
+    }
 
-    const matching = assignments.filter((a: any) =>
+    const matchesScope = (a: any) =>
       a.module_key === moduleKey &&
       (a.project_id == null || (projectId != null && a.project_id === projectId)) &&
-      isAssignmentCurrentlyActive(a)
-    );
+      isAssignmentCurrentlyActive(a);
+    const individualMatches = assignments.filter(matchesScope);
+    const teamMatches: any[] = [];
+    try {
+      const { data: memberships, error: membershipError } = await db
+        .from('workspace_team_members')
+        .select('team_id')
+        .eq('organization_id', orgId)
+        .eq('user_id', authUserId);
+      const teamIds = !membershipError ? (memberships || []).map((row: any) => row.team_id) : [];
+      if (teamIds.length) {
+        const { data: rows, error: assignmentError } = await db
+          .from('workspace_team_access_assignments')
+          .select('id,team_id,module_key,project_id,access_level,capabilities,status,starts_at,expires_at')
+          .eq('organization_id', orgId)
+          .in('team_id', teamIds)
+          .eq('status', 'active');
+        if (!assignmentError && Array.isArray(rows)) teamMatches.push(...rows.filter(matchesScope));
+      }
+    } catch {
+      // Team access is optional until the workspace-team migration is deployed.
+    }
+
+    const matching = [...individualMatches, ...teamMatches];
     const allowedRow = matching.find((a: any) => {
       const caps = Array.isArray(a.capabilities) ? a.capabilities : [];
       return caps.includes('manage') || caps.includes(capability);
