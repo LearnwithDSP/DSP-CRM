@@ -842,6 +842,32 @@ export const ContentStudioModule: React.FC = () => {
     setSchedulingPost(true);
     setModalError(null);
     try {
+      // Persist the editor fields first. Scheduling is a separate endpoint and must
+      // never silently discard caption, creative, hashtags, or other edits.
+      const saved = await apiRequest<{ post: ContentPost; platformWarnings: string[] }>(
+        `/api/content/posts/${editingPostId}`,
+        {
+          method: 'PATCH',
+          headers: { 'X-Organization-Id': effectiveOrgId },
+          body: JSON.stringify({
+            platform: editPlatform,
+            format: editFormat,
+            title: editTitle.trim(),
+            topic: editTopic.trim(),
+            objective: editObjective.trim(),
+            caption: editCaption,
+            hashtags: editHashtagsText,
+            creativeDirection: editCreativeDirection.trim(),
+            ctaText: editCtaText.trim(),
+            targetDate: schedDate || editTargetDate || null,
+            suggestedTime: schedTime,
+            timezone: schedTz,
+            mediaAssetId: editMediaAssetId,
+            mediaAssetIds: editFormat === 'carousel' ? editMediaAssetIds : [],
+            creativeSource: editCreativeSource,
+          }),
+        }
+      );
       const res = await apiRequest<{ post: ContentPost; posts?: ContentPost[]; readinessNote: string }>(
         `/api/content/posts/${editingPostId}/schedule`,
         {
