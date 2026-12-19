@@ -28,6 +28,7 @@ export interface EmitWorkflowEventParams {
   idempotencyKey?: string;
   depth?: number;
   rootEventId?: string | null;
+  originWorkflowId?: string | null;
   runImmediately?: boolean;
   textClient?: OpenAiTextClient;
   fetchImpl?: typeof fetch;
@@ -83,6 +84,7 @@ export async function emitWorkflowEvent(params: EmitWorkflowEventParams): Promis
     payload,
     depth = 0,
     rootEventId = null,
+    originWorkflowId = null,
     runImmediately = true,
     textClient,
     fetchImpl,
@@ -120,6 +122,7 @@ export async function emitWorkflowEvent(params: EmitWorkflowEventParams): Promis
     entityId,
     organizationId: orgId,
     organizationName: orgMeta?.name || payload.organizationName || 'Workspace',
+    ...(originWorkflowId ? { __originWorkflowId: originWorkflowId } : {}),
   };
 
   const { data: eventRow, error: eventErr } = await db
@@ -162,6 +165,9 @@ export async function emitWorkflowEvent(params: EmitWorkflowEventParams): Promis
   const executionsCreated: string[] = [];
 
   for (const wf of workflowsList) {
+    // Prevent direct self-retriggering automation loops
+    if (originWorkflowId && wf.id === originWorkflowId) continue;
+
     let def: AutomationDefinition = (wf.definition || {}) as AutomationDefinition;
     if (wf.active_version_id) {
       const { data: ver } = await db
@@ -993,6 +999,7 @@ export async function processDueWorkflowJobs(params: {
           .from('workflows')
           .select('name')
           .eq('id', claimed.workflow_id)
+          .eq('organization_id', claimed.organization_id)
           .maybeSingle();
         await notifyWorkspaceAdminsOnFailure(
           db,
@@ -1043,6 +1050,18 @@ export async function reviewWorkflowApproval(params: {
   if (approval.status !== 'pending') {
     const err: any = new Error(`Approval request is already ${approval.status}.`);
     err.status = 409;
+    throw err;
+  }
+
+  // Separation of duties: prevent a requester from approving their own workflow activation request
+  if (
+    approval.approval_type === 'workflow_activation' &&
+    decision === 'approved' &&
+    approval.requested_by &&
+    approval.requested_by === actor.id
+  ) {
+    const err: any = new Error('You cannot approve your own workflow activation request. Ask another approver or admin.');
+    err.status = 403;
     throw err;
   }
 

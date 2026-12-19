@@ -6,11 +6,22 @@ import type {
   AutomationConditionRule,
   AutomationConditionStep,
   AutomationDefinition,
+  AutomationLibraryCategory,
   AutomationScheduleConfig,
   AutomationStep,
   AutomationTemplateItem,
   AutomationTriggerKey,
 } from '../src/types/dspSmart.ts';
+import {
+  ADDITIONAL_LIBRARY_TEMPLATES,
+  AUTOMATION_LIBRARY_CATEGORIES,
+} from './automationLibraryTemplates.ts';
+
+export { AUTOMATION_LIBRARY_CATEGORIES };
+
+export const VALID_LIBRARY_CATEGORIES = new Set<AutomationLibraryCategory>(
+  AUTOMATION_LIBRARY_CATEGORIES.map((c) => c.key)
+);
 
 export const AUTOMATION_TRIGGER_CATALOG: AutomationCatalogTrigger[] = [
   {
@@ -276,8 +287,23 @@ export const AUTOMATION_TEMPLATES: AutomationTemplateItem[] = [
     id: 'tpl-speed-to-lead',
     name: 'Speed-to-Lead Response & Assignment',
     category: 'lead_management',
+    libraryCategory: 'lead_management',
     description: 'Scores incoming leads with Paddy AI, drafts a tailored response, creates a follow-up task, and alerts the sales team.',
+    businessProblem: 'Slow responses to fresh leads let buyers move on to competitors.',
+    expectedOutcome: 'Every lead is triaged quickly with a human-reviewed reply draft and follow-up task.',
     requiredIntegrations: ['resend'],
+    requiredPermissions: ['automation.write', 'approvals.review', 'ai.use'],
+    usesPaddyAi: true,
+    requiresApproval: true,
+    complexity: 'moderate',
+    activationRequirements: [
+      'Connected workspace email sender (Resend).',
+      'Contact email consent respected automatically.',
+      'Paddy AI usage quota available.',
+    ],
+    featured: true,
+    tags: ['leads', 'paddy', 'email', 'speed'],
+    addedAt: '2026-12-17',
     definition: {
       triggerEvent: 'lead.created',
       actionSummary: 'Paddy lead triage -> draft reply -> human approval -> send email + create task',
@@ -353,8 +379,18 @@ export const AUTOMATION_TEMPLATES: AutomationTemplateItem[] = [
     id: 'tpl-high-value-deal-alert',
     name: 'High-Value Pipeline Deal Escalation',
     category: 'lead_management',
+    libraryCategory: 'sales_pipeline',
     description: 'Detects opportunities over ₦250,000 entering Proposal Sent or Negotiation and creates executive review tasks.',
+    businessProblem: 'Large opportunities move through late stages without leadership visibility.',
+    expectedOutcome: 'Admins are alerted and a proposal review task is created promptly.',
     requiredIntegrations: [],
+    requiredPermissions: ['automation.write'],
+    usesPaddyAi: false,
+    requiresApproval: false,
+    complexity: 'moderate',
+    featured: true,
+    tags: ['sales', 'pipeline', 'high-value', 'escalation'],
+    addedAt: '2026-12-17',
     definition: {
       triggerEvent: 'opportunity.stage_changed',
       actionSummary: 'If deal >= ₦250,000 -> notify leadership & create proposal review task',
@@ -415,8 +451,18 @@ export const AUTOMATION_TEMPLATES: AutomationTemplateItem[] = [
     id: 'tpl-won-onboarding',
     name: 'Won Deal Client Onboarding Kickoff',
     category: 'client_operations',
+    libraryCategory: 'client_operations',
     description: 'When an opportunity is won, schedules a 1-hour delay, notifies delivery leads, and creates onboarding tasks.',
+    businessProblem: 'Handoffs from sales to delivery stall after a deal is closed.',
+    expectedOutcome: 'Delivery receives clear notice and a kickoff task right after every win.',
     requiredIntegrations: [],
+    requiredPermissions: ['automation.write'],
+    usesPaddyAi: false,
+    requiresApproval: false,
+    complexity: 'simple',
+    featured: true,
+    tags: ['onboarding', 'won', 'client'],
+    addedAt: '2026-12-17',
     definition: {
       triggerEvent: 'opportunity.won',
       actionSummary: 'Log won milestone -> notify team -> wait 1h -> create onboarding task',
@@ -470,8 +516,22 @@ export const AUTOMATION_TEMPLATES: AutomationTemplateItem[] = [
     id: 'tpl-whatsapp-inbound',
     name: 'WhatsApp Inbound Concierge Triage',
     category: 'marketing',
+    libraryCategory: 'whatsapp_automation',
     description: 'Uses Paddy AI to classify incoming WhatsApp enquiries, draft a suggested reply, and route for quick human review.',
+    businessProblem: 'Inbound WhatsApp messages arrive constantly and take time to triage.',
+    expectedOutcome: 'Each inbound message gets a drafted reply ready for one-click approval.',
     requiredIntegrations: ['whatsapp_business'],
+    requiredPermissions: ['automation.write', 'approvals.review', 'ai.use'],
+    usesPaddyAi: true,
+    requiresApproval: true,
+    complexity: 'moderate',
+    activationRequirements: [
+      'Connected WhatsApp Business channel.',
+      'Respects the 24-hour customer service window and opt-out status.',
+    ],
+    featured: true,
+    tags: ['whatsapp', 'ai', 'paddy', 'inbound'],
+    addedAt: '2026-12-17',
     definition: {
       triggerEvent: 'whatsapp.message_received',
       actionSummary: 'Paddy classify enquiry -> draft WhatsApp reply -> human approval -> send WhatsApp',
@@ -506,6 +566,7 @@ export const AUTOMATION_TEMPLATES: AutomationTemplateItem[] = [
       ],
     },
   },
+  ...ADDITIONAL_LIBRARY_TEMPLATES,
 ];
 
 export const VALID_TRIGGER_KEYS = new Set<string>(AUTOMATION_TRIGGER_CATALOG.map((t) => t.key));
@@ -532,12 +593,32 @@ export const VALID_OPERATORS = new Set<AutomationConditionOperator>([
   'in_list',
 ]);
 
+const BLOCKED_PATH_SEGMENTS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  '__definegetter__',
+  '__definesetter__',
+]);
+
+const SENSITIVE_KEY_PATTERN = /(secret|token|password|api[_-]?key|authorization|private[_-]?key|service[_-]?role)/i;
+
+export function isSafeTemplatePathSegment(segment: string): boolean {
+  if (!segment) return false;
+  const lower = segment.toLowerCase();
+  if (BLOCKED_PATH_SEGMENTS.has(lower)) return false;
+  if (SENSITIVE_KEY_PATTERN.test(segment)) return false;
+  return true;
+}
+
 export function getValueByPath(obj: Record<string, any> | null | undefined, path: string): any {
   if (!obj || !path) return undefined;
   const parts = String(path).split('.').filter(Boolean);
   let cur: any = obj;
   for (const part of parts) {
+    if (!isSafeTemplatePathSegment(part)) return undefined;
     if (cur == null || typeof cur !== 'object') return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, part)) return undefined;
     cur = cur[part];
   }
   return cur;
@@ -829,6 +910,16 @@ export function validateAutomationDefinition(
       copilotSummary: def.metadata?.copilotSummary ? String(def.metadata.copilotSummary).slice(0, 500) : undefined,
       requiredIntegrations: Array.from(requiredIntegrations),
       warnings,
+      sourceTemplateId:
+        typeof def.metadata?.sourceTemplateId === 'string' &&
+        /^[a-zA-Z0-9_-]{2,80}$/.test(def.metadata.sourceTemplateId.trim())
+          ? def.metadata.sourceTemplateId.trim()
+          : undefined,
+      libraryCategory:
+        typeof def.metadata?.libraryCategory === 'string' &&
+        VALID_LIBRARY_CATEGORIES.has(def.metadata.libraryCategory as AutomationLibraryCategory)
+          ? (def.metadata.libraryCategory as AutomationLibraryCategory)
+          : undefined,
     },
   };
 

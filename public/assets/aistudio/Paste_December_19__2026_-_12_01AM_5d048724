@@ -1,0 +1,912 @@
+# DSP CRM — AUTOMATION LIBRARY & INTELLIGENT WORKFLOW ORCHESTRATION
+## Master Engineering Implementation Prompt
+
+### ROLE AND RESPONSIBILITY
+
+Act as a Principal Software Architect, Senior Full-Stack Engineer, Automation Systems Engineer, Database Security Specialist and SaaS Security Auditor.
+
+You are working on **DSP CRM**, a multi-tenant, enterprise-oriented CRM and business automation platform.
+
+Your assignment is to upgrade and complete the existing Automation Centre by introducing a comprehensive, intelligent, secure and extensible **Automation Library**.
+
+This is a production implementation, not a prototype, visual mockup or standalone demonstration.
+
+You must inspect the entire existing codebase before making changes. Understand the existing architecture, database schema, authentication, authorization, subscription enforcement, workflow engine, integrations, UI conventions and deployment configuration.
+
+Do not replace existing working functionality unnecessarily.
+
+Do not create a parallel automation engine.
+
+Do not remove existing features simply because a different implementation appears easier.
+
+Preserve all unrelated modules and functionality.
+
+---
+
+# 1. CORE OBJECTIVE
+
+Build an Automation Library that allows businesses to discover, configure, test, activate, monitor and manage business automations without needing technical knowledge.
+
+Users should be able to choose an automation based on the business problem they want to solve.
+
+For example:
+
+- Automatically respond to new leads.
+- Assign leads to sales representatives.
+- Send follow-up emails.
+- Send approved WhatsApp messages.
+- Notify managers about high-value opportunities.
+- Recover stalled sales opportunities.
+- Remind customers about outstanding payments.
+- Notify staff about overdue tasks.
+- Generate marketing campaign follow-ups.
+- Automatically nurture prospects.
+- Escalate important customer enquiries.
+- Generate internal reports.
+- Create tasks when business events occur.
+
+The Automation Library must connect directly to the existing DSP CRM modules and operate within the selected organisation/workspace.
+
+---
+
+# 2. FIRST: AUDIT THE EXISTING CODEBASE
+
+Before writing code, inspect:
+
+- Existing Automation Centre UI.
+- Automation workflow builder.
+- Automation execution engine.
+- Automation routes and middleware.
+- Automation action catalogue.
+- Automation trigger catalogue.
+- Existing automation templates.
+- Paddy AI automation integration.
+- Workflow scheduling and worker processing.
+- Workflow execution logs.
+- Workflow approval system.
+- Existing Resend integration.
+- WhatsApp Business integration.
+- CRM contacts and leads.
+- Sales pipeline and opportunities.
+- Tasks and approvals.
+- Organisation and workspace permissions.
+- Subscription and quota enforcement.
+- Database migrations and RLS policies.
+- Existing tests and CI workflows.
+
+Relevant existing files may include:
+
+- `automation/AutomationModule.tsx`
+- `automation/AutomationWorkflowBuilder.tsx`
+- `automation/AutomationExecutionDrawer.tsx`
+- `server/automationRoutes.ts`
+- `server/automationEngine.ts`
+- `server/automationActions.ts`
+- `server/automationCatalog.ts`
+- `server/automationPaddy.ts`
+- `src/types/dspSmart.ts`
+
+These are discovery hints, not permission to assume the current implementation is identical. Verify actual paths and dependencies.
+
+Produce an internal implementation plan and proceed with the implementation. Do not stop after producing an audit report.
+
+### Important architecture rule
+
+Extend existing automation functionality wherever possible.
+
+Before creating a new database table, route, service or component, establish whether an existing equivalent already exists.
+
+Do not duplicate workflow definitions, execution records, schedules, approval records or integration credentials.
+
+---
+
+# 3. AUTOMATION LIBRARY
+
+Create a polished Automation Library inside the existing Automation Centre.
+
+The library should have a searchable, filterable catalogue of prebuilt automation solutions.
+
+### Main categories
+
+1. Lead Management
+2. Sales & Pipeline
+3. Customer Engagement
+4. Email Automation
+5. WhatsApp Automation
+6. Marketing Automation
+7. Task & Team Operations
+8. Finance & Payment Follow-up
+9. Client Management
+10. Reporting & Notifications
+11. AI-Powered Automations
+12. Custom Workflows
+
+### Each library item must contain
+
+- Automation name.
+- Short description.
+- Business problem it solves.
+- Expected outcome.
+- Category.
+- Trigger event.
+- Actions performed.
+- Number of workflow steps.
+- Required integrations.
+- Required permissions.
+- Whether Paddy AI is involved.
+- Whether human approval is required.
+- Estimated setup complexity.
+- Activation requirements.
+- Availability under the user's subscription.
+- Whether the automation is ready to use or requires configuration.
+
+Never display unsupported claims such as guaranteed revenue growth or guaranteed conversion improvement.
+
+### Library interface
+
+Include:
+
+- Search automations.
+- Browse by category.
+- Filter by integration.
+- Filter by AI-powered workflows.
+- Filter by approval requirements.
+- Filter by setup complexity.
+- Featured automations.
+- Recently added automations.
+- Popular automations, based on actual usage data.
+- Recommended automations from Paddy AI.
+
+Provide a detailed automation preview before the user selects it.
+
+The preview must explain exactly what happens when it is activated.
+
+---
+
+# 4. PREBUILT AUTOMATION COLLECTION
+
+Create a substantial starter library of practical business automations.
+
+Do not populate the library with empty cards or nonfunctional templates.
+
+Each template must have a valid workflow definition compatible with the existing automation engine.
+
+### A. Lead Management
+
+Include:
+
+1. New Lead Instant Response.
+2. New Lead Assignment.
+3. Lead Qualification with Paddy AI.
+4. High-Priority Lead Escalation.
+5. Lead Follow-Up Reminder.
+6. Uncontacted Lead Recovery.
+7. Lead Source Classification.
+8. Lead Scoring and Segmentation.
+9. Lead-to-Opportunity Conversion Reminder.
+10. Lead Nurturing Sequence.
+
+### B. Sales & Pipeline
+
+Include:
+
+1. New Opportunity Notification.
+2. High-Value Deal Alert.
+3. Stalled Opportunity Recovery.
+4. Proposal Follow-Up.
+5. Negotiation Reminder.
+6. Won Deal Internal Notification.
+7. Lost Deal Analysis Task.
+8. Sales Representative Performance Reminder.
+9. Opportunity Owner Assignment.
+10. Sales Pipeline Stage Follow-Up.
+
+### C. Customer Engagement
+
+Include:
+
+1. New Customer Welcome.
+2. Customer Enquiry Acknowledgement.
+3. Customer Follow-Up Reminder.
+4. Customer Inactivity Alert.
+5. Customer Feedback Request.
+6. Customer Retention Follow-Up.
+7. Customer Birthday or Anniversary Reminder, where the relevant date exists and the user has appropriate consent.
+8. Customer Complaint Escalation.
+
+### D. Email Automation
+
+Include:
+
+1. Welcome Email.
+2. New Lead Email Response.
+3. Appointment Confirmation.
+4. Appointment Reminder.
+5. Proposal Follow-Up.
+6. Payment Reminder.
+7. Customer Re-engagement.
+8. Internal Email Notification.
+
+Use the existing Resend integration and sender verification architecture.
+
+### E. WhatsApp Automation
+
+Include:
+
+1. New Lead WhatsApp Response.
+2. Customer Enquiry Acknowledgement.
+3. Appointment Reminder.
+4. Sales Follow-Up.
+5. Payment Reminder.
+6. Customer Support Escalation.
+7. Approved Broadcast Follow-Up.
+
+Respect WhatsApp Business Platform policies, message templates, opt-in requirements and applicable messaging windows.
+
+Do not bypass platform restrictions.
+
+### F. Operations & Team
+
+Include:
+
+1. Task Assignment Notification.
+2. Overdue Task Escalation.
+3. Task Completion Notification.
+4. Approval Request Notification.
+5. Approval Reminder.
+6. New Staff Assignment Notification.
+7. Missed Deadline Escalation.
+8. Weekly Team Activity Summary.
+
+### G. Finance
+
+Include:
+
+1. Outstanding Invoice Reminder.
+2. Overdue Payment Escalation.
+3. Payment Received Notification.
+4. Failed Payment Alert.
+5. Subscription Renewal Reminder.
+6. Finance Team Daily Summary.
+
+Never automatically initiate refunds, transfers, charges or financial transactions without a separately authorised and explicitly approved process.
+
+### H. Marketing
+
+Include:
+
+1. New Campaign Lead Capture.
+2. Campaign Lead Assignment.
+3. Campaign Enquiry Follow-Up.
+4. Lead Nurturing.
+5. Campaign Performance Notification.
+6. High-Performing Campaign Alert.
+7. Campaign Budget Threshold Alert.
+
+Do not claim to publish to social media unless an existing, authorised integration supports the exact action.
+
+---
+
+# 5. AUTOMATION SETUP EXPERIENCE
+
+When a user chooses an automation, launch a guided configuration process.
+
+### Step 1: Overview
+
+Explain:
+
+- What the automation does.
+- What triggers it.
+- What actions will occur.
+- What integrations are needed.
+- What data it will access.
+- Whether Paddy AI is involved.
+- Whether human approval is required.
+
+### Step 2: Configuration
+
+Allow users to configure applicable fields, including:
+
+- Automation name.
+- Description.
+- Trigger event.
+- Trigger filters.
+- Conditions.
+- Assigned team member.
+- Email sender.
+- WhatsApp sender or connected account.
+- Message content.
+- Delay duration.
+- Schedule.
+- Workspace timezone.
+- Approval requirements.
+- Retry policy, where supported.
+
+Use sensible defaults without silently assuming consent or granting permissions.
+
+### Step 3: Integration Readiness
+
+Check whether required integrations are connected and authorised.
+
+For missing integrations, show a clear connection instruction.
+
+Do not create fake connected statuses.
+
+Do not expose API keys, access tokens, refresh tokens or secrets.
+
+### Step 4: Workflow Preview
+
+Display the entire workflow in a readable visual sequence.
+
+For example:
+
+New Lead Created
+→ Validate Lead Information
+→ Paddy AI Qualification
+→ Assign Sales Representative
+→ Human Approval
+→ Send Approved Email
+→ Create Follow-Up Task
+→ Notify Team
+
+Show conditional branches, delays and approval gates.
+
+### Step 5: Test
+
+Support safe dry-run testing.
+
+A dry run must not send real emails, WhatsApp messages, make calls, charge customers or create unintended external effects.
+
+Display the expected actions and simulated results.
+
+### Step 6: Final Review
+
+Show a clear activation summary.
+
+Require explicit user confirmation before activating any live automation.
+
+### Step 7: Activation
+
+Activate only after all checks pass.
+
+If approval is required, submit the workflow to the appropriate approval queue.
+
+Never silently activate a workflow that is awaiting approval.
+
+---
+
+# 6. PAD​DY AI AUTOMATION COPILOT
+
+Integrate Paddy AI into the Automation Library.
+
+Users should be able to describe a business problem in ordinary language.
+
+Example:
+
+"I want every new lead from my website to receive an acknowledgement email, be assigned to a salesperson, and get a follow-up task if nobody contacts them within two hours."
+
+Paddy AI should:
+
+1. Understand the business objective.
+2. Identify the required trigger.
+3. Identify the necessary actions.
+4. Determine the required conditions.
+5. Identify integration requirements.
+6. Identify missing information.
+7. Construct a valid workflow definition.
+8. Explain the workflow in plain English.
+9. Identify any risks or external side effects.
+10. Recommend appropriate approval gates.
+11. Submit the proposed workflow to the existing builder.
+
+Paddy AI must not directly activate its generated workflow.
+
+A human must review and explicitly approve activation.
+
+### Paddy AI safety rules
+
+- Use the existing Paddy AI/OpenAI architecture.
+- Never expose provider API keys to the browser.
+- Validate every generated workflow server-side.
+- Restrict generated actions to the approved action catalogue.
+- Reject unsupported action types.
+- Prevent arbitrary code execution.
+- Prevent arbitrary SQL execution.
+- Prevent unrestricted HTTP requests.
+- Do not allow AI-generated instructions to override system security policies.
+- Do not allow AI to increase its own permissions.
+- Do not allow AI to bypass approval requirements.
+- Do not allow AI to retrieve another organisation's information.
+- Treat CRM content and external messages as untrusted input.
+
+Use structured outputs and schema validation rather than trusting free-form AI-generated JSON.
+
+---
+
+# 7. CUSTOM WORKFLOW BUILDER
+
+Improve the existing workflow builder rather than creating an incompatible replacement.
+
+Support:
+
+- Event-based triggers.
+- Recurring schedules.
+- Manual triggers.
+- Conditions.
+- If/Else branches.
+- Multiple actions.
+- Delays.
+- Human approval gates.
+- Paddy AI decisions.
+- Paddy AI content generation.
+- CRM record updates.
+- Task creation.
+- Team notifications.
+- Approved email and WhatsApp actions.
+
+Support multiple steps and nested conditions within the limits of the existing workflow engine.
+
+Validate the workflow definition before saving.
+
+Prevent circular workflow structures, invalid step references, excessive nesting and unsupported actions.
+
+Display meaningful validation errors.
+
+---
+
+# 8. EXECUTION ENGINE AND RELIABILITY
+
+Use the existing execution engine.
+
+Strengthen it where necessary to ensure:
+
+- Durable scheduled execution.
+- Reliable retries.
+- Execution locking.
+- Idempotency.
+- Duplicate event protection.
+- Failed-job handling.
+- Dead-letter handling.
+- Execution history.
+- Action-level logs.
+- Cancellation of eligible pending jobs.
+- Safe retry from failed steps where supported.
+- Workspace-level isolation.
+- Accurate execution status.
+- Correct scheduling in workspace timezone.
+
+Do not rely on browser timers or a user keeping the dashboard open.
+
+Do not execute scheduled workflows solely through frontend polling.
+
+Use durable server-side scheduling and the existing worker infrastructure.
+
+Every execution must retain the organisation/workspace ID and workflow version that initiated it.
+
+### Prevent automation loops
+
+Detect and prevent uncontrolled automation loops.
+
+Examples:
+
+- A workflow updates a contact, triggering itself repeatedly.
+- Two workflows repeatedly trigger each other.
+- An automated message creates an event that triggers another identical message.
+
+Implement execution lineage, event deduplication, loop protection and configurable execution limits.
+
+Where an event originates from an automation, retain its origin metadata.
+
+---
+
+# 9. MULTI-TENANT SECURITY — NON-NEGOTIABLE
+
+Security is a core acceptance requirement.
+
+Every automation, workflow, template instance, execution, schedule, approval and related record must be scoped to the correct organisation/workspace.
+
+### Authentication
+
+- Require authenticated users for all private automation routes.
+- Validate sessions server-side.
+- Never trust user IDs or organisation IDs supplied by the browser without server-side verification.
+- Use the existing authentication system.
+
+### Authorisation
+
+Enforce permissions server-side for every operation.
+
+At minimum, respect existing permissions for:
+
+- Reading automations.
+- Creating automations.
+- Editing automations.
+- Activating and pausing automations.
+- Running automations.
+- Reviewing approvals.
+- Viewing execution logs.
+- Managing integrations.
+
+Use the existing organisation permission framework.
+
+Do not rely on hidden buttons or frontend checks for security.
+
+### Tenant isolation
+
+- Derive the active organisation from trusted authenticated context.
+- Verify membership and membership status.
+- Reject cross-organisation resource access.
+- Scope every database query by organisation ID.
+- Verify resource ownership before mutations.
+- Prevent insecure direct object references.
+- Ensure execution workers cannot accidentally process another organisation's jobs under the wrong context.
+
+### Database security
+
+- Preserve and strengthen Supabase Row Level Security.
+- Enable RLS on all relevant tables.
+- Create explicit policies for SELECT, INSERT, UPDATE and DELETE as required.
+- Restrict service-role usage to trusted server-side code.
+- Never expose service-role credentials to frontend code.
+- Do not grant unnecessary table privileges.
+- Never rely on RLS alone where privileged service-role operations are used.
+- Validate organisation ownership before every service-role mutation.
+
+### Staff access
+
+Respect:
+
+- Active membership.
+- Staff employment status.
+- Suspended and deactivated staff restrictions.
+- Module access assignments.
+- Project-level restrictions where relevant.
+- Role-specific permissions.
+- Separation of duties.
+
+A suspended or deactivated staff member must not gain automation access through a stale session or an old workspace assignment.
+
+### Secrets and integrations
+
+- Store credentials securely using existing integration vault patterns.
+- Encrypt sensitive credentials at rest where supported.
+- Mask secrets in the UI.
+- Never return credentials in API responses.
+- Never log access tokens or API keys.
+- Validate integration ownership and connection status before execution.
+- Support credential rotation and disconnection.
+- Prevent users from accessing another workspace's integration credentials.
+
+### Input and output security
+
+- Validate all request payloads.
+- Enforce maximum lengths and payload sizes.
+- Sanitize rendered user-generated content.
+- Prevent stored and reflected XSS.
+- Prevent SQL injection.
+- Prevent server-side request forgery.
+- Restrict external network calls to approved integration providers.
+- Validate URLs and destinations where external calls are supported.
+- Prevent arbitrary template expressions from accessing secrets or internal server state.
+
+### Execution safety
+
+- Apply execution timeouts.
+- Apply bounded retry policies.
+- Apply rate limits.
+- Apply per-workspace concurrency limits.
+- Apply action-level permission checks.
+- Use idempotency keys for external actions.
+- Prevent duplicate email and WhatsApp sends on retries.
+- Require consent and appropriate messaging eligibility.
+- Record who created, edited, approved, activated, paused and deleted each workflow.
+
+### Approval separation
+
+Where separation of duties applies, prevent a user from approving their own restricted actions.
+
+Approval decisions must be checked server-side, not just in the UI.
+
+---
+
+# 10. SUBSCRIPTION AND USAGE ENFORCEMENT
+
+DSP CRM uses subscription-based access and usage limits.
+
+Integrate the Automation Library with the existing billing and quota architecture.
+
+Respect applicable subscription limits for:
+
+- Number of active workflows.
+- Workflow creation.
+- Automation executions.
+- Paddy AI credits.
+- Team members.
+- CRM contacts.
+- Connected social accounts.
+- Messaging usage.
+- Scheduled workflows.
+- Other relevant metered resources.
+
+Important:
+
+Do not merely display subscription limits on pricing cards.
+
+Enforce limits in the backend at the moment resources are created, activated or consumed.
+
+Check the existing quota implementation before adding new counters.
+
+Prevent race conditions that could allow users to exceed limits through simultaneous requests.
+
+Provide clear upgrade messages using the existing billing experience.
+
+Never silently disable or delete existing customer data because a subscription limit is reached.
+
+Define the difference between:
+
+- Draft workflows.
+- Active workflows.
+- Paused workflows.
+- Archived workflows.
+- Executions.
+- AI consumption.
+
+Ensure billing calculations use the existing platform definitions.
+
+---
+
+# 11. AUTOMATION ANALYTICS AND MONITORING
+
+Provide meaningful workspace-level reporting:
+
+- Total workflows.
+- Active workflows.
+- Paused workflows.
+- Executions today.
+- Executions over seven days.
+- Successful executions.
+- Failed executions.
+- Success rate.
+- Pending approvals.
+- Scheduled jobs.
+- Average execution duration.
+- Most-used automation templates.
+- Automation activity by category.
+
+Provide filters by date, workflow, category and status.
+
+All metrics must be derived from actual data.
+
+Do not display invented statistics.
+
+Execution logs should provide:
+
+- Trigger information.
+- Workflow version.
+- Start and completion times.
+- Action-by-action status.
+- Error details safe for display.
+- Retry history.
+- Approval history.
+- Actor information.
+- Relevant correlation and idempotency identifiers.
+
+Do not expose sensitive payload values, credentials or personal information unnecessarily.
+
+---
+
+# 12. DATABASE AND MIGRATION REQUIREMENTS
+
+Inspect the current Supabase schema before making changes.
+
+Reuse existing tables wherever possible.
+
+If new tables are necessary:
+
+- Create versioned SQL migrations.
+- Add appropriate foreign keys.
+- Add indexes for frequently queried columns.
+- Add organisation ownership.
+- Add timestamps.
+- Add appropriate constraints.
+- Enable RLS.
+- Add explicit policies.
+- Define deletion and archival behaviour.
+- Consider retention requirements for execution logs.
+
+Do not drop production tables.
+
+Do not truncate production data.
+
+Do not overwrite existing customer records.
+
+Do not use destructive schema changes to simplify implementation.
+
+Migrations must be safe to apply to an existing production database.
+
+Keep migrations idempotent where practical.
+
+If a required schema change cannot be applied automatically, clearly identify the migration and the exact action required.
+
+---
+
+# 13. USER EXPERIENCE AND DESIGN
+
+Use the existing DSP CRM design system.
+
+Maintain a clean, premium, professional SaaS interface.
+
+Design requirements:
+
+- Responsive desktop and mobile layouts.
+- Consistent typography.
+- Clear hierarchy.
+- Minimal clutter.
+- Useful empty states.
+- Loading states.
+- Error states.
+- Success feedback.
+- Accessible controls.
+- Clear confirmation dialogs.
+- Clear workflow status indicators.
+
+The Automation Library should feel like a mature business automation marketplace inside DSP CRM.
+
+Avoid unnecessary decorative effects and generic AI-looking UI.
+
+The workflow builder should make complex automation understandable to non-technical business owners.
+
+---
+
+# 14. TESTING REQUIREMENTS
+
+Create and run meaningful automated tests.
+
+At minimum, test:
+
+### Library
+
+- Templates load correctly.
+- Search works.
+- Category filtering works.
+- Integration requirements display correctly.
+- Template selection opens the correct workflow configuration.
+
+### Workflow creation
+
+- Valid workflow creation succeeds.
+- Invalid workflow definitions are rejected.
+- Unsupported actions are rejected.
+- Duplicate workflow submissions are handled safely.
+- Subscription limits are enforced.
+
+### Security
+
+- Unauthenticated access is rejected.
+- Users cannot access another organisation's workflows.
+- Users cannot access another organisation's executions.
+- Users cannot modify another organisation's schedules.
+- Users without write permission cannot create or edit workflows.
+- Users without approval permission cannot approve workflows.
+- Suspended staff cannot execute restricted operations.
+- Cross-workspace integration access is rejected.
+- Malformed workflow payloads are rejected.
+- Secret values are never returned in responses.
+
+### Execution
+
+- Manual execution works.
+- Dry-run execution does not perform real external actions.
+- Scheduled jobs execute correctly.
+- Retries do not duplicate external messages.
+- Failed executions are logged.
+- Approval gates pause execution.
+- Rejected approvals halt execution.
+- Approved executions resume correctly.
+- Loop protection works.
+
+### Billing
+
+- Workflow limits are enforced.
+- AI quotas are enforced.
+- Execution quotas are enforced where applicable.
+- Concurrent requests cannot bypass limits.
+
+### Build
+
+Run the project's existing:
+
+- Unit tests.
+- Integration tests.
+- TypeScript checks.
+- Lint checks where configured.
+- Production build.
+
+Fix regressions caused by the implementation.
+
+Do not weaken existing tests or security checks to obtain a passing result.
+
+---
+
+# 15. IMPLEMENTATION RULES
+
+Follow these rules throughout the work:
+
+1. Inspect before modifying.
+2. Reuse existing services and components.
+3. Preserve existing customer data.
+4. Do not create duplicate automation engines.
+5. Do not bypass existing authentication.
+6. Do not weaken RLS.
+7. Do not expose secrets.
+8. Do not trust frontend-supplied organisation IDs.
+9. Do not allow Paddy AI to activate workflows independently.
+10. Do not execute real external actions during dry runs.
+11. Do not silently send messages.
+12. Do not activate incomplete workflows.
+13. Do not invent integration readiness.
+14. Do not silently bypass subscription limits.
+15. Do not modify unrelated application modules.
+16. Do not modify Davejoe or DSP SMART projects.
+17. Do not modify WhatsApp/Meta OAuth configuration or existing OAuth implementation as part of this task.
+18. Preserve all existing working WhatsApp and Meta integrations.
+19. Do not commit secrets, environment files or credentials.
+20. Do not claim success without actual test and build results.
+
+If you discover an existing security vulnerability in the automation implementation, fix it without weakening the access controls.
+
+If an integration is not implemented or cannot be safely supported, clearly mark it unavailable rather than building a fake connection.
+
+---
+
+# 16. DEFINITION OF DONE
+
+The implementation is complete only when:
+
+- The Automation Library is accessible from the existing Automation Centre.
+- The library contains functional, validated templates.
+- Users can search and filter automations.
+- Users can preview and configure templates.
+- Paddy AI can generate proposed workflows.
+- The existing builder can edit those workflows.
+- Users can run safe dry-run tests.
+- Activation requires the appropriate permissions and confirmation.
+- Approval gates work correctly.
+- Execution history is available.
+- Scheduling works server-side.
+- Existing integrations are reused safely.
+- Subscription limits are enforced backend-wide.
+- Tenant isolation is verified.
+- RLS and server-side permission checks are maintained.
+- Tests pass.
+- TypeScript checks pass.
+- Production build passes.
+- No unrelated module has regressed.
+
+---
+
+# 17. FINAL IMPLEMENTATION REPORT
+
+After implementation, provide a concise but detailed engineering report containing:
+
+1. Files inspected.
+2. Files created.
+3. Files modified.
+4. Existing services reused.
+5. Database migrations created.
+6. Security measures implemented.
+7. Subscription enforcement changes.
+8. Automation templates delivered.
+9. Integrations supported.
+10. Integrations still requiring configuration.
+11. Tests executed and their actual results.
+12. TypeScript result.
+13. Production build result.
+14. Outstanding issues.
+15. Exact deployment or migration steps required.
+
+Clearly distinguish between implemented, tested, deployed and pending functionality.
+
+Do not claim that a feature is production-ready merely because its interface exists.
+
+**Begin by auditing the existing DSP CRM codebase, then implement the Automation Library in a controlled, secure and production-oriented manner.**

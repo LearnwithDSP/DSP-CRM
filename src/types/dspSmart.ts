@@ -2198,7 +2198,43 @@ export interface AutomationDefinition {
     copilotSummary?: string;
     requiredIntegrations?: string[];
     warnings?: string[];
+    sourceTemplateId?: string;
+    libraryCategory?: AutomationLibraryCategory;
   };
+}
+
+export type AutomationLibraryCategory =
+  | 'lead_management'
+  | 'sales_pipeline'
+  | 'customer_engagement'
+  | 'email_automation'
+  | 'whatsapp_automation'
+  | 'marketing'
+  | 'team_operations'
+  | 'finance'
+  | 'client_operations'
+  | 'reporting_notifications'
+  | 'ai_powered'
+  | 'custom_workflows';
+
+export type AutomationSetupComplexity = 'simple' | 'moderate' | 'advanced';
+
+export interface AutomationLibraryCategoryMeta {
+  key: AutomationLibraryCategory;
+  label: string;
+  description: string;
+}
+
+export interface AutomationTemplateConfigurableField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'number' | 'select' | 'boolean';
+  helperText?: string;
+  defaultValue?: string | number | boolean;
+  options?: Array<{ value: string; label: string }>;
+  stepId?: string;
+  configKey?: string;
+  target?: 'schedule_time' | 'schedule_day_of_week' | 'schedule_day_of_month' | 'schedule_timezone' | 'delay_value' | 'delay_unit' | 'condition_value' | 'action_config';
 }
 
 export interface AutomationWorkflowRecord {
@@ -2296,11 +2332,18 @@ export interface AutomationApprovalRecord {
 export interface AutomationOverviewMetrics {
   activeWorkflows: number;
   totalWorkflows: number;
+  pausedWorkflows?: number;
+  draftWorkflows?: number;
   executions7d: number;
+  executionsToday?: number;
+  succeededExecutions7d?: number;
   successRate7d: number;
+  avgDurationMs?: number | null;
   pendingApprovals: number;
   failedExecutions: number;
   scheduledJobsPending: number;
+  popularTemplates?: Array<{ templateId: string; name: string; count: number }>;
+  activityByCategory?: Array<{ category: string; workflows: number; runs: number }>;
 }
 
 export interface AutomationCatalogTrigger {
@@ -2324,9 +2367,45 @@ export interface AutomationTemplateItem {
   id: string;
   name: string;
   category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
+  libraryCategory?: AutomationLibraryCategory;
   description: string;
+  businessProblem?: string;
+  expectedOutcome?: string;
   requiredIntegrations: string[];
+  requiredPermissions?: string[];
+  usesPaddyAi?: boolean;
+  requiresApproval?: boolean;
+  complexity?: AutomationSetupComplexity;
+  activationRequirements?: string[];
+  featured?: boolean;
+  tags?: string[];
+  addedAt?: string;
+  configurableFields?: AutomationTemplateConfigurableField[];
   definition: AutomationDefinition;
+  // Computed per-workspace by GET /api/automations/library
+  readyToUse?: boolean;
+  missingIntegrations?: string[];
+  usageCount?: number;
+}
+
+export interface AutomationLibraryResponse {
+  templates: AutomationTemplateItem[];
+  categories: Array<AutomationLibraryCategoryMeta & { count: number }>;
+  totalTemplates: number;
+  featuredTemplateIds: string[];
+  popularTemplates: Array<{ templateId: string; name: string; count: number }>;
+  workspaceTimezone: string;
+  integrations: {
+    resend: { connected: boolean; label: string | null };
+    whatsapp_business: { connected: boolean; label: string | null };
+    meta_social: { connected: boolean; label: string | null };
+  };
+  subscription: {
+    workflowsAllowed: boolean;
+    limit?: number | null;
+    currentCount?: number | null;
+    reason?: string | null;
+  };
 }
 
 export interface PaddyAutomationDraftResponse {
@@ -2340,6 +2419,14 @@ export interface PaddyAutomationDraftResponse {
   requiredIntegrations: string[];
   definition: AutomationDefinition;
   modelUsed?: string;
+}
+
+export interface PaddyAutomationRecommendation {
+  title: string;
+  reason: string;
+  prompt: string;
+  triggerEvent: string;
+  category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
 }
 
 

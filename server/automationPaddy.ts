@@ -32,7 +32,7 @@ export async function draftWorkflowWithPaddy(params: {
   textClient?: OpenAiTextClient;
 }): Promise<PaddyAutomationDraftResponse> {
   const { db, orgId, user, instruction, answers, textClient } = params;
-  const trimmed = String(instruction || '').trim();
+  const trimmed = String(instruction || '').trim().slice(0, 2000);
   if (!trimmed || trimmed.length < 6) {
     const err: any = new Error('Describe the workflow goal you want Paddy to design.');
     err.status = 400;
@@ -456,12 +456,13 @@ Existing workflows: ${sanitizeForPrompt(existingRes.data || [], 1200)}`;
     aiTokens: res.totalTokens || 0,
   });
 
+  const validTriggers = new Set(AUTOMATION_TRIGGER_CATALOG.map((t) => t.key));
   const recs = Array.isArray(res.data?.recommendations) ? res.data.recommendations : [];
   return recs.slice(0, 4).map((r: any) => ({
     title: String(r.title || 'Recommended Workflow').slice(0, 120),
     reason: String(r.reason || '').slice(0, 300),
     prompt: String(r.prompt || r.title || '').slice(0, 400),
-    triggerEvent: String(r.triggerEvent || 'lead.created'),
+    triggerEvent: validTriggers.has(r.triggerEvent) ? String(r.triggerEvent) : 'lead.created',
     category: ['lead_management', 'marketing', 'client_operations', 'finance'].includes(r.category)
       ? r.category
       : 'lead_management',

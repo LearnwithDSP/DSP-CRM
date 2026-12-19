@@ -8,6 +8,7 @@ import type {
 } from '../src/types/dspSmart.ts';
 import {
   AUTOMATION_ACTION_CATALOG,
+  AUTOMATION_LIBRARY_CATEGORIES,
   AUTOMATION_TEMPLATES,
   AUTOMATION_TRIGGER_CATALOG,
   computeNextScheduleRunAt,
@@ -209,6 +210,7 @@ export function registerAutomationRoutes(
         triggers: AUTOMATION_TRIGGER_CATALOG,
         actions: AUTOMATION_ACTION_CATALOG,
         templates: AUTOMATION_TEMPLATES,
+        libraryCategories: AUTOMATION_LIBRARY_CATEGORIES,
         workspaceTimezone: orgRes.data?.timezone || 'Africa/Lagos',
         integrations: {
           resend: {
@@ -231,6 +233,149 @@ export function registerAutomationRoutes(
     }
   });
 
+  // 1b. Searchable & Filterable Automation Library (real usage, integration readiness & plan quota)
+  app.get('/api/automations/library', requireAuth, async (req: any, res: Response, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const db = getDb(req, serviceDb);
+      if (!db) return res.status(503).json({ error: 'Database not configured.' });
+
+      const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
+      if (error) return res.status(400).json({ error });
+      if (!(await assertOrgAccess(req, res, orgId, ['automation.read', 'automation.write', 'org.manage']))) return;
+
+      const [connectionsRes, emailProfileRes, emailSettingsRes, workflowsRes, orgRes, quota] = await Promise.all([
+        db.from('integration_connections').select('provider_key, status, account_label').eq('organization_id', orgId),
+        db.from('email_sender_profiles').select('sender_name, sender_email').eq('organization_id', orgId).maybeSingle(),
+        db.from('platform_email_settings').select('sending_domain, verified_at').eq('id', true).maybeSingle(),
+        db.from('workflows').select('id, name, definition, status').eq('organization_id', orgId),
+        db.from('organizations').select('id, name, timezone').eq('id', orgId).maybeSingle(),
+        checkMutationAllowedAndQuotaLive(db, orgId, 'workflows', 1),
+      ]);
+
+      const connMap = new Map<string, any>();
+      for (const c of connectionsRes.data || []) connMap.set(c.provider_key, c);
+
+      const emailReady = Boolean(emailProfileRes.data?.sender_email && emailSettingsRes.data?.verified_at);
+      const whatsappConn = connMap.get('whatsapp_business');
+      const socialConn = connMap.get('meta_social');
+
+      const readiness: Record<string, boolean> = {
+        resend: emailReady,
+        whatsapp_business: whatsappConn?.status === 'connected',
+        meta_social: socialConn?.status === 'connected',
+      };
+
+      const usageMap = new Map<string, number>();
+      for (const wf of workflowsRes.data || []) {
+        const tplId = wf.definition?.metadata?.sourceTemplateId;
+        if (typeof tplId === 'string' && tplId) {
+          usageMap.set(tplId, (usageMap.get(tplId) || 0) + 1);
+        }
+      }
+
+      const q = String(req.query?.q || '').trim().toLowerCase();
+      const categoryFilter = String(req.query?.category || 'all').trim().toLowerCase();
+      const integrationFilter = String(req.query?.integration || 'all').trim().toLowerCase();
+      const aiFilter = String(req.query?.ai || 'all').trim().toLowerCase();
+      const approvalFilter = String(req.query?.approval || 'all').trim().toLowerCase();
+      const complexityFilter = String(req.query?.complexity || 'all').trim().toLowerCase();
+      const readyOnly = req.query?.readyOnly === 'true' || req.query?.readyOnly === '1';
+
+      const enrichedAll = AUTOMATION_TEMPLATES.map((tpl) => {
+        const reqIntegrations = Array.isArray(tpl.requiredIntegrations) ? tpl.requiredIntegrations : [];
+        const missingIntegrations = reqIntegrations.filter((key) => !readiness[key]);
+        const usageCount = usageMap.get(tpl.id) || 0;
+        const effectiveCategory = tpl.libraryCategory || tpl.category;
+        return {
+          ...tpl,
+          libraryCategory: effectiveCategory,
+          readyToUse: missingIntegrations.length === 0,
+          missingIntegrations,
+          usageCount,
+        };
+      });
+
+      const categoryCounts = new Map<string, number>();
+      for (const t of enrichedAll) {
+        categoryCounts.set(t.libraryCategory, (categoryCounts.get(t.libraryCategory) || 0) + 1);
+      }
+
+      const filtered = enrichedAll.filter((tpl) => {
+        if (categoryFilter && categoryFilter !== 'all' && tpl.libraryCategory !== categoryFilter) {
+          return false;
+        }
+        if (integrationFilter && integrationFilter !== 'all') {
+          if (integrationFilter === 'none' && tpl.requiredIntegrations.length > 0) return false;
+          if (integrationFilter !== 'none' && !tpl.requiredIntegrations.includes(integrationFilter)) return false;
+        }
+        if (aiFilter === 'true' && !tpl.usesPaddyAi) return false;
+        if (aiFilter === 'false' && tpl.usesPaddyAi) return false;
+        if (approvalFilter === 'true' && !tpl.requiresApproval) return false;
+        if (approvalFilter === 'false' && tpl.requiresApproval) return false;
+        if (complexityFilter && complexityFilter !== 'all' && tpl.complexity !== complexityFilter) return false;
+        if (readyOnly && !tpl.readyToUse) return false;
+        if (q) {
+          const haystack = [
+            tpl.name,
+            tpl.description,
+            tpl.businessProblem || '',
+            tpl.libraryCategory,
+            tpl.definition.triggerEvent,
+            ...(tpl.tags || []),
+            ...(tpl.requiredIntegrations || []),
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const popularTemplates = enrichedAll
+        .filter((t) => t.usageCount > 0)
+        .sort((a, b) => b.usageCount - a.usageCount)
+        .slice(0, 6)
+        .map((t) => ({ templateId: t.id, name: t.name, count: t.usageCount }));
+
+      const categories = AUTOMATION_LIBRARY_CATEGORIES.map((c) => ({
+        ...c,
+        count: categoryCounts.get(c.key) || 0,
+      })).filter((c) => c.count > 0);
+
+      return res.json({
+        templates: filtered,
+        categories,
+        totalTemplates: enrichedAll.length,
+        featuredTemplateIds: enrichedAll.filter((t) => t.featured).map((t) => t.id),
+        popularTemplates,
+        workspaceTimezone: orgRes.data?.timezone || 'Africa/Lagos',
+        integrations: {
+          resend: {
+            connected: emailReady,
+            label: emailProfileRes.data?.sender_email || null,
+          },
+          whatsapp_business: {
+            connected: whatsappConn?.status === 'connected',
+            label: whatsappConn?.account_label || null,
+          },
+          meta_social: {
+            connected: socialConn?.status === 'connected',
+            label: socialConn?.account_label || null,
+          },
+        },
+        subscription: {
+          workflowsAllowed: quota.allowed,
+          limit: quota.upgradePrompt?.limit ?? null,
+          currentCount: quota.upgradePrompt?.currentUsed ?? null,
+          reason: quota.allowed ? null : quota.reason || null,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // 2. Real Automation Overview Metrics
   app.get('/api/automations/overview', requireAuth, async (req: any, res: Response, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -243,11 +388,15 @@ export function registerAutomationRoutes(
       if (!(await assertOrgAccess(req, res, orgId, ['automation.read', 'automation.write', 'org.manage']))) return;
 
       const since7d = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+      const startOfToday = new Date();
+      startOfToday.setUTCHours(0, 0, 0, 0);
+      const sinceTodayIso = startOfToday.toISOString();
+
       const [wfRes, execRes, appRes, jobsRes] = await Promise.all([
-        db.from('workflows').select('id, is_active, status').eq('organization_id', orgId),
+        db.from('workflows').select('id, name, category, is_active, status, execution_count, definition').eq('organization_id', orgId),
         db
           .from('workflow_execution_logs')
-          .select('id, status, dry_run, started_at')
+          .select('id, status, dry_run, started_at, duration_ms')
           .eq('organization_id', orgId)
           .gte('started_at', since7d),
         db
@@ -264,21 +413,62 @@ export function registerAutomationRoutes(
 
       const workflows = wfRes.data || [];
       const activeWorkflows = workflows.filter((w: any) => w.is_active).length;
+      const pausedWorkflows = workflows.filter((w: any) => w.status === 'paused').length;
+      const draftWorkflows = workflows.filter((w: any) => w.status === 'draft').length;
       const liveExecs = (execRes.data || []).filter((e: any) => !e.dry_run);
+      const executionsToday = liveExecs.filter((e: any) => String(e.started_at || '') >= sinceTodayIso).length;
       const completed = liveExecs.filter((e: any) => ['succeeded', 'failed', 'dead_lettered'].includes(e.status));
       const succeededCount = liveExecs.filter((e: any) => e.status === 'succeeded').length;
       const failedCount = liveExecs.filter((e: any) => ['failed', 'dead_lettered'].includes(e.status)).length;
       const successRate7d =
         completed.length > 0 ? Math.round((succeededCount / completed.length) * 100) : 100;
 
+      const durations = liveExecs
+        .map((e: any) => Number(e.duration_ms))
+        .filter((n: number) => Number.isFinite(n) && n >= 0);
+      const avgDurationMs =
+        durations.length > 0 ? Math.round(durations.reduce((a: number, b: number) => a + b, 0) / durations.length) : null;
+
+      const tplCounts = new Map<string, number>();
+      const catStats = new Map<string, { category: string; workflows: number; runs: number }>();
+      for (const w of workflows) {
+        const cat = String(w.category || 'lead_management');
+        const entry = catStats.get(cat) || { category: cat, workflows: 0, runs: 0 };
+        entry.workflows += 1;
+        entry.runs += Number(w.execution_count || 0);
+        catStats.set(cat, entry);
+
+        const tplId = w.definition?.metadata?.sourceTemplateId;
+        if (typeof tplId === 'string' && tplId) {
+          tplCounts.set(tplId, (tplCounts.get(tplId) || 0) + 1);
+        }
+      }
+
+      const tplNameMap = new Map(AUTOMATION_TEMPLATES.map((t) => [t.id, t.name]));
+      const popularTemplates = Array.from(tplCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([templateId, count]) => ({
+          templateId,
+          name: tplNameMap.get(templateId) || templateId,
+          count,
+        }));
+
       return res.json({
         activeWorkflows,
         totalWorkflows: workflows.length,
+        pausedWorkflows,
+        draftWorkflows,
         executions7d: liveExecs.length,
+        executionsToday,
+        succeededExecutions7d: succeededCount,
         successRate7d,
+        avgDurationMs,
         pendingApprovals: appRes.count || 0,
         failedExecutions: failedCount,
         scheduledJobsPending: jobsRes.count || 0,
+        popularTemplates,
+        activityByCategory: Array.from(catStats.values()),
       });
     } catch (err) {
       next(err);
@@ -344,7 +534,15 @@ export function registerAutomationRoutes(
 
       if (!name) return res.status(400).json({ error: 'Workflow name is required.' });
 
-      const validation = validateAutomationDefinition(req.body?.definition, { requireSteps: true });
+      const rawDef = req.body?.definition && typeof req.body.definition === 'object' ? { ...req.body.definition } : {};
+      if (typeof req.body?.sourceTemplateId === 'string' && req.body.sourceTemplateId.trim()) {
+        rawDef.metadata = {
+          ...(rawDef.metadata && typeof rawDef.metadata === 'object' ? rawDef.metadata : {}),
+          sourceTemplateId: req.body.sourceTemplateId.trim(),
+        };
+      }
+
+      const validation = validateAutomationDefinition(rawDef, { requireSteps: true });
       if (!validation.valid) {
         return res.status(400).json({ error: validation.errors[0], validationErrors: validation.errors });
       }
@@ -388,7 +586,7 @@ export function registerAutomationRoutes(
         .single();
 
       if (!verErr && versionRow) {
-        await db.from('workflows').update({ active_version_id: versionRow.id }).eq('id', wf.id);
+        await db.from('workflows').update({ active_version_id: versionRow.id }).eq('id', wf.id).eq('organization_id', orgId);
         wf.active_version_id = versionRow.id;
       }
 
@@ -533,7 +731,7 @@ export function registerAutomationRoutes(
           .single();
         scheduleRow = sched;
       } else {
-        await db.from('workflow_schedules').update({ is_active: false }).eq('workflow_id', updated.id);
+        await db.from('workflow_schedules').update({ is_active: false }).eq('workflow_id', updated.id).eq('organization_id', orgId);
       }
 
       await recordAuditLogDb(db, {
@@ -627,10 +825,10 @@ export function registerAutomationRoutes(
       // Check required integrations before activating
       if (validation.requiredIntegrations.includes('resend')) {
         const [{ data: profile }, { data: settings }] = await Promise.all([
-          db.from('email_sender_profiles').select('id').eq('organization_id', orgId).maybeSingle(),
+          db.from('email_sender_profiles').select('id, sender_email').eq('organization_id', orgId).maybeSingle(),
           db.from('platform_email_settings').select('verified_at').eq('id', true).maybeSingle(),
         ]);
-        if (!profile || !settings?.verified_at) {
+        if (!profile?.sender_email || !settings?.verified_at) {
           return res.status(422).json({
             error: 'Cannot activate: this workflow sends emails, but your organization sender profile or central sending domain is not configured yet.',
           });
@@ -659,6 +857,7 @@ export function registerAutomationRoutes(
             .from('workflow_versions')
             .select('*')
             .eq('id', wf.active_version_id)
+            .eq('organization_id', orgId)
             .maybeSingle();
           activeVer = v;
         }
@@ -704,7 +903,8 @@ export function registerAutomationRoutes(
             await db
               .from('workflows')
               .update({ status: 'pending_approval', is_active: false })
-              .eq('id', wf.id);
+              .eq('id', wf.id)
+              .eq('organization_id', orgId);
 
             return res.status(202).json({
               pendingApproval: true,
@@ -720,7 +920,8 @@ export function registerAutomationRoutes(
                 approved_at: new Date().toISOString(),
                 is_published: true,
               })
-              .eq('id', wf.active_version_id);
+              .eq('id', wf.active_version_id)
+              .eq('organization_id', orgId);
           }
         }
       }
@@ -1106,6 +1307,7 @@ export function registerAutomationRoutes(
         .from('workflows')
         .select('name')
         .eq('id', execRow.workflow_id)
+        .eq('organization_id', orgId)
         .maybeSingle();
 
       return res.json({
@@ -1180,11 +1382,12 @@ export function registerAutomationRoutes(
       });
 
       const [{ data: updated }, { data: steps }] = await Promise.all([
-        db.from('workflow_execution_logs').select('*').eq('id', execId).maybeSingle(),
+        db.from('workflow_execution_logs').select('*').eq('id', execId).eq('organization_id', orgId).maybeSingle(),
         db
           .from('workflow_execution_steps')
           .select('*')
           .eq('execution_id', execId)
+          .eq('organization_id', orgId)
           .order('sequence_index', { ascending: true }),
       ]);
 
@@ -1408,6 +1611,7 @@ export function registerAutomationRoutes(
         .from('workflows')
         .select('name')
         .eq('id', execRow.workflow_id)
+        .eq('organization_id', orgId)
         .maybeSingle();
 
       const explanation = await explainAutomationExecutionWithPaddy({

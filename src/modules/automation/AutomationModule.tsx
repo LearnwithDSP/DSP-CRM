@@ -25,6 +25,7 @@ import {
   type AutomationCatalogPayload,
 } from './AutomationWorkflowBuilder';
 import { AutomationExecutionDrawer } from './AutomationExecutionDrawer';
+import { AutomationLibraryPanel } from './AutomationLibraryPanel';
 import type {
   AutomationApprovalRecord,
   AutomationDefinition,
@@ -38,14 +39,6 @@ type TabKey = 'workflows' | 'approvals' | 'executions' | 'templates';
 
 interface CatalogApiResponse extends AutomationCatalogPayload {
   templates: AutomationTemplateItem[];
-}
-
-interface PaddyRecommendation {
-  title: string;
-  rationale: string;
-  estimatedImpact: string;
-  category: 'lead_management' | 'marketing' | 'client_operations' | 'finance';
-  definition: AutomationDefinition;
 }
 
 function lifecycleTone(status: string): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -95,6 +88,8 @@ export const AutomationModule: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [execStatusFilter, setExecStatusFilter] = useState<string>('all');
+  const [execSearch, setExecSearch] = useState<string>('');
+  const [execModeFilter, setExecModeFilter] = useState<string>('all');
 
   const [builderMode, setBuilderMode] = useState<{
     open: boolean;
@@ -115,8 +110,6 @@ export const AutomationModule: React.FC = () => {
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [processingWorker, setProcessingWorker] = useState<boolean>(false);
-  const [recommendations, setRecommendations] = useState<PaddyRecommendation[]>([]);
-  const [loadingRecs, setLoadingRecs] = useState<boolean>(false);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
   const loadAutomationData = useCallback(async () => {
@@ -291,44 +284,20 @@ export const AutomationModule: React.FC = () => {
   const handleProcessQueue = async () => {
     setProcessingWorker(true);
     try {
-      const res = await apiRequest<{ processedJobs: number; triggeredSchedules: number }>(
+      const res = await apiRequest<{ jobsProcessed?: number; schedulesTriggered?: number }>(
         '/api/automations/worker/process',
         { method: 'POST' }
       );
+      const processed = res.jobsProcessed ?? 0;
+      const triggered = res.schedulesTriggered ?? 0;
       showToast(
-        `Processed ${res.processedJobs} due job${res.processedJobs === 1 ? '' : 's'} and ${res.triggeredSchedules} schedule${res.triggeredSchedules === 1 ? '' : 's'}.`
+        `Processed ${processed} due job${processed === 1 ? '' : 's'} and ${triggered} schedule${triggered === 1 ? '' : 's'}.`
       );
       await loadAutomationData();
     } catch (err: any) {
       showToast(err?.message || 'Unable to process scheduled jobs.');
     } finally {
       setProcessingWorker(false);
-    }
-  };
-
-  const handleLoadRecommendations = async () => {
-    setLoadingRecs(true);
-    try {
-      const res = await apiRequest<{ recommendations: PaddyRecommendation[] }>(
-        '/api/automations/paddy/recommendations',
-        { method: 'POST', body: JSON.stringify({}) }
-      );
-      setRecommendations(res.recommendations || []);
-      if (!res.recommendations?.length) {
-        showToast('No additional workflow recommendations right now.');
-      }
-    } catch (err: any) {
-      const msg = err?.message || 'Unable to fetch Paddy recommendations.';
-      showToast(msg);
-      if (err?.upgradeRequired) {
-        openUpgradePrompt({
-          title: 'AI request quota reached',
-          message: msg,
-          trigger: err?.upgradePrompt?.trigger || 'ai_requests',
-        });
-      }
-    } finally {
-      setLoadingRecs(false);
     }
   };
 
@@ -346,9 +315,18 @@ export const AutomationModule: React.FC = () => {
   }, [workflows, searchQuery, statusFilter]);
 
   const filteredExecutions = useMemo(() => {
-    if (execStatusFilter === 'all') return executions;
-    return executions.filter((ex) => ex.status === execStatusFilter);
-  }, [executions, execStatusFilter]);
+    const q = execSearch.trim().toLowerCase();
+    return executions.filter((ex) => {
+      if (execStatusFilter !== 'all' && ex.status !== execStatusFilter) return false;
+      if (execModeFilter === 'live' && ex.dryRun) return false;
+      if (execModeFilter === 'dry_run' && !ex.dryRun) return false;
+      if (!q) return true;
+      return (
+        String(ex.workflowName || '').toLowerCase().includes(q) ||
+        String(ex.triggerEvent || '').toLowerCase().includes(q)
+      );
+    });
+  }, [executions, execStatusFilter, execModeFilter, execSearch]);
 
   const pendingApprovalsList = useMemo(
     () => approvals.filter((a) => a.status === 'pending'),
@@ -467,13 +445,13 @@ export const AutomationModule: React.FC = () => {
         <StatCard
           label="Active workflows"
           value={overview?.activeWorkflows ?? workflows.filter((w) => w.isActive).length}
-          detail={`${overview?.totalWorkflows ?? workflows.length} configured in workspace`}
+          detail={`${overview?.totalWorkflows ?? workflows.length} total · ${overview?.pausedWorkflows ?? workflows.filter((w) => w.status === 'paused').length} paused`}
           icon={<Workflow className="w-4 h-4" />}
         />
         <StatCard
           label="Live runs (7 days)"
           value={(overview?.executions7d ?? 0).toLocaleString()}
-          detail={`${overview?.successRate7d ?? 100}% completion rate`}
+          detail={`${overview?.successRate7d ?? 100}% completed · ${overview?.executionsToday ?? 0} today`}
           icon={<CheckCircle2 className="w-4 h-4" />}
         />
         <StatCard
@@ -486,7 +464,11 @@ export const AutomationModule: React.FC = () => {
         <StatCard
           label="Attention needed"
           value={overview?.failedExecutions ?? 0}
-          detail={`${overview?.scheduledJobsPending ?? 0} scheduled jobs queued`}
+          detail={
+            overview?.avgDurationMs !== null && overview?.avgDurationMs !== undefined
+              ? `${overview.scheduledJobsPending} queued · avg ${overview.avgDurationMs}ms`
+              : `${overview?.scheduledJobsPending ?? 0} scheduled jobs queued`
+          }
           tone={(overview?.failedExecutions ?? 0) > 0 ? 'danger' : 'default'}
           icon={<AlertCircle className="w-4 h-4" />}
         />
@@ -513,7 +495,7 @@ export const AutomationModule: React.FC = () => {
               { key: 'workflows', label: `Workflows (${workflows.length})` },
               { key: 'approvals', label: `Approvals (${pendingApprovalsList.length})` },
               { key: 'executions', label: `Execution Logs (${executions.length})` },
-              { key: 'templates', label: `Templates (${catalog?.templates.length || 0})` },
+              { key: 'templates', label: `Automation Library (${catalog?.templates.length || 0})` },
             ] as Array<{ key: TabKey; label: string }>
           ).map((item) => (
             <button
@@ -559,7 +541,26 @@ export const AutomationModule: React.FC = () => {
         )}
 
         {tab === 'executions' && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#718078] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={execSearch}
+                onChange={(e) => setExecSearch(e.target.value)}
+                placeholder="Search runs..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-[#e6ece8] bg-white text-xs text-[#15221b] w-44 focus:outline-none focus:border-[#16834b]"
+              />
+            </div>
+            <select
+              value={execModeFilter}
+              onChange={(e) => setExecModeFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-[#e6ece8] bg-white text-xs text-[#15221b]"
+            >
+              <option value="all">All modes</option>
+              <option value="live">Live runs</option>
+              <option value="dry_run">Dry runs</option>
+            </select>
             <select
               value={execStatusFilter}
               onChange={(e) => setExecStatusFilter(e.target.value)}
@@ -594,7 +595,7 @@ export const AutomationModule: React.FC = () => {
                   ? 'Start from a proven CRM template or ask Paddy AI to draft an automation tailored to your workspace.'
                   : 'Try clearing your search query or status filter.'
               }
-              actionLabel={canWrite && workflows.length === 0 ? 'Browse Templates' : undefined}
+              actionLabel={canWrite && workflows.length === 0 ? 'Browse Library' : undefined}
               onAction={canWrite && workflows.length === 0 ? () => setTab('templates') : undefined}
             />
           ) : (
@@ -871,118 +872,30 @@ export const AutomationModule: React.FC = () => {
         </>
       )}
 
-      {/* Tab 4: Pre-built Templates + Paddy Workspace Recommendations */}
+      {/* Tab 4: Automation Library */}
       {tab === 'templates' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {(catalog?.templates || []).map((tpl) => (
-              <div
-                key={tpl.id}
-                className="bg-white border border-[#e6ece8] rounded-[13px] p-5 flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-2">
-                  <div className="text-[11px] font-bold text-[#16834b]">
-                    {tpl.category.replace(/_/g, ' ')}
-                    {tpl.requiredIntegrations.length > 0 && ` · Requires ${tpl.requiredIntegrations.join(', ')}`}
-                  </div>
-                  <h3 className="text-sm font-extrabold text-[#15221b] m-0">{tpl.name}</h3>
-                  <p className="text-xs text-[#52635a] m-0 leading-relaxed">{tpl.description}</p>
-                </div>
-                <div className="flex items-center justify-between pt-3 border-t border-[#edf1ee] text-[11px] text-[#718078]">
-                  <span className="tabular-nums">{tpl.definition.steps.length} steps</span>
-                  {canWrite && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBuilderMode({
-                          open: true,
-                          workflow: null,
-                          template: {
-                            name: tpl.name,
-                            description: tpl.description,
-                            category: tpl.category,
-                            sourceType: 'template',
-                            definition: tpl.definition,
-                          },
-                          openPaddy: false,
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-lg border border-[#dce7df] bg-[#f8fbf9] hover:bg-[#eaf5ee] text-xs font-bold text-[#17683c] cursor-pointer"
-                    >
-                      Use Template
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {canUseAi && (
-            <div className="bg-white border border-[#e6ece8] rounded-[13px] p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-extrabold text-[#15221b] m-0 flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#16834b]" />
-                    Paddy AI Workspace Recommendations
-                  </h3>
-                  <p className="text-xs text-[#718078] m-0 mt-1">
-                    Analyze your brand profile, CRM pipeline activity, and connected channels to suggest tailored workflows.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={loadingRecs}
-                  onClick={() => void handleLoadRecommendations()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {loadingRecs ? 'Analyzing workspace...' : 'Suggest Workflows'}
-                </button>
-              </div>
-
-              {recommendations.length > 0 && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#edf1ee]">
-                  {recommendations.map((rec, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-[#e6ece8] bg-[#fafcfa] p-4 flex flex-col justify-between gap-3"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-bold text-[#16834b]">
-                          {rec.category.replace(/_/g, ' ')} · {rec.estimatedImpact}
-                        </div>
-                        <h4 className="text-xs font-extrabold text-[#15221b] m-0">{rec.title}</h4>
-                        <p className="text-xs text-[#52635a] m-0 leading-relaxed">{rec.rationale}</p>
-                      </div>
-                      {canWrite && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setBuilderMode({
-                              open: true,
-                              workflow: null,
-                              template: {
-                                name: rec.title,
-                                description: rec.rationale,
-                                category: rec.category,
-                                sourceType: 'paddy_copilot',
-                                definition: rec.definition,
-                              },
-                              openPaddy: false,
-                            })
-                          }
-                          className="self-start px-3 py-1.5 rounded-lg border border-[#cfe5d8] bg-white hover:bg-[#eaf5ee] text-xs font-bold text-[#17683c] cursor-pointer"
-                        >
-                          Open in Builder
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        <AutomationLibraryPanel
+          activeOrgId={activeOrgId}
+          triggerLabels={triggerLabelMap}
+          canWrite={canWrite}
+          canUseAi={canUseAi}
+          onOpenBuilder={(tpl) =>
+            setBuilderMode({
+              open: true,
+              workflow: null,
+              template: tpl,
+              openPaddy: false,
+            })
+          }
+          onSaved={async () => {
+            await Promise.all([loadAutomationData(), refreshWorkspace()]);
+          }}
+          onInspectExecution={inspectExecution}
+          onUpgradeRequired={(msg, trigger) =>
+            openUpgradePrompt({ title: 'Upgrade plan', message: msg, trigger: trigger || 'workflows' })
+          }
+          onToast={showToast}
+        />
       )}
 
       <AutomationExecutionDrawer
