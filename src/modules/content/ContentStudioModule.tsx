@@ -664,6 +664,27 @@ export const ContentStudioModule: React.FC = () => {
     }
   };
 
+  const handleDeleteLibraryAsset = async (asset: BrandCreativeAsset) => {
+    if (!effectiveOrgId || !window.confirm(`Permanently delete “${asset.title}” from this workspace? This also removes the stored file and cannot be undone.`)) return;
+    try {
+      await apiRequest<{ deleted: boolean }>(`/api/paddy/assets/${encodeURIComponent(asset.id)}`, {
+        method: 'DELETE',
+        headers: { 'X-Organization-Id': effectiveOrgId },
+      });
+      setLibraryAssets((prev) => prev.filter((item) => item.id !== asset.id));
+      setEditMediaAssetIds((prev) => prev.filter((id) => id !== asset.id));
+      if (editMediaAssetId === asset.id) {
+        setEditMediaAssetId(null);
+        setEditMediaMimeType(null);
+        setEditMediaFileName(null);
+        setEditCreativeSource('none');
+      }
+      showToast('Creative and stored file deleted.');
+    } catch (err: any) {
+      setModalError(err?.message || 'Unable to delete creative.');
+    }
+  };
+
   const handleAttachLibraryAsset = async (asset: BrandCreativeAsset) => {
     if (!effectiveOrgId) return;
     setSavingPost(true);
@@ -2356,35 +2377,44 @@ export const ContentStudioModule: React.FC = () => {
                         {libraryAssets.map((asset) => {
                           const isSelected = editFormat === 'carousel' ? editMediaAssetIds.includes(asset.id) : editMediaAssetId === asset.id;
                           return (
-                            <button
+                            <div
                               key={asset.id}
-                              type="button"
-                              onClick={() => editFormat === 'carousel'
-                                ? setEditMediaAssetIds((prev) => prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id])
-                                : handleAttachLibraryAsset(asset)}
-                              className={`rounded-lg border p-2 text-left cursor-pointer ${
-                                isSelected
-                                  ? 'border-[#16834b] bg-[#f5faf6]'
-                                  : 'border-[#e6ece8] hover:border-[#16834b]'
+                              className={`relative rounded-lg border p-2 text-left ${
+                                isSelected ? 'border-[#16834b] bg-[#f5faf6]' : 'border-[#e6ece8]'
                               }`}
                             >
-                              <div className="h-20 overflow-hidden rounded bg-[#f7faf8] flex items-center justify-center mb-1.5">
-                                <ContentMediaPreview
-                                  orgId={effectiveOrgId}
-                                  assetId={asset.id}
-                                  mimeType={asset.mimeType}
-                                  fileName={asset.fileName}
-                                  alt={asset.title}
-                                  className="w-full h-20 object-cover"
-                                />
-                              </div>
-                              <div className="text-[11px] font-semibold text-[#15221b] truncate">
-                                {asset.title}
-                              </div>
-                              <div className="text-[10px] text-[#718078] truncate">
-                                {asset.mimeType.startsWith('video/') ? 'Video' : 'Image'}
-                              </div>
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => editFormat === 'carousel'
+                                  ? setEditMediaAssetIds((prev) => prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id])
+                                  : handleAttachLibraryAsset(asset)}
+                                className="w-full text-left cursor-pointer"
+                              >
+                                <div className="h-20 overflow-hidden rounded bg-[#f7faf8] flex items-center justify-center mb-1.5">
+                                  <ContentMediaPreview
+                                    orgId={effectiveOrgId}
+                                    assetId={asset.id}
+                                    mimeType={asset.mimeType}
+                                    fileName={asset.fileName}
+                                    alt={asset.title}
+                                    className="w-full h-20 object-cover"
+                                  />
+                                </div>
+                                <div className="pr-6 text-[11px] font-semibold text-[#15221b] truncate">{asset.title}</div>
+                                <div className="text-[10px] text-[#718078] truncate">
+                                  {asset.mimeType.startsWith('video/') ? 'Video' : 'Image'}
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Delete ${asset.title}`}
+                                title="Permanently delete creative"
+                                onClick={() => handleDeleteLibraryAsset(asset)}
+                                className="absolute right-1.5 top-1.5 z-10 rounded-md border border-[#f0d2d2] bg-white p-1.5 text-[#b42318] hover:bg-[#fff3f2]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
