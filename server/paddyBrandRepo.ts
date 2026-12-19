@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import sharp from 'sharp';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   BrandAssetRole,
@@ -623,7 +624,34 @@ export async function storeBrandAssetDb(
     throw new Error(`Invalid asset role "${input.assetRole}".`);
   }
 
-  const validated = validateUploadedAssetBuffer(input.dataBase64, input.mimeTypeHint);
+  let validated = validateUploadedAssetBuffer(input.dataBase64, input.mimeTypeHint);
+  // Decode and re-encode every accepted image. This rejects malformed/polyglot
+  // image payloads, strips metadata and active ancillary chunks, and stores only WebP.
+  if (!validated.isVideo) {
+    try {
+      const image = sharp(validated.buffer, { failOn: 'error', limitInputPixels: 40_000_000 });
+      const metadata = await image.metadata();
+      if (!metadata.width || !metadata.height || !metadata.format || !['png', 'jpeg', 'webp'].includes(metadata.format)) {
+        throw new Error('Unsupported image encoding.');
+      }
+      const webpBuffer = await image.rotate().webp({ quality: 82, effort: 5 }).toBuffer();
+      if (!webpBuffer.length || detectMagicMimeType(webpBuffer) !== 'image/webp') {
+        throw new Error('Image could not be safely converted to WebP.');
+      }
+      const dimensions = await sharp(webpBuffer).metadata();
+      validated = {
+        buffer: webpBuffer,
+        mimeType: 'image/webp',
+        extension: 'webp',
+        isVideo: false,
+        width: dimensions.width || null,
+        height: dimensions.height || null,
+        aspectRatio: computeAspectRatioLabel(dimensions.width || null, dimensions.height || null),
+      };
+    } catch (error: any) {
+      throw new Error(error?.message?.includes('safely') ? error.message : 'Image rejected: file is corrupt, malformed, or not a safe supported image.');
+    }
+  }
   const sizeMb = Math.max(0.1, Number((validated.buffer.length / (1024 * 1024)).toFixed(2)));
 
   if (!input.skipQuotaCheck) {
