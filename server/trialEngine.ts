@@ -146,6 +146,20 @@ export function evaluateLifecyclePure(
     return { lifecycleState: 'cancelled', isReadOnly: true, daysRemaining: 0, graceDaysRemaining: 0 };
   }
   if (sub.status === 'active') {
+    const periodEndMs = Date.parse(sub.currentPeriodEnd || '');
+    if (Number.isFinite(periodEndMs) && nowMs >= periodEndMs) {
+      const graceDays = Math.max(0, Math.floor(gracePeriodDays ?? settings.defaultGracePeriodDays));
+      const graceEndsMs = periodEndMs + graceDays * 86400000;
+      if (graceDays > 0 && nowMs < graceEndsMs) {
+        return {
+          lifecycleState: 'grace_period',
+          isReadOnly: false,
+          daysRemaining: 0,
+          graceDaysRemaining: Math.max(1, Math.ceil((graceEndsMs - nowMs) / 86400000)),
+        };
+      }
+      return { lifecycleState: 'read_only', isReadOnly: true, daysRemaining: 0, graceDaysRemaining: 0 };
+    }
     return { lifecycleState: 'active', isReadOnly: false, daysRemaining: null, graceDaysRemaining: null };
   }
   if (sub.status === 'cancelled') {
@@ -413,22 +427,33 @@ export async function buildOrgBillingSummaryLive(
       }
     : null;
 
+  const lifecycleNow = Date.now();
+  const periodEndMs = sub ? Date.parse(sub.currentPeriodEnd || '') : Number.NaN;
+  const subscriptionStatusChanged = Boolean(
+    sub && sub.status === 'active' && Number.isFinite(periodEndMs) && lifecycleNow >= periodEndMs
+  );
+  if (subscriptionStatusChanged && sub) {
+    sub.status = sub.cancelAtPeriodEnd ? 'cancelled' : 'past_due';
+  }
+
   const lifecycle = evaluateLifecyclePure(
     org ? { organizationType: org.organization_type, status: org.status } : null,
     sub,
     settings,
-    Date.now(),
+    lifecycleNow,
     plan?.gracePeriodDays ?? settings.defaultGracePeriodDays
   );
 
-  // Persist lifecycle transition if trial transitioned naturally
-  if (sub && sub.lifecycleState !== lifecycle.lifecycleState) {
+  // Persist both natural lifecycle transitions and expired paid subscriptions.
+  if (sub && (sub.lifecycleState !== lifecycle.lifecycleState || subscriptionStatusChanged)) {
     sub.lifecycleState = lifecycle.lifecycleState;
     await supabase
       .from('organization_subscriptions')
       .update({
+        status: sub.status,
         lifecycle_state: lifecycle.lifecycleState,
         read_only_locked_at: lifecycle.isReadOnly && !sub.readOnlyLockedAt ? new Date().toISOString() : sub.readOnlyLockedAt,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', sub.id);
   }
@@ -544,9 +569,9 @@ export async function checkMutationAllowedAndQuotaLive(
       allowed: false,
       statusCode: 402,
       reason:
-        'Your free trial has expired and this workspace is in read-only mode. All your CRM leads, campaigns, and history are safely preserved—upgrade your plan to restore write access.',
+        'Your subscription has expired or is cancelled and this workspace is in read-only mode. Your CRM leads, campaigns, and history are safely preserved—renew your plan to restore write access.',
       upgradePrompt: {
-        trigger: 'trial_expired_read_only',
+        trigger: 'subscription_expired_read_only',
         warningTier: 100,
         lifecycleState: summary.lifecycleState,
       },

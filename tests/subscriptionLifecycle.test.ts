@@ -15,6 +15,35 @@ function pastDue(currentPeriodEnd = '2026-12-20T12:00:00.000Z') {
   } as any;
 }
 
+
+function active(currentPeriodEnd = '2026-12-20T12:00:00.000Z') {
+  return {
+    status: 'active',
+    currentPeriodEnd,
+    trialGraceEndsAt: null,
+    expirationBehavior: 'read_only',
+  } as any;
+}
+
+test('active subscription enters the two-day grace period after its billing period ends', () => {
+  const result = evaluateLifecyclePure(org, active(), settings, periodEnd + 36 * 60 * 60 * 1000, 2);
+  assert.equal(result.lifecycleState, 'grace_period');
+  assert.equal(result.isReadOnly, false);
+  assert.equal(result.graceDaysRemaining, 1);
+});
+
+test('active subscription becomes read-only after its two-day grace period', () => {
+  const result = evaluateLifecyclePure(org, active(), settings, periodEnd + 2 * 86400000 + 1, 2);
+  assert.equal(result.lifecycleState, 'read_only');
+  assert.equal(result.isReadOnly, true);
+});
+
+test('active subscription remains active before its paid period ends', () => {
+  const result = evaluateLifecyclePure(org, active(), settings, periodEnd - 60_000, 2);
+  assert.equal(result.lifecycleState, 'active');
+  assert.equal(result.isReadOnly, false);
+});
+
 test('past-due subscription remains writable during the two-day grace period', () => {
   const result = evaluateLifecyclePure(org, pastDue(), settings, periodEnd + 36 * 60 * 60 * 1000, 2);
   assert.equal(result.lifecycleState, 'grace_period');
