@@ -616,10 +616,114 @@ async function publishPostToMetaSocial(params: {
     .join('\n\n');
 
   if (String(post.format || '').toLowerCase() === 'carousel') {
-    return {
-      outcome: 'manual_required',
-      detail: 'Carousel slide publishing is not yet enabled for this Meta publishing worker. Your ordered slide assets are saved; publish the carousel manually until carousel publishing is enabled.',
-    };
+    const slideIds: string[] = Array.isArray(post.media_asset_ids) ? post.media_asset_ids.map(String) : [];
+    if (slideIds.length < 2 || slideIds.length > 10 || new Set(slideIds).size !== slideIds.length) {
+      return { outcome: 'manual_required', detail: 'A carousel requires 2–10 unique image slides. Reopen the post and correct its slide selection.' };
+    }
+
+    const requestedId = String(post.target_account_id || '').replace(/^(fb|ig):/, '');
+    if (!requestedId) {
+      return { outcome: 'manual_required', detail: 'Select the exact Facebook Page or Instagram Business account before scheduling this carousel.' };
+    }
+
+    const selectedChannel = metaChannels.channels.find((c) =>
+      platform === 'facebook'
+        ? c.platform === 'facebook' && c.pageId === requestedId
+        : c.platform === 'instagram' && c.instagramBusinessAccountId === requestedId
+    );
+    if (!selectedChannel) {
+      return { outcome: 'manual_required', detail: 'The selected social account is no longer connected or authorized. Select a connected account and schedule again.' };
+    }
+
+    const loadedSlides: Array<{ asset: any; buffer: Buffer }> = [];
+    for (const assetId of slideIds) {
+      const loaded = await loadAssetBinaryForOrgDb(db, post.organization_id, assetId);
+      if (!loaded || !String(loaded.asset.mimeType || '').startsWith('image/')) {
+        return { outcome: 'manual_required', detail: 'One or more carousel slides are missing or are not images. No partial carousel was published.' };
+      }
+      loadedSlides.push(loaded);
+    }
+
+    if (platform === 'facebook') {
+      const pageToken = metaChannels.pageTokenMap.get(selectedChannel.pageId);
+      if (!pageToken) return { outcome: 'manual_required', detail: 'Facebook Page publishing token is unavailable.' };
+
+      const attachedMedia: Array<{ media_fbid: string }> = [];
+      for (let index = 0; index < loadedSlides.length; index += 1) {
+        const slide = loadedSlides[index];
+        const form = new FormData();
+        form.append('access_token', pageToken);
+        form.append('published', 'false');
+        form.append('source', new Blob([new Uint8Array(slide.buffer)], { type: slide.asset.mimeType }), slide.asset.fileName || `slide-${index + 1}.jpg`);
+        const uploadRes = await fetchImpl(`https://graph.facebook.com/${version}/${selectedChannel.pageId}/photos`, {
+          method: 'POST', body: form, signal: AbortSignal.timeout(45_000),
+        });
+        const uploadJson: any = await uploadRes.json().catch(() => null);
+        if (!uploadRes.ok || !uploadJson?.id) {
+          return { outcome: 'failed', detail: uploadJson?.error?.message || `Facebook carousel slide ${index + 1} upload failed (${uploadRes.status}). No feed post was created.` };
+        }
+        attachedMedia.push({ media_fbid: String(uploadJson.id) });
+      }
+
+      const feedRes = await fetchImpl(`https://graph.facebook.com/${version}/${selectedChannel.pageId}/feed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: captionBody, attached_media: JSON.stringify(attachedMedia), access_token: pageToken }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      const feedJson: any = await feedRes.json().catch(() => null);
+      if (!feedRes.ok || !feedJson?.id) {
+        return { outcome: 'failed', detail: feedJson?.error?.message || `Facebook carousel publish failed (${feedRes.status}). Uploaded slide media remains unpublished.` };
+      }
+      return { outcome: 'published', externalPostId: String(feedJson.id), detail: `Published ${loadedSlides.length}-slide carousel to ${selectedChannel.label} in the saved slide order.` };
+    }
+
+    const igId = selectedChannel.instagramBusinessAccountId;
+    const igTokenInfo = metaChannels.igTokenMap.get(igId);
+    if (!igTokenInfo) return { outcome: 'manual_required', detail: 'Instagram publishing token is unavailable.' };
+
+    const childIds: string[] = [];
+    for (let index = 0; index < loadedSlides.length; index += 1) {
+      const slide = loadedSlides[index];
+      let signedUrl: string | null = null;
+      try {
+        const storageApi = (db as any).storage;
+        if (storageApi && typeof storageApi.from === 'function') {
+          const { data } = await storageApi.from(PADDY_ASSET_BUCKET).createSignedUrl(slide.asset.storagePath, 600);
+          if (data?.signedUrl && /^https?:\\/\\//i.test(data.signedUrl)) signedUrl = data.signedUrl;
+        }
+      } catch { signedUrl = null; }
+      if (!signedUrl) return { outcome: 'manual_required', detail: `Instagram could not obtain a temporary HTTPS URL for carousel slide ${index + 1}. No carousel was published.` };
+
+      const childRes = await fetchImpl(`https://graph.facebook.com/${version}/${igId}/media`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_url: signedUrl, is_carousel_item: true, access_token: igTokenInfo.pageToken }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      const childJson: any = await childRes.json().catch(() => null);
+      if (!childRes.ok || !childJson?.id) return { outcome: 'failed', detail: childJson?.error?.message || `Instagram carousel slide ${index + 1} container failed (${childRes.status}).` };
+      childIds.push(String(childJson.id));
+    }
+
+    const parentRes = await fetchImpl(`https://graph.facebook.com/${version}/${igId}/media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ media_type: 'CAROUSEL', children: childIds.join(','), caption: captionBody, access_token: igTokenInfo.pageToken }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const parentJson: any = await parentRes.json().catch(() => null);
+    if (!parentRes.ok || !parentJson?.id) return { outcome: 'failed', detail: parentJson?.error?.message || `Instagram carousel container creation failed (${parentRes.status}).` };
+
+    const publishRes = await fetchImpl(`https://graph.facebook.com/${version}/${igId}/media_publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ creation_id: parentJson.id, access_token: igTokenInfo.pageToken }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const publishJson: any = await publishRes.json().catch(() => null);
+    if (!publishRes.ok || !publishJson?.id) return { outcome: 'failed', detail: publishJson?.error?.message || `Instagram carousel publish failed (${publishRes.status}).` };
+    return { outcome: 'published', externalPostId: String(publishJson.id), detail: `Published ${loadedSlides.length}-slide carousel to ${selectedChannel.label} in the saved slide order.` };
   }
 
   let loadedMedia: { asset: any; buffer: Buffer } | null = null;
