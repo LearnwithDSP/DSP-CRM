@@ -115,6 +115,22 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       }
       const redirectUri = callbackUri(provider);
       if (session.redirect_uri !== redirectUri) return oauthError(res, 'The registered callback URL does not match this authorization.');
+
+      if (provider === 'google_gmail') {
+        // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating
+        // user's active workspace membership before accepting or storing Gmail tokens.
+        const { data: activeMembership, error: membershipError } = await serviceDb
+          .from('organization_members')
+          .select('id')
+          .eq('organization_id', session.organization_id)
+          .eq('user_id', session.user_id)
+          .eq('membership_status', 'active')
+          .maybeSingle();
+        if (membershipError || !activeMembership) {
+          return oauthError(res, 'The initiating user no longer has active access to this workspace.', 403);
+        }
+      }
+
       const config = credentials(provider);
       if (!config.clientId || !config.clientSecret) return oauthError(res, 'Provider credentials are not configured.', 503);
 
@@ -135,6 +151,13 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         accessToken = token.access_token; refreshToken = token.refresh_token || '';
         expiresAt = token.expires_in ? new Date(Date.now() + Number(token.expires_in) * 1000).toISOString() : null;
         scopes = String(token.scope || '').split(/\s+/).filter(Boolean);
+        const requiredGmailScopes = [
+          'https://www.googleapis.com/auth/gmail.readonly',
+          'https://www.googleapis.com/auth/gmail.send',
+        ];
+        if (!requiredGmailScopes.every((scope) => scopes.includes(scope))) {
+          return oauthError(res, 'Google did not grant all required Gmail permissions. No connection was activated.', 403);
+        }
         const profileRes = await fetchImpl('https://www.googleapis.com/oauth2/v2/userinfo', { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15000) });
         const profile = await profileRes.json() as any;
         if (!profileRes.ok || !profile.email) return oauthError(res, 'Unable to verify the authorized Google account.');
