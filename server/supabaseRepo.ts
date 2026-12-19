@@ -396,11 +396,11 @@ async function isOrgStaffDeactivated(
       .eq('organization_id', orgId)
       .eq('auth_user_id', userId)
       .maybeSingle();
-    if (!error && data && (data.employment_status === 'deactivated' || data.employment_status === 'suspended')) {
-      return true;
-    }
+    // A failed status lookup must not silently reactivate a staff account.
+    if (error) return true;
+    if (data && (data.employment_status === 'deactivated' || data.employment_status === 'suspended')) return true;
   } catch {
-    // Minimal test mock without staff_profiles
+    return true;
   }
   return false;
 }
