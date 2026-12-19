@@ -110,7 +110,7 @@ export function registerWorkspaceTeamRoutes(
       const { data: team } = await serviceDb.from('workspace_teams').select('id').eq('id', teamId).eq('organization_id', orgId).eq('status', 'active').maybeSingle();
       if (!team) return res.status(404).json({ error: 'Team not found in this workspace.' });
       const rawIds = Array.isArray(req.body?.userIds) ? req.body.userIds : [req.body?.userId];
-      const userIds = Array.from(new Set(rawIds.filter((id: unknown): id is string => typeof id === 'string' && UUID.test(id)))).slice(0, 100);
+      const userIds: string[] = Array.from(new Set<string>(rawIds.filter((id: unknown): id is string => typeof id === 'string' && UUID.test(id)))).slice(0, 100);
       if (!userIds.length) return res.status(400).json({ error: 'Select at least one active workspace member.' });
       const { data: memberships, error: membershipError } = await serviceDb.from('organization_members').select('user_id')
         .eq('organization_id', orgId).eq('membership_status', 'active').in('user_id', userIds);
