@@ -970,6 +970,7 @@ export type NavSectionKey =
   | 'clients'
   | 'crm'
   | 'engagement'
+  | 'email_marketing'
   | 'intelligence'
   | 'staff_portal'
   | 'marketing'

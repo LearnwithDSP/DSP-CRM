@@ -25,6 +25,7 @@ import { registerCentralEmailRoutes } from './server/centralEmail.ts';
 import { registerExternalOAuthRoutes } from './server/externalOAuth.ts';
 import { registerGmailMailboxRoutes } from './server/gmailMailbox.ts';
 import { registerEmailCampaignPlanRoutes } from './server/emailCampaignPlans.ts';
+import { registerEmailMarketingPlannerRoutes } from './server/emailMarketingPlanner.ts';
 import { registerCrmLeadSegmentRoutes } from './server/crmLeadSegments.ts';
 import { registerManualLeadSegmentRoutes } from './server/manualLeadSegments.ts';
 import { registerEmailCampaignDispatcher } from './server/emailCampaignDispatcher.ts';
@@ -4835,6 +4836,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   registerEmailCampaignPlanRoutes(app, {
+    serviceDb: metaServiceDb,
+    requireAuth,
+    assertOrgAccess,
+  });
+
+  registerEmailMarketingPlannerRoutes(app, {
     serviceDb: metaServiceDb,
     requireAuth,
     assertOrgAccess,

@@ -46,7 +46,7 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
       const recurrenceEnabled=req.body?.recurrenceEnabled===true;
       const days=Array.isArray(req.body?.recurrenceDays)?[...new Set(req.body.recurrenceDays.map(Number).filter((n:number)=>Number.isInteger(n)&&n>=1&&n<=7))]:[];
       const times=Array.isArray(req.body?.deliveryTimes)?[...new Set(req.body.deliveryTimes.map((v:unknown)=>text(v,8)).filter((v:string)=>/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(v)))]:[];
-      const contactIds=Array.isArray(req.body?.contactIds)?[...new Set(req.body.contactIds.filter((v:unknown)=>typeof v==='string'&&UUID.test(v)))].slice(0,10000):[];
+      const contactIds:string[]=Array.isArray(req.body?.contactIds)?[...new Set<string>(req.body.contactIds.filter((v:unknown):v is string=>typeof v==='string'&&UUID.test(v)))].slice(0,10000):[];
       const sendNow=req.body?.sendNow===true;
       const scheduledAt=req.body?.scheduledAt?new Date(req.body.scheduledAt):null;
       if(!name||!subject||!html)return res.status(400).json({error:'Campaign name, subject and email body are required.'});
@@ -64,13 +64,28 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
       if(!profile?.sender_email||!profile.sender_email.toLowerCase().endsWith('@'+connection.sending_domain))return res.status(409).json({error:'Set an email sender profile on your verified personal Resend domain.'});
       if(contactError||!contacts||contacts.length!==contactIds.length)return res.status(422).json({error:'Some selected contacts are unavailable in this workspace.'});
       if(contacts.some((c:any)=>!EMAIL.test(String(c.email||''))))return res.status(422).json({error:'Remove contacts without valid email addresses before scheduling.'});
+      if(consentError)return res.status(503).json({error:'Email consent could not be verified. Try again.'});
+      const consentedIds=new Set((consents||[]).map((c:any)=>String(c.contact_id)));
+      if(contactIds.some((id:string)=>!consentedIds.has(id)))return res.status(422).json({error:'Every selected recipient must have active email marketing consent. Remove contacts without recorded email opt-in.'});
+      const suppressedEmails=new Set((suppressions||[]).map((x:any)=>String(x.email||'').toLowerCase()));
+      if(contacts.some((c:any)=>suppressedEmails.has(String(c.email||'').toLowerCase())))return res.status(422).json({error:'One or more selected contacts are on the email suppression list.'});
+      const sourceTopicId=text(req.body?.sourceTopicId,64);
+      if(sourceTopicId&&!UUID.test(sourceTopicId))return res.status(400).json({error:'Invalid email strategy topic.'});
+      if(sourceTopicId){
+        const {data:sourceTopic,error:sourceTopicError}=await serviceDb.from('email_marketing_topics').select('id,copy_status').eq('id',sourceTopicId).eq('organization_id',orgId).maybeSingle();
+        if(sourceTopicError||!sourceTopic||sourceTopic.copy_status!=='approved')return res.status(409).json({error:'Only approved email strategy copy can be connected to a campaign.'});
+      }
       const {data:tz,error:tzError}=await serviceDb.rpc('calculate_next_email_campaign_run',{p_after:new Date().toISOString(),p_timezone:timezone,p_days:recurrenceEnabled?days:[],p_times:recurrenceEnabled?times:[]});
       if(tzError&&recurrenceEnabled)return res.status(400).json({error:'The selected timezone or recurrence schedule is invalid.'});
       const nextRun=recurrenceEnabled?tz:(sendNow?new Date().toISOString():scheduledAt!.toISOString());
       if(!nextRun)return res.status(400).json({error:'Could not calculate the next scheduled delivery.'});
-      const row={organization_id:orgId,created_by:userId,name,subject,html_content:html,audience_segment:segment,audience_contact_ids:contactIds,scheduled_at:recurrenceEnabled?null:nextRun,timezone,recurrence_enabled:recurrenceEnabled,send_immediately:sendNow,recurrence_days:recurrenceEnabled?days:[],delivery_times:recurrenceEnabled?times:[],send_time:times[0]||null,next_run_at:nextRun,status:'draft',approval_status:'pending'};
+      const row={organization_id:orgId,created_by:userId,name,subject,html_content:html,audience_segment:segment,audience_contact_ids:contactIds,source_topic_id:sourceTopicId||null,scheduled_at:recurrenceEnabled?null:nextRun,timezone,recurrence_enabled:recurrenceEnabled,send_immediately:sendNow,recurrence_days:recurrenceEnabled?days:[],delivery_times:recurrenceEnabled?times:[],send_time:times[0]||null,next_run_at:nextRun,status:'draft',approval_status:'pending'};
       const {data,error}=await serviceDb.from('email_campaign_plans').insert(row).select('id,organization_id,created_by,name,subject,audience_segment,scheduled_at,timezone,recurrence_days,recurrence_enabled,delivery_times,next_run_at,status,approval_status,created_at').single();
       if(error)return res.status(400).json({error:'Campaign could not be saved.'});
+      if(sourceTopicId){
+        const {error:linkError}=await serviceDb.from('email_marketing_topics').update({copy_status:'linked_to_campaign',updated_at:new Date().toISOString()}).eq('id',sourceTopicId).eq('organization_id',orgId).eq('copy_status','approved');
+        if(linkError)return res.status(201).json({campaign:data,dispatchEnabled:false,warning:'Campaign was saved, but the strategy topic link needs refreshing.'});
+      }
       return res.status(201).json({campaign:data,dispatchEnabled:false,message:'Campaign saved as a draft. An authorized user must approve it before scheduling.'});
     }catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Invalid campaign details.'});}
   });
