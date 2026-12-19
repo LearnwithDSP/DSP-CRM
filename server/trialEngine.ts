@@ -122,7 +122,8 @@ export function evaluateLifecyclePure(
   org: Pick<Organization, 'organizationType' | 'status'> | null,
   sub: OrganizationSubscriptionRecord | null,
   settings: PlatformAdminSettings,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  gracePeriodDays?: number
 ): {
   lifecycleState: TrialLifecycleState;
   isReadOnly: boolean;
@@ -151,7 +152,22 @@ export function evaluateLifecyclePure(
     return { lifecycleState: 'cancelled', isReadOnly: true, daysRemaining: 0, graceDaysRemaining: 0 };
   }
   if (sub.status === 'past_due') {
-    return { lifecycleState: 'past_due', isReadOnly: false, daysRemaining: 0, graceDaysRemaining: 0 };
+    const graceDays = Math.max(0, Math.floor(gracePeriodDays ?? settings.defaultGracePeriodDays));
+    const periodEndMs = Date.parse(sub.currentPeriodEnd || '');
+    const graceStartsMs = Number.isFinite(periodEndMs) ? periodEndMs : nowMs;
+    const graceEndsMs = graceStartsMs + graceDays * 86400000;
+    if (nowMs < graceStartsMs) {
+      return { lifecycleState: 'past_due', isReadOnly: false, daysRemaining: 0, graceDaysRemaining: graceDays };
+    }
+    if (graceDays > 0 && nowMs < graceEndsMs) {
+      return {
+        lifecycleState: 'grace_period',
+        isReadOnly: false,
+        daysRemaining: 0,
+        graceDaysRemaining: Math.max(1, Math.ceil((graceEndsMs - nowMs) / 86400000)),
+      };
+    }
+    return { lifecycleState: 'read_only', isReadOnly: true, daysRemaining: 0, graceDaysRemaining: 0 };
   }
 
   const trialEndsMs = sub.trialEndsAt ? Date.parse(sub.trialEndsAt) : nowMs;
@@ -400,7 +416,9 @@ export async function buildOrgBillingSummaryLive(
   const lifecycle = evaluateLifecyclePure(
     org ? { organizationType: org.organization_type, status: org.status } : null,
     sub,
-    settings
+    settings,
+    Date.now(),
+    plan?.gracePeriodDays ?? settings.defaultGracePeriodDays
   );
 
   // Persist lifecycle transition if trial transitioned naturally
