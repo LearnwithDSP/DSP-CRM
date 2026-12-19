@@ -8,7 +8,6 @@ type Auth=(req:any,res:Response,next:NextFunction)=>any;
 type Authorize=(req:any,res:Response,orgId:string,permission?:string|string[])=>Promise<boolean>;
 type Options={serviceDb:SupabaseClient|null;requireAuth:Auth;assertOrgAccess:Authorize;textClient?:OpenAiTextClient};
 const clean=(v:unknown,max=2000)=>typeof v==='string'?v.trim().slice(0,max):'';
-const days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 function plannedDates(start:string,end:string,sendDays:unknown,max=45):string[]{
  const s=new Date(start+'T00:00:00Z'),e=new Date(end+'T00:00:00Z');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||Number.isNaN(s.getTime())||Number.isNaN(e.getTime())||e<s)throw new Error('Choose a valid email planning date range.');
