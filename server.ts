@@ -32,6 +32,7 @@ import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts'
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
 import { registerAutomationRoutes, type AutomationRoutesOptions } from './server/automationRoutes.ts';
 import { emitWorkflowEvent, processDueWorkflowJobs } from './server/automationEngine.ts';
+import { applyBaselineSecurityHeaders, createRateLimit } from './server/securityMiddleware.ts';
 import {
   resolveOpenAiImageModelsConfig,
   resolveOrchestratorTextModelConfig,
@@ -583,6 +584,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   const allowedOrigins = buildAllowedOrigins();
 
   app.set('trust proxy', 1);
+  app.use(applyBaselineSecurityHeaders);
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -678,13 +680,15 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     });
   });
 
-  app.post('/api/auth/claim-admin', (_req, res) => {
+  const authAttemptLimiter = createRateLimit({ windowMs: 15 * 60 * 1000, max: 12, message: 'Too many authentication attempts. Please wait 15 minutes before trying again.' });
+
+  app.post('/api/auth/claim-admin', authAttemptLimiter, (_req, res) => {
     return res.status(410).json({
       error: 'Authentication is managed through Supabase Auth. Sign in with your verified administrator credentials.',
     });
   });
 
-  app.post('/api/auth/login', (_req, res) => {
+  app.post('/api/auth/login', authAttemptLimiter, (_req, res) => {
     return res.status(410).json({
       error: 'Direct local login is disabled when Supabase Auth is active. Sign in via Supabase Auth.',
     });
