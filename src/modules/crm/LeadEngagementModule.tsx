@@ -12,6 +12,8 @@ export const LeadEngagementModule: React.FC = () => {
   const contacts = workspace?.contacts || [];
   const [channel, setChannel] = useState<'email' | 'whatsapp'>('email');
   const [segment, setSegment] = useState('all');
+  const [savedSegments, setSavedSegments] = useState<Array<{id:string;name:string}>>([]);
+  const [savedSegmentContactIds, setSavedSegmentContactIds] = useState<string[] | null>(null);
   const [objective, setObjective] = useState('');
   const [draft, setDraft] = useState('');
   const [savedForApproval, setSavedForApproval] = useState(false);
@@ -25,7 +27,9 @@ export const LeadEngagementModule: React.FC = () => {
   const [consentEvidence, setConsentEvidence] = useState<Record<string, string>>({});
 
   const segments = useMemo(() => Array.from(new Set(contacts.flatMap((contact) => contact.tags || []))).sort(), [contacts]);
-  const audience = contacts.filter((contact) => segment === 'all' || (contact.tags || []).includes(segment));
+  useEffect(() => { if (!activeOrgId || activeOrgId === 'all') { setSavedSegments([]); return; } let cancelled=false; apiRequest<Array<{id:string;name:string}>>('/api/crm/lead-segments',{headers:{'X-Organization-Id':activeOrgId}}).then(rows=>{if(!cancelled)setSavedSegments(rows||[]);}).catch(()=>{if(!cancelled)setSavedSegments([]);}); return ()=>{cancelled=true;}; },[activeOrgId]);
+  useEffect(() => { if (!segment.startsWith('saved:') || !activeOrgId || activeOrgId === 'all') { setSavedSegmentContactIds(null); return; } let cancelled=false; const id=segment.slice(6); apiRequest<{contactIds:string[]}>(`/api/crm/lead-segments/${id}/preview`,{method:'POST',headers:{'X-Organization-Id':activeOrgId},body:'{}'}).then(r=>{if(!cancelled)setSavedSegmentContactIds(r.contactIds||[]);}).catch((e:any)=>{if(!cancelled){setSavedSegmentContactIds([]);setError(e?.message||'Could not evaluate saved segment.');}}); return ()=>{cancelled=true;}; },[segment,activeOrgId]);
+  const audience = contacts.filter((contact) => segment === 'all' || (segment.startsWith('saved:') ? (savedSegmentContactIds||[]).includes(contact.id) : (contact.tags || []).includes(segment)));
   const eligible = audience.filter((contact) => contact.consentStatus === 'opted_in' && channel === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email?.trim() || ''));
   const missing = audience.length - eligible.length;
 
