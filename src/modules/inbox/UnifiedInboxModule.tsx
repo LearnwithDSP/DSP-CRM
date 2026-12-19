@@ -36,7 +36,15 @@ export const UnifiedInboxModule: React.FC = () => {
     setSending(true);
     setProviderNotice(null);
     try {
-      if (activeThread.channel === 'whatsapp') {
+      if (activeThread.channel === 'email') {
+        const result = await apiRequest<{ accepted: boolean; message: InboxMessage }>(
+          `/api/integrations/google_gmail/mailbox/threads/${activeThread.id}/reply`,
+          { method: 'POST', body: JSON.stringify({ body: replyText.trim() }) }
+        );
+        setReplyText('');
+        setProviderNotice(result.accepted ? 'Gmail accepted your reply.' : 'Gmail did not accept this reply.');
+        showToast('Gmail reply submitted.');
+      } else if (activeThread.channel === 'whatsapp') {
         const result = await apiRequest<{ accepted: boolean; message: InboxMessage }>(
           '/api/integrations/whatsapp/send',
           {
@@ -98,6 +106,29 @@ export const UnifiedInboxModule: React.FC = () => {
         title="Unified inbox"
         subtitle="Coordinate authorized WhatsApp, email, and social conversations from one workspace."
       />
+
+      {hasPermission('inbox.read') && (
+        <div className="flex justify-end mb-3">
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const result = await apiRequest<{ importedMessages: number; skippedThreads: number }>(
+                  '/api/integrations/google_gmail/mailbox/sync',
+                  { method: 'POST', body: JSON.stringify({ maxResults: 20, q: 'in:inbox' }) }
+                );
+                await refreshWorkspace();
+                showToast(`Gmail sync complete: ${result.importedMessages} messages imported.`);
+              } catch (err: any) {
+                showToast(err?.message || 'Gmail sync failed.');
+              }
+            }}
+            className="px-3 py-2 rounded-lg border border-[#d4ebdc] bg-[#eaf5ee] text-[#17683c] text-xs font-bold cursor-pointer"
+          >
+            Sync Gmail inbox
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
