@@ -17,7 +17,9 @@ export const EmailCampaignPlanner:React.FC<{contactIds:string[];audienceLabel:st
  const [days,setDays]=useState<number[]>([1,3,5]);
  const [times,setTimes]=useState<string[]>(['10:00','17:00']);
  const [scheduledAt,setScheduledAt]=useState('');
- const [campaigns,setCampaigns]=useState<Campaign[]>([]);\n const [provider,setProvider]=useState<'resend'|'gmail'>('resend');\n const [resendConnected,setResendConnected]=useState(false);
+ const [campaigns,setCampaigns]=useState<Campaign[]>([]);
+ const [provider,setProvider]=useState<'resend'|'gmail'>('resend');
+ const [resendConnected,setResendConnected]=useState(false);
  const [loading,setLoading]=useState(false);
  const [saving,setSaving]=useState(false);
  const [error,setError]=useState('');
