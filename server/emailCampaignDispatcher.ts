@@ -3,14 +3,14 @@ import type { Express, Request, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { emitWorkflowEvent } from './automationEngine.ts';
 
-const emailPattern=/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;
+const emailPattern=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const safeEqual=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y);};
 const makeUnsubscribe=(orgId:string,email:string)=>{const secret=process.env.EMAIL_UNSUBSCRIBE_SECRET||'';if(secret.length<32)throw new Error('Unsubscribe signing is unavailable.');return crypto.createHmac('sha256',secret).update(orgId+':'+email.toLowerCase()).digest('base64url');};
 
 export function registerEmailCampaignDispatcher(app:Express,serviceDb:SupabaseClient|null):void{
  app.post('/api/internal/email-campaign-dispatch',async(req:Request,res:Response)=>{
   const secret=process.env.CRON_SECRET||'';
-  const supplied=String(req.header('authorization')||'').replace(/^Bearer\\s+/i,'');
+  const supplied=String(req.header('authorization')||'').replace(/^Bearer\s+/i,'');
   if(secret.length<32||!safeEqual(secret,supplied))return res.status(401).json({error:'Unauthorized.'});
   if(!serviceDb)return res.status(503).json({error:'Campaign dispatcher unavailable.'});
   const now=new Date();
