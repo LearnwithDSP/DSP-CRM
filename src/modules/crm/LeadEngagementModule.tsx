@@ -12,6 +12,8 @@ export const LeadEngagementModule: React.FC = () => {
   const contacts = workspace?.contacts || [];
   const [channel, setChannel] = useState<'email' | 'whatsapp'>('email');
   const [segment, setSegment] = useState('all');
+  const [savedSegments, setSavedSegments] = useState<Array<{id:string;name:string}>>([]);
+  const [savedSegmentContactIds, setSavedSegmentContactIds] = useState<string[] | null>(null);
   const [objective, setObjective] = useState('');
   const [draft, setDraft] = useState('');
   const [savedForApproval, setSavedForApproval] = useState(false);
@@ -25,7 +27,9 @@ export const LeadEngagementModule: React.FC = () => {
   const [consentEvidence, setConsentEvidence] = useState<Record<string, string>>({});
 
   const segments = useMemo(() => Array.from(new Set(contacts.flatMap((contact) => contact.tags || []))).sort(), [contacts]);
-  const audience = contacts.filter((contact) => segment === 'all' || (contact.tags || []).includes(segment));
+  useEffect(() => { if (!activeOrgId || activeOrgId === 'all') { setSavedSegments([]); return; } let cancelled=false; apiRequest<Array<{id:string;name:string}>>('/api/crm/lead-segments',{headers:{'X-Organization-Id':activeOrgId}}).then(rows=>{if(!cancelled)setSavedSegments(rows||[]);}).catch(()=>{if(!cancelled)setSavedSegments([]);}); return ()=>{cancelled=true;}; },[activeOrgId]);
+  useEffect(() => { if (!segment.startsWith('saved:') || !activeOrgId || activeOrgId === 'all') { setSavedSegmentContactIds(null); return; } let cancelled=false; const id=segment.slice(6); apiRequest<{contactIds:string[]}>(`/api/crm/lead-segments/${id}/preview`,{method:'POST',headers:{'X-Organization-Id':activeOrgId},body:'{}'}).then(r=>{if(!cancelled)setSavedSegmentContactIds(r.contactIds||[]);}).catch((e:any)=>{if(!cancelled){setSavedSegmentContactIds([]);setError(e?.message||'Could not evaluate saved segment.');}}); return ()=>{cancelled=true;}; },[segment,activeOrgId]);
+  const audience = contacts.filter((contact) => segment === 'all' || (segment.startsWith('saved:') ? (savedSegmentContactIds||[]).includes(contact.id) : (contact.tags || []).includes(segment)));
   const eligible = audience.filter((contact) => contact.consentStatus === 'opted_in' && channel === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email?.trim() || ''));
   const missing = audience.length - eligible.length;
 
@@ -167,7 +171,7 @@ export const LeadEngagementModule: React.FC = () => {
         <div className="flex items-center gap-2 mb-4"><h2 className="font-bold text-sm text-[#15221b]">1. Choose your audience and message</h2><HelpTip title="Message brief">Choose who you want to reach, select a channel and tell Paddy AI what the communication should achieve.</HelpTip></div>
         <label className="block text-xs font-semibold text-[#52635a] mb-1.5">Audience segment</label>
         <select value={segment} onChange={e=>setSegment(e.target.value)} className="w-full border border-[#dfe7e1] rounded-lg p-2.5 text-sm mb-4 bg-white">
-          <option value="all">All contacts</option>{segments.map(tag=><option key={tag} value={tag}>{tag}</option>)}
+          <option value="all">All contacts</option><optgroup label="Saved CRM segments">{savedSegments.map(item=><option key={item.id} value={`saved:${item.id}`}>{item.name}</option>)}</optgroup><optgroup label="Contact tags">{segments.map(tag=><option key={tag} value={tag}>{tag}</option>)}</optgroup>
         </select>
         <label className="block text-xs font-semibold text-[#52635a] mb-1.5">Communication channel</label>
         <div className="grid grid-cols-2 gap-2 mb-4">
