@@ -666,6 +666,23 @@ export const ContentStudioModule: React.FC = () => {
     }
   };
 
+  const handleDeletePost = async (post: ContentPost) => {
+    if (!effectiveOrgId || !window.confirm(`Permanently delete “${post.title}” from the Content Planner? This cannot be undone.`)) return;
+    try {
+      await apiRequest<{ deleted: boolean; id: string }>(`/api/content/posts/${encodeURIComponent(post.id)}`, {
+        method: 'DELETE',
+        headers: { 'X-Organization-Id': effectiveOrgId },
+      });
+      setPosts((prev) => prev.filter((item) => item.id !== post.id));
+      setSelectedIds((prev) => prev.filter((id) => id !== post.id));
+      if (editingPostId === post.id) setEditorOpen(false);
+      showToast('Content deleted from the planner.');
+      refreshWorkspace();
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to delete content.');
+    }
+  };
+
   const handleDeleteLibraryAsset = async (asset: BrandCreativeAsset) => {
     if (!effectiveOrgId || !window.confirm(`Permanently delete “${asset.title}” from this workspace? This also removes the stored file and cannot be undone.`)) return;
     try {
@@ -1666,6 +1683,18 @@ export const ContentStudioModule: React.FC = () => {
                               >
                                 {post.status === 'approved' ? 'Schedule / Edit' : 'Open'}
                               </button>
+                              {canWrite && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePost(post)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#b42318] hover:underline cursor-pointer"
+                                  aria-label={`Delete ${post.title}`}
+                                  title="Delete content"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Delete
+                                </button>
+                              )}
                             </td>
                           </tr>
                         );
