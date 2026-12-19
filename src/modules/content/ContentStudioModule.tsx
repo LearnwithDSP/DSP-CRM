@@ -265,6 +265,7 @@ export const ContentStudioModule: React.FC = () => {
   const [editSuggestedTime, setEditSuggestedTime] = useState<string>('09:00');
   const [editStatus, setEditStatus] = useState<ContentPostStatus>('awaiting_approval');
   const [editMediaAssetId, setEditMediaAssetId] = useState<string | null>(null);
+  const [editMediaAssetIds, setEditMediaAssetIds] = useState<string[]>([]);
   const [editMediaMimeType, setEditMediaMimeType] = useState<string | null>(null);
   const [editMediaFileName, setEditMediaFileName] = useState<string | null>(null);
   const [editCreativeSource, setEditCreativeSource] = useState<ContentPost['creativeSource']>('none');
@@ -370,6 +371,7 @@ export const ContentStudioModule: React.FC = () => {
     setEditSuggestedTime('09:00');
     setEditStatus('awaiting_approval');
     setEditMediaAssetId(null);
+    setEditMediaAssetIds([]);
     setEditMediaMimeType(null);
     setEditMediaFileName(null);
     setEditCreativeSource('none');
@@ -404,6 +406,7 @@ export const ContentStudioModule: React.FC = () => {
     setEditSuggestedTime(post.suggestedTime || localParts.time || '09:00');
     setEditStatus(post.status);
     setEditMediaAssetId(post.mediaAssetId || null);
+    setEditMediaAssetIds(post.mediaAssetIds?.length ? [...post.mediaAssetIds] : (post.mediaAssetId ? [post.mediaAssetId] : []));
     setEditMediaMimeType(post.mediaMimeType || null);
     setEditMediaFileName(post.mediaFileName || null);
     setEditCreativeSource(post.creativeSource || 'none');
@@ -489,7 +492,8 @@ export const ContentStudioModule: React.FC = () => {
             suggestedTime: editSuggestedTime,
             timezone: schedTz,
             mediaAssetId: editMediaAssetId,
-            creativeSource: editMediaAssetId ? editCreativeSource : 'none',
+            mediaAssetIds: editFormat === 'carousel' ? editMediaAssetIds : [],
+            creativeSource: editMediaAssetId ? editCreativeSource : (editMediaAssetIds.length ? 'uploaded' : 'none'),
             status: nextStatusOverride || 'awaiting_approval',
           }),
         });
@@ -513,6 +517,7 @@ export const ContentStudioModule: React.FC = () => {
               targetDate: editTargetDate || null,
               suggestedTime: editSuggestedTime,
               timezone: schedTz,
+              mediaAssetIds: editFormat === 'carousel' ? editMediaAssetIds : [],
               ...(nextStatusOverride ? { status: nextStatusOverride } : {}),
             }),
           }
@@ -555,53 +560,66 @@ export const ContentStudioModule: React.FC = () => {
   };
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!file || !effectiveOrgId) return;
-
-    const isVideo = file.type.startsWith('video/');
-    const maxBytes = isVideo ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      setModalError(
-        isVideo
-          ? 'Video exceeds 25 MB limit. Trim or compress the video before uploading.'
-          : 'Image exceeds 10 MB limit.'
-      );
+    if (!files.length || !effectiveOrgId) return;
+    if (editFormat === 'carousel' && files.some((file) => !file.type.startsWith('image/'))) {
+      setModalError('Carousel uploads must be image files. Select PNG, JPG or WebP graphics only.');
       return;
     }
-
+    for (const file of files) {
+      const isVideo = file.type.startsWith('video/');
+      const maxBytes = isVideo ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        setModalError(isVideo ? 'Video exceeds 25 MB limit.' : `${file.name} exceeds the 10 MB image limit.`);
+        return;
+      }
+    }
     setUploadingMedia(true);
     setModalError(null);
     try {
       const targetPostId = await ensureSavedPostId();
       if (!targetPostId) return;
-      const dataBase64 = await readFileAsDataUrl(file);
-      const res = await apiRequest<{
-        asset: BrandCreativeAsset;
-        post: ContentPost | null;
-        platformWarnings: string[];
-      }>('/api/content/media/upload', {
-        method: 'POST',
-        headers: { 'X-Organization-Id': effectiveOrgId },
-        body: JSON.stringify({
-          postId: targetPostId,
-          title: editTitle.trim() || file.name,
-          fileName: file.name,
-          mimeType: file.type,
-          dataBase64,
-          saveToLibrary: saveUploadToLibrary,
-        }),
-      });
-      setEditMediaAssetId(res.asset.id);
-      setEditMediaMimeType(res.asset.mimeType);
-      setEditMediaFileName(res.asset.fileName);
-      setEditCreativeSource('uploaded');
-      setEditWarnings(res.platformWarnings || []);
-      if (res.post) {
-        setPosts((prev) => prev.map((p) => (p.id === res.post!.id ? res.post! : p)));
+      const uploaded: BrandCreativeAsset[] = [];
+      for (const file of files) {
+        const dataBase64 = await readFileAsDataUrl(file);
+        const res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
+          '/api/content/media/upload',
+          {
+            method: 'POST',
+            headers: { 'X-Organization-Id': effectiveOrgId },
+            body: JSON.stringify({
+              postId: targetPostId,
+              title: file.name,
+              fileName: file.name,
+              mimeType: file.type,
+              dataBase64,
+              saveToLibrary: saveUploadToLibrary,
+            }),
+          }
+        );
+        uploaded.push(res.asset);
+        setLibraryAssets((prev) => [res.asset, ...prev.filter((a) => a.id !== res.asset.id)]);
       }
-      setLibraryAssets((prev) => [res.asset, ...prev.filter((a) => a.id !== res.asset.id)]);
-      showToast('Creative uploaded and attached.');
+      if (editFormat === 'carousel') {
+        const nextIds = [...editMediaAssetIds, ...uploaded.map((asset) => asset.id)].filter((id, index, all) => all.indexOf(id) === index);
+        setEditMediaAssetIds(nextIds);
+        setEditMediaAssetId(nextIds[0] || null);
+        setEditCreativeSource('uploaded');
+        await apiRequest(`/api/content/posts/${targetPostId}`, {
+          method: 'PATCH',
+          headers: { 'X-Organization-Id': effectiveOrgId },
+          body: JSON.stringify({ mediaAssetIds: nextIds, mediaAssetId: nextIds[0], creativeSource: 'uploaded' }),
+        });
+        showToast(`${uploaded.length} carousel slide(s) uploaded in selected order.`);
+      } else {
+        const asset = uploaded[0];
+        setEditMediaAssetId(asset.id);
+        setEditMediaMimeType(asset.mimeType);
+        setEditMediaFileName(asset.fileName);
+        setEditCreativeSource('uploaded');
+        showToast('Creative uploaded and attached.');
+      }
     } catch (err: any) {
       setModalError(err?.message || 'Creative upload failed.');
     } finally {
@@ -622,11 +640,18 @@ export const ContentStudioModule: React.FC = () => {
           method: 'PATCH',
           headers: { 'X-Organization-Id': effectiveOrgId },
           body: JSON.stringify({
-            mediaAssetId: asset.id,
+            ...(editFormat === 'carousel'
+              ? { mediaAssetIds: [...editMediaAssetIds, asset.id].filter((id, index, all) => all.indexOf(id) === index), mediaAssetId: asset.id }
+              : { mediaAssetId: asset.id }),
             creativeSource: 'library',
           }),
         }
       );
+      if (editFormat === 'carousel') {
+        setEditMediaAssetIds((prev) => prev.includes(asset.id) ? prev : [...prev, asset.id]);
+      } else {
+        setEditMediaAssetIds([asset.id]);
+      }
       setEditMediaAssetId(asset.id);
       setEditMediaMimeType(asset.mimeType);
       setEditMediaFileName(asset.fileName);
@@ -645,6 +670,7 @@ export const ContentStudioModule: React.FC = () => {
     if (!effectiveOrgId) return;
     if (!editingPostId) {
       setEditMediaAssetId(null);
+      setEditMediaAssetIds([]);
       setEditMediaMimeType(null);
       setEditMediaFileName(null);
       setEditCreativeSource('none');
@@ -2206,10 +2232,11 @@ export const ContentStudioModule: React.FC = () => {
                 {creativeChoice === 'upload' && (
                   <div className="rounded-lg border border-dashed border-[#cfd9d2] bg-white p-4 space-y-2">
                     <label className="block text-xs font-semibold text-[#15221b]">
-                      Upload PNG, JPG, WebP (up to 10 MB) or MP4, MOV, WebM video (up to 25 MB)
+                      {editFormat === 'carousel' ? 'Upload multiple carousel graphics (PNG, JPG, WebP; up to 10 MB each). File selection order becomes slide order.' : 'Upload PNG, JPG, WebP (up to 10 MB) or MP4, MOV, WebM video (up to 25 MB)'}
                       <input
                         type="file"
-                        accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm"
+                        multiple={editFormat === 'carousel'}
+                        accept={editFormat === 'carousel' ? 'image/png,image/jpeg,image/webp' : 'image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm'}
                         disabled={uploadingMedia}
                         onChange={handleFileUpload}
                         className="mt-2 block w-full text-xs text-[#52635a]"
@@ -2240,12 +2267,14 @@ export const ContentStudioModule: React.FC = () => {
                     ) : (
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         {libraryAssets.map((asset) => {
-                          const isSelected = editMediaAssetId === asset.id;
+                          const isSelected = editFormat === 'carousel' ? editMediaAssetIds.includes(asset.id) : editMediaAssetId === asset.id;
                           return (
                             <button
                               key={asset.id}
                               type="button"
-                              onClick={() => handleAttachLibraryAsset(asset)}
+                              onClick={() => editFormat === 'carousel'
+                                ? setEditMediaAssetIds((prev) => prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id])
+                                : handleAttachLibraryAsset(asset)}
                               className={`rounded-lg border p-2 text-left cursor-pointer ${
                                 isSelected
                                   ? 'border-[#16834b] bg-[#f5faf6]'
@@ -2273,6 +2302,28 @@ export const ContentStudioModule: React.FC = () => {
                         })}
                       </div>
                     )}
+                    {editFormat === 'carousel' && (
+                      <p className="mt-2 text-[10px] text-[#718078]">Select slides in the order they should appear. Selected slides: {editMediaAssetIds.length}. Use the ordering controls below to adjust.</p>
+                    )}
+                  </div>
+                )}
+
+                {editFormat === 'carousel' && editMediaAssetIds.length > 0 && (
+                  <div className="rounded-lg border border-[#e6ece8] bg-white p-3 space-y-2">
+                    <div className="text-xs font-semibold text-[#15221b]">Carousel slide order</div>
+                    {editMediaAssetIds.map((id, index) => {
+                      const asset = libraryAssets.find((item) => item.id === id);
+                      return (
+                        <div key={id} className="flex items-center gap-2 rounded-md bg-[#f7faf8] p-2">
+                          <span className="text-xs font-bold text-[#16834b] w-5">{index + 1}</span>
+                          <span className="text-[11px] text-[#33453a] flex-1 truncate">{asset?.title || id}</span>
+                          <button type="button" disabled={index === 0} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Up</button>
+                          <button type="button" disabled={index === editMediaAssetIds.length - 1} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Down</button>
+                          <button type="button" onClick={() => setEditMediaAssetIds((prev) => prev.filter((item) => item !== id))} className="text-[10px] text-[#a13636] px-1">Remove</button>
+                        </div>
+                      );
+                    })}
+                    <p className="text-[10px] text-[#718078]">A carousel needs 2–10 image slides. Only the selected slides above are sent for publishing.</p>
                   </div>
                 )}
 
