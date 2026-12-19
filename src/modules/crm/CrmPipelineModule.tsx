@@ -183,7 +183,7 @@ export const CrmPipelineModule: React.FC = () => {
 
       <ProviderConnectionsPanel area="crm" organizationId={activeOrgId} canManage={hasPermission('integrations.write')} showToast={showToast} />
 
-      {activeOrgId !== 'all' && <LeadSegmentsPanel organizationId={activeOrgId} canManage={canWriteCrm} />}
+      {activeOrgId !== 'all' && <LeadSegmentsPanel organizationId={activeOrgId} canManage={canWriteCrm} contacts={contacts} />}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard

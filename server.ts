@@ -26,6 +26,7 @@ import { registerExternalOAuthRoutes } from './server/externalOAuth.ts';
 import { registerGmailMailboxRoutes } from './server/gmailMailbox.ts';
 import { registerEmailCampaignPlanRoutes } from './server/emailCampaignPlans.ts';
 import { registerCrmLeadSegmentRoutes } from './server/crmLeadSegments.ts';
+import { registerManualLeadSegmentRoutes } from './server/manualLeadSegments.ts';
 import { registerEmailCampaignDispatcher } from './server/emailCampaignDispatcher.ts';
 import { registerMetaReportingRoutes, type MetaReportingOptions } from './server/metaReporting.ts';
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
@@ -4843,6 +4844,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     requireAuth,
     assertOrgAccess,
   });
+  registerManualLeadSegmentRoutes(app, { serviceDb: metaServiceDb, requireAuth, assertOrgAccess });
 
   const metaReportingServiceDb =
     options.metaReporting?.serviceDb !== undefined
