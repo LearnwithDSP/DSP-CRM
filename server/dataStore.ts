@@ -193,7 +193,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformAdminSettings = {
   defaultTrialDays: 7,
   defaultTrialPlanKey: 'growth',
   trialEndingSoonThresholdDays: 3,
-  defaultGracePeriodDays: 3,
+  defaultGracePeriodDays: 2,
   defaultExpirationBehavior: 'read_only',
   warningThresholds: [50, 80, 100],
   trialDefaultLimits: {
