@@ -526,7 +526,9 @@ export const ContentStudioModule: React.FC = () => {
               targetDate: editTargetDate || null,
               suggestedTime: editSuggestedTime,
               timezone: schedTz,
-              mediaAssetIds: editFormat === 'carousel' ? editMediaAssetIds : [],
+              ...(editFormat === 'carousel'
+                ? { mediaAssetIds: editMediaAssetIds }
+                : { mediaAssetId: editMediaAssetId, creativeSource: editCreativeSource }),
               ...(nextStatusOverride ? { status: nextStatusOverride } : {}),
             }),
           }
@@ -862,9 +864,9 @@ export const ContentStudioModule: React.FC = () => {
             targetDate: schedDate || editTargetDate || null,
             suggestedTime: schedTime,
             timezone: schedTz,
-            mediaAssetId: editMediaAssetId,
-            mediaAssetIds: editFormat === 'carousel' ? editMediaAssetIds : [],
-            creativeSource: editCreativeSource,
+            ...(editFormat === 'carousel'
+              ? { mediaAssetIds: editMediaAssetIds }
+              : { mediaAssetId: editMediaAssetId, creativeSource: editCreativeSource }),
           }),
         }
       );
@@ -2411,9 +2413,22 @@ export const ContentStudioModule: React.FC = () => {
                             >
                               <button
                                 type="button"
-                                onClick={() => editFormat === 'carousel'
-                                  ? setEditMediaAssetIds((prev) => prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id])
-                                  : handleAttachLibraryAsset(asset)}
+                                onClick={() => {
+                                  if (editFormat === 'carousel') {
+                                    setEditMediaAssetIds((prev) => {
+                                      const next = prev.includes(asset.id)
+                                        ? prev.filter((id) => id !== asset.id)
+                                        : prev.length < 10 ? [...prev, asset.id] : prev;
+                                      setEditMediaAssetId(next[0] || null);
+                                      setEditCreativeSource(next.length ? 'library' : 'none');
+                                      return next;
+                                    });
+                                    setEditMediaMimeType(asset.mimeType);
+                                    setEditMediaFileName(asset.fileName);
+                                  } else {
+                                    handleAttachLibraryAsset(asset);
+                                  }
+                                }}
                                 className="w-full text-left cursor-pointer"
                               >
                                 <div className="h-20 overflow-hidden rounded bg-[#f7faf8] flex items-center justify-center mb-1.5">
