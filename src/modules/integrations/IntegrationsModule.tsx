@@ -16,6 +16,7 @@ export const IntegrationsModule: React.FC = () => {
     dismissMetaOAuthNotice,
   } = useApp();
   const [connectingMeta, setConnectingMeta] = useState(false);
+  const [connectingGmail, setConnectingGmail] = useState(false);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [savingAccount, setSavingAccount] = useState(false);
   const [metaAccounts, setMetaAccounts] = useState<{ accountId: string; name: string; currency: string | null; timezone: string | null; selected: boolean }[]>([]);
@@ -36,6 +37,23 @@ export const IntegrationsModule: React.FC = () => {
     } catch (error: any) {
       showToast(error?.message || 'Unable to start Meta connection.');
       setConnectingMeta(false);
+    }
+  };
+
+  const connectGmail = async () => {
+    if (activeOrgId === 'all' || !canManageIntegrations || connectingGmail) return;
+    setConnectingGmail(true);
+    try {
+      const result = await apiRequest<{ authorizationUrl: string }>(
+        `/api/integrations/google_gmail/oauth/start?organizationId=${encodeURIComponent(activeOrgId)}`
+      );
+      if (!result.authorizationUrl || !result.authorizationUrl.startsWith('https://accounts.google.com/')) {
+        throw new Error('Google returned an invalid authorization destination.');
+      }
+      window.location.assign(result.authorizationUrl);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to start Gmail connection.');
+      setConnectingGmail(false);
     }
   };
 
@@ -114,6 +132,29 @@ export const IntegrationsModule: React.FC = () => {
       <div className="mb-5 rounded-[13px] border border-[#e6ece8] bg-white p-4">
         <h3 className="m-0 text-sm font-bold text-[#15221b]">Workspace infrastructure</h3>
         <p className="mb-0 mt-2 text-xs leading-5 text-[#718078]">Social publishing connections belong in Content Studio. WhatsApp communication and email marketing connections belong in CRM &amp; Pipeline. This area is reserved for infrastructure-level providers.</p>
+      </div>
+
+      <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-[#15221b] m-0">Gmail — Unified Inbox</h3>
+            {(() => {
+              const gmail = integrations.find((item) => item.providerKey === 'google_gmail');
+              return <StatusLabel label={gmail?.status ? gmail.status.replace('_', ' ') : 'Not connected'} tone={gmail?.status === 'connected' ? 'success' : gmail?.status === 'expired' ? 'danger' : 'warning'} />;
+            })()}
+          </div>
+          <p className="text-xs text-[#718078] mt-1 mb-0">
+            Connect a Google mailbox to sync inbox conversations and send replies you submit from the Unified Inbox. Access is limited to the active workspace.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={connectGmail}
+          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingGmail}
+          className="shrink-0 rounded-lg bg-[#16834b] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {connectingGmail ? 'Redirecting to Google…' : 'Connect Gmail'}
+        </button>
       </div>
 
       <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
