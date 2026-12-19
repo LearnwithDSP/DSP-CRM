@@ -519,6 +519,26 @@ async function requirePlatformAdmin(req: AuthedRequest, res: Response, next: Nex
       error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
     });
   }
+  // MFA enforcement is explicitly staged until the administrator enrollment UI is enabled.
+  // When enabled, verify AAL2 against Supabase Auth using the presented JWT; never trust client claims.
+  if (process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' && supabaseServer) {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) return res.status(401).json({ error: 'Authentication required.' });
+    try {
+      const { data: assurance, error: assuranceError } = await supabaseServer.auth.mfa.getAuthenticatorAssuranceLevel(token);
+      if (assuranceError || assurance?.currentLevel !== 'aal2') {
+        return res.status(403).json({
+          code: 'PLATFORM_ADMIN_MFA_REQUIRED',
+          error: 'Multi-factor authentication is required for platform administrator controls.',
+          currentLevel: assurance?.currentLevel || 'aal1',
+          nextLevel: assurance?.nextLevel || null,
+        });
+      }
+    } catch {
+      return res.status(503).json({ error: 'Unable to verify administrator MFA assurance.' });
+    }
+  }
   try {
     const db = req.dbClient;
     if (db) {
@@ -697,6 +717,27 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // ---------------------------------------------------------------------------
   // AUTHENTICATED SESSION BOOTSTRAP
   // ---------------------------------------------------------------------------
+  app.get('/api/auth/mfa/assurance', requireAuth, async (req: AuthedRequest, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token || !supabaseServer) {
+      return res.status(503).json({ configured: false, requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' });
+    }
+    try {
+      const { data, error } = await supabaseServer.auth.mfa.getAuthenticatorAssuranceLevel(token);
+      if (error) return res.status(503).json({ error: 'Unable to read MFA assurance.' });
+      return res.json({
+        configured: true,
+        currentLevel: data.currentLevel || 'aal1',
+        nextLevel: data.nextLevel || null,
+        requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true',
+        isPlatformAdmin: Boolean(req.isPlatformAdmin),
+      });
+    } catch {
+      return res.status(503).json({ error: 'Unable to read MFA assurance.' });
+    }
+  });
+
   app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const user = req.user!;
