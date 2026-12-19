@@ -578,9 +578,9 @@ export const ContentStudioModule: React.FC = () => {
     }
     for (const file of files) {
       const isVideo = file.type.startsWith('video/');
-      const maxBytes = isVideo ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+      const maxBytes = isVideo ? 500 * 1024 * 1024 : 10 * 1024 * 1024;
       if (file.size > maxBytes) {
-        setModalError(isVideo ? 'Video exceeds 25 MB limit.' : `${file.name} exceeds the 10 MB image limit.`);
+        setModalError(isVideo ? 'Video exceeds 500 MB limit.' : `${file.name} exceeds the 10 MB image limit.`);
         return;
       }
     }
@@ -2339,6 +2339,7 @@ export const ContentStudioModule: React.FC = () => {
                     {uploadingMedia && (
                       <div className="text-[11px] text-[#16834b] font-semibold">
                         Uploading media… {uploadProgress}%
+                        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e7eee9]"><div className="h-full rounded-full bg-[#16834b] transition-all" style={{ width: `${uploadProgress}%` }} /></div>
                       </div>
                     )}
                   </div>
