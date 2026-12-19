@@ -6,18 +6,20 @@ import {EmailCampaignPlanner} from '../crm/EmailCampaignPlanner';
 
 type Pillar={name:string;purpose:string;audienceTension:string;strategicAngle:string;exampleTopics:string[];recommendedEmailType:string};
 type Topic={id:string;plan_id:string;send_date:string;pillar:string;topic:string;purpose:string;email_type:string;audience_stage:string;angle:string;subject_line:string;subject_alternatives:string[];preview_text:string;primary_cta:string;proof_needed:string;opening_hook:string;body_text:string;body_html:string;cta_url:string;personalization_notes:string[];sales_rationale:string;recommended_follow_up:string;copy_status:string};
-type Plan={id:string;name:string;strategy_summary:string;start_date:string;end_date:string;emails_per_week:number;pillars:Pillar[]};
+type Plan={id:string;name:string;strategy_summary:string;start_date:string;end_date:string;emails_per_week:number;p illars?:Pillar[];pillars:Pillar[]};
+type AudienceContact={id:string;firstName:string;lastName:string;email:string;company:string;tags:string[]};
 type Brainstorm={strategicDiagnosis:string;positioningOpportunity:string;audienceSegments:Array<{name:string;pain:string;desire:string;objections:string[];buyingTriggers:string[]}>;emailPillars:Pillar[];discoveryQuestions:Array<{id:string;question:string;whyItMatters:string}>;recommendedCadence:{emailsPerWeek:number;days:string[];reason:string};firstCampaignAngle:string;modelUsed?:string};
 const week=[{day:1,label:'Mon'},{day:2,label:'Tue'},{day:3,label:'Wed'},{day:4,label:'Thu'},{day:5,label:'Fri'},{day:6,label:'Sat'},{day:0,label:'Sun'}];
 const typeLabel=(v:string)=>v.replace(/_/g,' ').replace(/\b\w/g,x=>x.toUpperCase());
 const datePlus=(n:number)=>{const d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10);};
 
 export const EmailMarketingStudioModule:React.FC=()=>{
- const {activeOrgId,organizations,workspace,hasPermission,showToast}=useApp();
+ const {activeOrgId,organizations,hasPermission,showToast,switchOrganization}=useApp();
  const [brief,setBrief]=useState({businessChallenge:'',businessDescription:'',audience:'',productsServices:'',primaryOffer:'',salesGoal:'',emailChallenges:'',pastEmailPerformance:'',customerObjections:'',competitorsAlternatives:'',brandVoice:'',proofAssets:'',topicsToAvoid:'',additionalContext:''});
  const [brainstorm,setBrainstorm]=useState<Brainstorm|null>(null);
  const [answers,setAnswers]=useState<Record<string,string>>({});
  const [plans,setPlans]=useState<Plan[]>([]);
+ const [contacts,setContacts]=useState<AudienceContact[]>([]);
  const [topics,setTopics]=useState<Topic[]>([]);
  const [activePlanId,setActivePlanId]=useState('');
  const [cadence,setCadence]=useState(3);
@@ -36,12 +38,11 @@ export const EmailMarketingStudioModule:React.FC=()=>{
  const [audienceSearch,setAudienceSearch]=useState('');
  const canRead=hasPermission('marketing.read')||hasPermission('marketing.write');
  const canWrite=hasPermission('marketing.write');
- const contacts=useMemo(()=>((workspace?.contacts||[]).filter(c=>c.organizationId===activeOrgId&&c.email&&c.consentStatus==='opted_in')), [workspace?.contacts,activeOrgId]);
  const filteredContacts=useMemo(()=>contacts.filter(c=>[c.firstName,c.lastName,c.email,c.company,...(c.tags||[])].join(' ').toLowerCase().includes(audienceSearch.toLowerCase())),[contacts,audienceSearch]);
  const activePlan=plans.find(p=>p.id===activePlanId)||plans[0]||null;
  const activeTopics=topics.filter(t=>!activePlan||t.plan_id===activePlan.id).sort((a,b)=>a.send_date.localeCompare(b.send_date));
  const setField=(key:keyof typeof brief,value:string)=>setBrief(old=>({...old,[key]:value}));
- const load=async()=>{if(!activeOrgId||activeOrgId==='all')return;try{const r=await apiRequest<{plans:Plan[];topics:Topic[]}>('/api/email/strategy-plans',{headers:{'X-Organization-Id':activeOrgId}});setPlans(r.plans||[]);setTopics(r.topics||[]);if(!activePlanId&&r.plans?.[0])setActivePlanId(r.plans[0].id);}catch(e:any){setError(e?.message||'Unable to load email strategy plans.');}};
+ const load=async()=>{if(!activeOrgId||activeOrgId==='all')return;try{const [r,a]=await Promise.all([apiRequest<{plans:Plan[];topics:Topic[]}>('/api/email/strategy-plans',{headers:{'X-Organization-Id':activeOrgId}}),apiRequest<{contacts:AudienceContact[]}>('/api/email/strategy/audience',{headers:{'X-Organization-Id':activeOrgId}})]);setPlans(r.plans||[]);setTopics(r.topics||[]);setContacts(a.contacts||[]);if(!activePlanId&&r.plans?.[0])setActivePlanId(r.plans[0].id);}catch(e:any){setError(e?.message||'Unable to load email strategy plans.');}};
  useEffect(()=>{void load();},[activeOrgId]);
  const brainstormNow=async()=>{if(!canWrite||!activeOrgId||activeOrgId==='all')return;setBusy(true);setError('');try{const r=await apiRequest<Brainstorm>('/api/email/strategy/brainstorm',{method:'POST',headers:{'X-Organization-Id':activeOrgId},body:JSON.stringify(brief)});setBrainstorm(r);setCadence(r.recommendedCadence?.emailsPerWeek||3);setSendDays((r.recommendedCadence?.days||['Tue','Thu','Sat']).map(x=>week.find(d=>d.label.toLowerCase()===x.slice(0,3).toLowerCase())?.day).filter((x):x is number=>x!==undefined));showToast('Paddy has completed the email strategy diagnosis.');}catch(e:any){setError(e?.message||'Email strategy brainstorm failed.');}finally{setBusy(false);}};
  const generateCalendar=async()=>{if(!canWrite||!brainstorm||!activeOrgId||activeOrgId==='all')return;setBusy(true);setError('');try{const r=await apiRequest<{plan:Plan;topics:Topic[];modelUsed:string}>('/api/email/strategy/plans',{method:'POST',headers:{'X-Organization-Id':activeOrgId},body:JSON.stringify({businessContext:{...brief,clarifyingAnswers:answers},...brief,pillars:brainstorm.emailPillars,cadence,sendDays,startDate,endDate,timezone})});setPlans(old=>[r.plan,...old]);setTopics(old=>[...old,...r.topics]);setActivePlanId(r.plan.id);showToast(`Paddy created ${r.topics.length} email topics for your calendar.`);}catch(e:any){setError(e?.message||'Could not generate the email calendar.');}finally{setBusy(false);}};
@@ -50,7 +51,7 @@ export const EmailMarketingStudioModule:React.FC=()=>{
  const toggleAudience=(id:string)=>setSelectedAudience(old=>old.includes(id)?old.filter(x=>x!==id):[...old,id]);
  const selectAll=()=>setSelectedAudience(old=>old.length===filteredContacts.length?[]:filteredContacts.map(c=>c.id));
  if(!canRead)return <div className="p-6 text-sm text-[#718078]">You do not have permission to view Email Marketing Studio.</div>;
- if(!activeOrgId||activeOrgId==='all')return <div className="p-6"><PageHeader eyebrow="Email strategy" title="Email Marketing Studio" subtitle="Select one workspace to build an email revenue strategy."/>{organizations.map(o=><button key={o.id} onClick={()=>window.location.assign('/?module=email_marketing&workspace='+o.id)} className="mr-2 border rounded-lg px-3 py-2 text-xs">{o.name}</button>)}</div>;
+ if(!activeOrgId||activeOrgId==='all')return <div className="p-6"><PageHeader eyebrow="Email strategy" title="Email Marketing Studio" subtitle="Select one workspace to build an email revenue strategy."/>{organizations.map(o=><button key={o.id} onClick={()=>switchOrganization(o.id)} className="mr-2 border rounded-lg px-3 py-2 text-xs">{o.name}</button>)}</div>;
  return <div className="space-y-5">
   <PageHeader eyebrow="Paddy AI · Email revenue & conversion" title="Email Marketing Studio" subtitle="Diagnose the business challenge, build strategic pillars, plan the calendar, develop persuasive copy and connect approved emails to campaigns."/>
   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
