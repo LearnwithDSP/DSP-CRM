@@ -170,6 +170,8 @@ export function registerGmailMailboxRoutes(
       const list = await listRes.json() as { threads?: Array<{ id: string }> };
       if (!listRes.ok) return res.status(502).json({ error: 'Google could not list Gmail conversations.' });
 
+      const gmailAccount = clean((await readTokenBundle(serviceDb, orgId)).account_label, 200).toLowerCase();
+      if (!gmailAccount) return res.status(409).json({ error: 'The connected Gmail account identity could not be verified.' });
       let imported = 0, skipped = 0;
       for (const item of list.threads || []) {
         const threadRes = await fetchImpl(`https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(item.id)}?format=full`, {
@@ -208,7 +210,7 @@ export function registerGmailMailboxRoutes(
           const plainBody = decodePart(message.payload) || clean(message.snippet, 4000);
           const inserted = await serviceDb.from('inbox_messages').insert({
             organization_id: orgId, thread_id: thread.id,
-            direction: from.toLowerCase().includes(clean((await readTokenBundle(serviceDb, orgId)).account_label, 200).toLowerCase()) ? 'outbound' : 'inbound',
+            direction: from.toLowerCase().includes(gmailAccount) ? 'outbound' : 'inbound',
             sender_name: from, body: plainBody || '(Message content unavailable)',
             delivery_status: 'received', provider_message_id: messageId,
           });
@@ -251,7 +253,7 @@ export function registerGmailMailboxRoutes(
       const header = (name: string) => headers.find((h: any) => String(h.name).toLowerCase() === name.toLowerCase())?.value || '';
       const to = clean(header('From'), 250);
       const subject = clean(thread.subject, 500);
-      if (!to || !bundle.account_label) return res.status(422).json({ error: 'Gmail recipient or sender identity could not be verified.' });
+      if (!to || !bundle.account_label || /[\\r\\n]/.test(to) || /[\\r\\n]/.test(bundle.account_label)) return res.status(422).json({ error: 'Gmail recipient or sender identity could not be verified.' });
       const messageId = header('Message-ID');
       const references = [header('References'), messageId].filter(Boolean).join(' ');
       const mime = [
