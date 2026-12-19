@@ -127,6 +127,19 @@ const DspSmartShell: React.FC = () => {
       const dashboardPath = user.isPlatformSuperAdmin
         ? '/admin-dashboard'
         : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
+      const requestedModule = new URLSearchParams(window.location.search).get('module');
+      const allowedModules = new Set([
+        'dashboard', 'clients', 'crm', 'engagement', 'intelligence', 'staff_portal',
+        'marketing', 'content', 'ads', 'inbox', 'programmatic', 'publishers',
+        'inventory', 'supply', 'ai', 'automation', 'students', 'finance',
+        'contracts', 'integrations', 'imports', 'team', 'billing', 'upgrade',
+        'reports', 'settings', 'platform_admin',
+      ]);
+      if (path === '/' && requestedModule && allowedModules.has(requestedModule)) {
+        setPublicView('home');
+        if (sectionAllowed(requestedModule)) setCurrentSection(requestedModule as any);
+        return;
+      }
       if (path === '/') { setPublicView('home'); return; }
       if (loginOrCallbackPath || path === '/platform-admin') {
         const targetPath = currentSection === 'upgrade'
@@ -202,7 +215,7 @@ const DspSmartShell: React.FC = () => {
     );
   }
 
-  if (user && typeof window !== 'undefined' && window.location.pathname === '/') {
+  if (user && typeof window !== 'undefined' && window.location.pathname === '/' && !new URLSearchParams(window.location.search).has('module')) {
     return (
       <PublicHomepage
         onLogin={() => setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard')}
