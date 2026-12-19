@@ -35,7 +35,7 @@ create table if not exists public.email_marketing_topics (
  subject_alternatives text[] not null default '{}',
  preview_text text not null default '',
  primary_cta text not null default '',
- proof_needed text not null default '',
+ proof_needed text[] not null default '{}',
  opening_hook text not null default '',
  body_text text not null default '',
  body_html text not null default '',
