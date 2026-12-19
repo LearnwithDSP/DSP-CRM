@@ -34,6 +34,7 @@ import { registerKnowledgeBaseRoutes } from './server/knowledgeBaseRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
 import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
+import { registerWorkspaceTeamRoutes } from './server/workspaceTeams.ts';
 import { registerAutomationRoutes, type AutomationRoutesOptions } from './server/automationRoutes.ts';
 import { emitWorkflowEvent, processDueWorkflowJobs } from './server/automationEngine.ts';
 import { applyBaselineSecurityHeaders, createRateLimit } from './server/securityMiddleware.ts';
@@ -4896,6 +4897,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   registerStaffPortalRoutes(app, {
+    serviceDb: okrServiceDb,
+    requireAuth: options.okr?.requireAuth ?? requireAuth,
+    assertOrgAccess: options.okr?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  registerWorkspaceTeamRoutes(app, {
     serviceDb: okrServiceDb,
     requireAuth: options.okr?.requireAuth ?? requireAuth,
     assertOrgAccess: options.okr?.assertOrgAccess ?? assertOrgAccess,
