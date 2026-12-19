@@ -6,6 +6,7 @@ import { PageHeader, StatCard, StatusLabel, ModalShell, EmptyState } from '../..
 import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
 import type { OpportunityRecord, PipelineStageName } from '../../types/dspSmart';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
+import { LeadSegmentsPanel } from './LeadSegmentsPanel';
 
 const PIPELINE_STAGES: PipelineStageName[] = [
   'New Lead',
@@ -181,6 +182,8 @@ export const CrmPipelineModule: React.FC = () => {
       <InlineQuotaNotice metric="crm_contacts" featureName="CRM contacts" />
 
       <ProviderConnectionsPanel area="crm" organizationId={activeOrgId} canManage={hasPermission('integrations.write')} showToast={showToast} />
+
+      {activeOrgId !== 'all' && <LeadSegmentsPanel organizationId={activeOrgId} canManage={canWriteCrm} />}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <StatCard
