@@ -262,7 +262,7 @@ export function registerGmailMailboxRoutes(
         ...(messageId ? [`In-Reply-To: ${messageId}`] : []),
         ...(references ? [`References: ${references}`] : []),
         'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', '', body,
-      ].join('\\r\\n');
+      ].join('\r\n');
       const encoded = Buffer.from(mime, 'utf8').toString('base64url');
       const sendRes = await fetchImpl('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
         method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
