@@ -151,7 +151,10 @@ export function registerWorkspaceTeamRoutes(
       if (!MODULES.has(moduleKey)) return res.status(400).json({ error: 'Select a valid application module.' });
       const accessLevel = LEVELS.has(req.body?.accessLevel) ? req.body.accessLevel : 'viewer';
       const rawCaps = Array.isArray(req.body?.capabilities) ? req.body.capabilities : DEFAULT_CAPS[accessLevel];
-      const capabilities = Array.from(new Set(rawCaps.map((cap: unknown) => clean(cap, 40)).filter((cap: string) => CAPS.has(cap))));
+      const allowedForLevel = new Set(DEFAULT_CAPS[accessLevel]);
+      const capabilities = Array.from(new Set(rawCaps
+        .map((cap: unknown) => clean(cap, 40))
+        .filter((cap: string) => CAPS.has(cap) && allowedForLevel.has(cap))));
       if (!capabilities.length) capabilities.push('view');
       const projectId = clean(req.body?.projectId, 64) || null;
       if (projectId) {
