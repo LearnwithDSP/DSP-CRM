@@ -26,6 +26,24 @@ export function registerEmailMarketingPlannerRoutes(app:Express,opts:Options):vo
  const dbOrFail=(res:Response)=>{if(!serviceDb)res.status(503).json({error:'Email strategy service unavailable.'});return serviceDb;};
  const workspace=async(req:any,res:Response,permission:string)=>{const {orgId,error}=resolveTrustedActiveWorkspaceOrgId(req);if(error){res.status(400).json({error});return null;}if(!(await assertOrgAccess(req,res,orgId,permission)))return null;return orgId;};
 
+ app.get('/api/email/strategy/audience',requireAuth,async(req:any,res:Response)=>{
+  const orgId=await workspace(req,res,'marketing.read');if(!orgId)return;
+  const db=dbOrFail(res);if(!db)return;
+  const [{data:rows,error:contactError},{data:suppressions,error:suppressionError}]=await Promise.all([
+   db.from('contacts').select('id,first_name,last_name,email,company,tags').eq('organization_id',orgId).not('email','is',null).limit(5000),
+   db.from('email_suppressions').select('email').eq('organization_id',orgId)
+  ]);
+  if(contactError||suppressionError)return res.status(503).json({error:'Could not load consent-safe email audience.'});
+  const ids=(rows||[]).map((c:any)=>c.id);
+  if(!ids.length)return res.json({contacts:[]});
+  const {data:consents,error:consentError}=await db.from('contact_channel_consents').select('contact_id').eq('organization_id',orgId).eq('channel','email').eq('consent_status','opted_in').is('revoked_at',null).in('contact_id',ids);
+  if(consentError)return res.status(503).json({error:'Email consent records could not be verified.'});
+  const allowed=new Set((consents||[]).map((c:any)=>String(c.contact_id)));
+  const suppressed=new Set((suppressions||[]).map((x:any)=>String(x.email||'').toLowerCase()));
+  const contacts=(rows||[]).filter((c:any)=>allowed.has(String(c.id))&&!suppressed.has(String(c.email||'').toLowerCase())&&/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(c.email||''))).map((c:any)=>({id:c.id,firstName:c.first_name||'',lastName:c.last_name||'',email:c.email,company:c.company||'',tags:c.tags||[]}));
+  return res.setHeader('Cache-Control','no-store').json({contacts});
+ });
+
  app.get('/api/email/strategy-plans',requireAuth,async(req:any,res:Response)=>{
   const orgId=await workspace(req,res,'marketing.read');if(!orgId)return;
   const db=dbOrFail(res);if(!db)return;
