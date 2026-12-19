@@ -5,8 +5,8 @@ create table if not exists public.crm_lead_segments (
  description text not null default '',
  conditions jsonb not null default '[]'::jsonb check (jsonb_typeof(conditions)='array'),
  match_mode text not null default 'all' check (match_mode in ('all','any')),
- created_by uuid references auth.users(id) on delete set null,
- updated_by uuid references auth.users(id) on delete set null,
+ created_by uuid,
+ updated_by uuid,
  created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
  unique(organization_id,name)
 );
