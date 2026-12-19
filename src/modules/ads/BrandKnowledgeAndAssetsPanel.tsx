@@ -136,11 +136,15 @@ export const BrandKnowledgeAndAssetsPanel: React.FC<{
           .map((s) => s.trim())
           .filter(Boolean);
 
+      // Workspace identity is supplied only through the trusted active-workspace header.
+      // The profile returned by GET contains organizationId for display/state, so omit it
+      // from the write payload rather than weakening the server-side tenant boundary.
+      const { organizationId: _organizationId, ...profileFields } = profile;
       const saved = await apiRequest<OrganizationBrandProfile>('/api/paddy/brand-profile', {
         method: 'PUT',
         headers: { 'X-Organization-Id': activeOrgId },
         body: JSON.stringify({
-          ...profile,
+          ...profileFields,
           locationsServiceAreas: splitLines(locationsText),
           usps: splitLines(uspsText),
           competitiveAdvantages: splitLines(advantagesText),
