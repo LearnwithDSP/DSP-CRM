@@ -198,7 +198,16 @@ export function registerGmailMailboxRoutes(
           organization_id: orgId, channel: 'email', external_thread_id: String(raw.id || item.id),
           subject, status: 'open', last_message_at: new Date(Number(rawMessages[rawMessages.length - 1].internalDate || Date.now())).toISOString(),
         }, { onConflict: 'organization_id,channel,external_thread_id' }).select('id').single();
-        if (threadError || !thread) { skipped++; continue; }
+        if (threadError || !thread) {
+          console.error('[gmail-sync] Failed to upsert inbox thread', {
+            organizationId: orgId,
+            providerThreadId: clean(raw.id || item.id, 200),
+            code: threadError?.code || null,
+            message: threadError?.message || 'No thread returned',
+          });
+          skipped++;
+          continue;
+        }
 
         for (const message of rawMessages) {
           const messageId = clean(message.id, 200);
