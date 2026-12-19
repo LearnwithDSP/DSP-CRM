@@ -46,7 +46,7 @@ export function registerEmailCampaignPlanRoutes(app:Express,opts:{serviceDb:Supa
       const recurrenceEnabled=req.body?.recurrenceEnabled===true;
       const days=Array.isArray(req.body?.recurrenceDays)?[...new Set(req.body.recurrenceDays.map(Number).filter((n:number)=>Number.isInteger(n)&&n>=1&&n<=7))]:[];
       const times=Array.isArray(req.body?.deliveryTimes)?[...new Set(req.body.deliveryTimes.map((v:unknown)=>text(v,8)).filter((v:string)=>/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(v)))]:[];
-      const contactIds=Array.isArray(req.body?.contactIds)?[...new Set(req.body.contactIds.filter((v:unknown)=>typeof v==='string'&&UUID.test(v)))].slice(0,10000):[];
+      const contactIds:string[]=Array.isArray(req.body?.contactIds)?[...new Set<string>(req.body.contactIds.filter((v:unknown):v is string=>typeof v==='string'&&UUID.test(v)))].slice(0,10000):[];
       const sendNow=req.body?.sendNow===true;
       const scheduledAt=req.body?.scheduledAt?new Date(req.body.scheduledAt):null;
       if(!name||!subject||!html)return res.status(400).json({error:'Campaign name, subject and email body are required.'});
