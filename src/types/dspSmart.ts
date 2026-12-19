@@ -229,6 +229,7 @@ export interface ContentPost {
   status: ContentPostStatus;
   creativeSource?: ContentCreativeSource;
   mediaAssetId?: string | null;
+  mediaAssetIds?: string[];
   mediaUrls?: string[];
   mediaMimeType?: string | null;
   mediaKind?: 'image' | 'video' | null;
