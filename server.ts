@@ -4844,7 +4844,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     requireAuth,
     assertOrgAccess,
   });
-  registerManualLeadSegmentRoutes(app, { serviceDb, requireAuth, assertOrgAccess });
+  registerManualLeadSegmentRoutes(app, { serviceDb: metaServiceDb, requireAuth, assertOrgAccess });
 
   const metaReportingServiceDb =
     options.metaReporting?.serviceDb !== undefined
