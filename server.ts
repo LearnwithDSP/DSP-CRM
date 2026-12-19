@@ -32,6 +32,7 @@ import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts'
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
 import { registerAutomationRoutes, type AutomationRoutesOptions } from './server/automationRoutes.ts';
 import { emitWorkflowEvent, processDueWorkflowJobs } from './server/automationEngine.ts';
+import { applyBaselineSecurityHeaders, createRateLimit } from './server/securityMiddleware.ts';
 import {
   resolveOpenAiImageModelsConfig,
   resolveOrchestratorTextModelConfig,
@@ -518,6 +519,26 @@ async function requirePlatformAdmin(req: AuthedRequest, res: Response, next: Nex
       error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
     });
   }
+  // MFA enforcement is explicitly staged until the administrator enrollment UI is enabled.
+  // When enabled, verify AAL2 against Supabase Auth using the presented JWT; never trust client claims.
+  if (process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' && supabaseServer) {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) return res.status(401).json({ error: 'Authentication required.' });
+    try {
+      const { data: assurance, error: assuranceError } = await supabaseServer.auth.mfa.getAuthenticatorAssuranceLevel(token);
+      if (assuranceError || assurance?.currentLevel !== 'aal2') {
+        return res.status(403).json({
+          code: 'PLATFORM_ADMIN_MFA_REQUIRED',
+          error: 'Multi-factor authentication is required for platform administrator controls.',
+          currentLevel: assurance?.currentLevel || 'aal1',
+          nextLevel: assurance?.nextLevel || null,
+        });
+      }
+    } catch {
+      return res.status(503).json({ error: 'Unable to verify administrator MFA assurance.' });
+    }
+  }
   try {
     const db = req.dbClient;
     if (db) {
@@ -583,6 +604,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   const allowedOrigins = buildAllowedOrigins();
 
   app.set('trust proxy', 1);
+  app.use(applyBaselineSecurityHeaders);
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -678,13 +700,15 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     });
   });
 
-  app.post('/api/auth/claim-admin', (_req, res) => {
+  const authAttemptLimiter = createRateLimit({ windowMs: 15 * 60 * 1000, max: 12, message: 'Too many authentication attempts. Please wait 15 minutes before trying again.' });
+
+  app.post('/api/auth/claim-admin', authAttemptLimiter, (_req, res) => {
     return res.status(410).json({
       error: 'Authentication is managed through Supabase Auth. Sign in with your verified administrator credentials.',
     });
   });
 
-  app.post('/api/auth/login', (_req, res) => {
+  app.post('/api/auth/login', authAttemptLimiter, (_req, res) => {
     return res.status(410).json({
       error: 'Direct local login is disabled when Supabase Auth is active. Sign in via Supabase Auth.',
     });
@@ -693,6 +717,27 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // ---------------------------------------------------------------------------
   // AUTHENTICATED SESSION BOOTSTRAP
   // ---------------------------------------------------------------------------
+  app.get('/api/auth/mfa/assurance', requireAuth, async (req: AuthedRequest, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token || !supabaseServer) {
+      return res.status(503).json({ configured: false, requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' });
+    }
+    try {
+      const { data, error } = await supabaseServer.auth.mfa.getAuthenticatorAssuranceLevel(token);
+      if (error) return res.status(503).json({ error: 'Unable to read MFA assurance.' });
+      return res.json({
+        configured: true,
+        currentLevel: data.currentLevel || 'aal1',
+        nextLevel: data.nextLevel || null,
+        requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true',
+        isPlatformAdmin: Boolean(req.isPlatformAdmin),
+      });
+    } catch {
+      return res.status(503).json({ error: 'Unable to read MFA assurance.' });
+    }
+  });
+
   app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const user = req.user!;
