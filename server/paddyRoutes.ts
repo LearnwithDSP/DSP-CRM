@@ -129,7 +129,7 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
-      if (!(await assertOrgAccess(req, res, orgId, ['ads.write', 'org.manage']))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['ads.write', 'content.write', 'org.manage']))) return;
 
       const actor = req.user as UserProfile;
       const saved = await upsertBrandProfileDb(db, orgId, req.body || {}, actor);
