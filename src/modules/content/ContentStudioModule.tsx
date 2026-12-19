@@ -24,7 +24,9 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { apiRequest } from '../../services/apiClient';
+import { apiRequest, getApiToken } from '../../services/apiClient';
+import { supabase } from '../../lib/supabase';
+import * as tus from 'tus-js-client';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
 import { ContentMediaPreview } from './ContentMediaPreview';
@@ -276,6 +278,7 @@ export const ContentStudioModule: React.FC = () => {
   const [creativeChoice, setCreativeChoice] = useState<CreativeChoice>('none');
   const [saveUploadToLibrary, setSaveUploadToLibrary] = useState(true);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [generatingAiCreative, setGeneratingAiCreative] = useState(false);
   const [aiCreativePrompt, setAiCreativePrompt] = useState('');
   const [carouselSlideCount, setCarouselSlideCount] = useState(3);
@@ -575,9 +578,9 @@ export const ContentStudioModule: React.FC = () => {
     }
     for (const file of files) {
       const isVideo = file.type.startsWith('video/');
-      const maxBytes = isVideo ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+      const maxBytes = isVideo ? 500 * 1024 * 1024 : 10 * 1024 * 1024;
       if (file.size > maxBytes) {
-        setModalError(isVideo ? 'Video exceeds 25 MB limit.' : `${file.name} exceeds the 10 MB image limit.`);
+        setModalError(isVideo ? 'Video exceeds 500 MB limit.' : `${file.name} exceeds the 10 MB image limit.`);
         return;
       }
     }
@@ -588,25 +591,53 @@ export const ContentStudioModule: React.FC = () => {
       if (!targetPostId) return;
       const uploaded: BrandCreativeAsset[] = [];
       for (const file of files) {
-        const dataBase64 = await readFileAsDataUrl(file);
-        const res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
-          '/api/content/media/upload',
-          {
-            method: 'POST',
-            headers: { 'X-Organization-Id': effectiveOrgId },
-            body: JSON.stringify({
-              postId: targetPostId,
-              title: file.name,
-              fileName: file.name,
-              mimeType: file.type,
-              dataBase64,
-              saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary,
-            }),
-          }
-        );
+        let res: { asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] };
+        if (file.type.startsWith('video/')) {
+          if (!supabase) throw new Error('Supabase Storage is not configured for direct video uploads.');
+          const token = getApiToken();
+          if (!token) throw new Error('Your session has expired. Sign in again and retry the upload.');
+          const init = await apiRequest<{ uploadId: string; storagePath: string; bucket: string; supabaseUrl: string }>(
+            '/api/content/media/upload/init',
+            { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
+              body: JSON.stringify({ postId: targetPostId, fileName: file.name, mimeType: file.type, fileSizeBytes: file.size,
+                title: file.name, saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary }) }
+          );
+          const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+          if (!anonKey) throw new Error('Supabase public key is missing from this environment.');
+          await new Promise<void>((resolve, reject) => {
+            const upload = new tus.Upload(file, {
+              endpoint: `${init.supabaseUrl}/storage/v1/upload/resumable`,
+              retryDelays: [0, 3000, 5000, 10000, 20000],
+              chunkSize: 6 * 1024 * 1024,
+              headers: { authorization: `Bearer ${token}`, apikey: anonKey },
+              metadata: { bucketName: init.bucket, objectName: init.storagePath, contentType: file.type, cacheControl: '3600' },
+              onError: (error) => reject(new Error(`Video upload failed: ${error.message}`)),
+              onProgress: (bytesUploaded, bytesTotal) => setUploadProgress(Math.round((bytesUploaded / bytesTotal) * 100)),
+              onSuccess: () => resolve(),
+            });
+            upload.findPreviousUploads().then((previous) => {
+              if (previous.length) upload.resumeFromPreviousUpload(previous[0]);
+              upload.start();
+            }).catch(reject);
+          });
+          res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
+            '/api/content/media/upload/finalize',
+            { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
+              body: JSON.stringify({ uploadId: init.uploadId }) }
+          );
+        } else {
+          const dataBase64 = await readFileAsDataUrl(file);
+          res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
+            '/api/content/media/upload',
+            { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
+              body: JSON.stringify({ postId: targetPostId, title: file.name, fileName: file.name, mimeType: file.type,
+                dataBase64, saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary }) }
+          );
+        }
         uploaded.push(res.asset);
         setLibraryAssets((prev) => [res.asset, ...prev.filter((a) => a.id !== res.asset.id)]);
       }
+      setUploadProgress(0);
       if (editFormat === 'carousel') {
         const nextIds = [...editMediaAssetIds, ...uploaded.map((asset) => asset.id)].filter((id, index, all) => all.indexOf(id) === index);
         setEditMediaAssetIds(nextIds);
@@ -2307,7 +2338,8 @@ export const ContentStudioModule: React.FC = () => {
                     </label>
                     {uploadingMedia && (
                       <div className="text-[11px] text-[#16834b] font-semibold">
-                        Uploading & validating media file…
+                        Uploading media… {uploadProgress}%
+                        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e7eee9]"><div className="h-full rounded-full bg-[#16834b] transition-all" style={{ width: `${uploadProgress}%` }} /></div>
                       </div>
                     )}
                   </div>

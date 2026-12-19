@@ -2062,6 +2062,136 @@ STRICT RULES:
     }
   });
 
+  app.post('/api/content/media/upload/init', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const db = getDb(req, serviceDb);
+      if (!db) return res.status(503).json({ error: 'Database not configured.' });
+      const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
+      if (error) return res.status(400).json({ error });
+      if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      const { postId, fileName, mimeType, fileSizeBytes, saveToLibrary } = req.body || {};
+      const size = Number(fileSizeBytes);
+      const allowedTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm']);
+      if (!Number.isSafeInteger(size) || size < 1 || size > 500 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Video must be no larger than 500 MB.' });
+      }
+      if (!allowedTypes.has(String(mimeType || '').toLowerCase())) {
+        return res.status(415).json({ error: 'Unsupported video format. Use MP4, MOV or WebM.' });
+      }
+      if (postId && !UUID_REGEX.test(String(postId))) return res.status(400).json({ error: 'Invalid post ID.' });
+      if (postId) {
+        const { data: post } = await db.from('content_posts').select('id')
+          .eq('id', String(postId)).eq('organization_id', orgId).maybeSingle();
+        if (!post) return res.status(404).json({ error: 'Content post not found in active workspace.' });
+      }
+      const sizeMb = Math.max(0.01, size / (1024 * 1024));
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', sizeMb);
+      if (!gate.allowed) return res.status(gate.statusCode).json({
+        error: gate.reason, upgradeRequired: true, quota: gate.upgradePrompt,
+      });
+      const uploadId = crypto.randomUUID();
+      const safeName = String(fileName || 'video').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-120) || 'video';
+      const storagePath = `${orgId}/video/${uploadId}_${safeName}`;
+      const actor = req.user as UserProfile;
+      const { error: insertErr } = await db.from('content_media_upload_sessions').insert({
+        id: uploadId, organization_id: orgId, post_id: postId || null,
+        created_by: actor.id, file_name: safeName, mime_type: String(mimeType).toLowerCase(),
+        expected_size_bytes: size, storage_bucket: PADDY_ASSET_BUCKET, storage_path: storagePath,
+        save_to_library: saveToLibrary !== false, status: 'uploading',
+      });
+      if (insertErr) throw new Error(insertErr.message || 'Unable to create upload session.');
+      const supabaseUrl = String(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
+      if (!supabaseUrl) throw new Error('Supabase URL is not configured on the server.');
+      return res.status(201).json({ uploadId, storagePath, bucket: PADDY_ASSET_BUCKET, supabaseUrl });
+    } catch (err: any) {
+      return handleError(res, err, 'Unable to initialise resumable video upload.');
+    }
+  });
+
+  app.post('/api/content/media/upload/finalize', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const db = getDb(req, serviceDb);
+      if (!db) return res.status(503).json({ error: 'Database not configured.' });
+      const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
+      if (error) return res.status(400).json({ error });
+      if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      const uploadId = String(req.body?.uploadId || '');
+      if (!UUID_REGEX.test(uploadId)) return res.status(400).json({ error: 'Invalid upload session.' });
+      const { data: session, error: sessionErr } = await db.from('content_media_upload_sessions')
+        .select('*').eq('id', uploadId).eq('organization_id', orgId).eq('status', 'uploading').maybeSingle();
+      if (sessionErr || !session) return res.status(404).json({ error: 'Upload session not found or already finalised.' });
+      if (new Date(session.expires_at).getTime() < Date.now()) return res.status(410).json({ error: 'Upload session expired. Please upload again.' });
+      const folder = String(session.storage_path).split('/').slice(0, -1).join('/');
+      const objectName = String(session.storage_path).split('/').pop();
+      const { data: objects, error: listErr } = await db.storage.from(session.storage_bucket).list(folder, { search: objectName });
+      if (listErr) throw new Error(listErr.message || 'Unable to verify uploaded video.');
+      const storedObject = (objects || []).find((item: any) => item.name === objectName);
+      if (!storedObject) return res.status(409).json({ error: 'Video upload is not complete yet. Resume the upload and try again.' });
+      const actualSize = Number(storedObject.metadata?.size || storedObject.metadata?.contentLength || 0);
+      if (!actualSize || actualSize !== Number(session.expected_size_bytes)) {
+        return res.status(409).json({ error: 'Uploaded file size does not match the upload request. Please retry.' });
+      }
+      const actor = req.user as UserProfile;
+      const assetId = crypto.randomUUID();
+      const extension = String(session.file_name).split('.').pop()?.toLowerCase() || 'mp4';
+      const storedName = `${assetId}_${String(session.file_name).replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-120)}`;
+      const assetPath = `${orgId}/video/${storedName}`;
+      if (assetPath !== session.storage_path) {
+        const { error: moveErr } = await db.storage.from(session.storage_bucket).move(session.storage_path, assetPath);
+        if (moveErr) throw new Error(moveErr.message || 'Unable to finalise uploaded video object.');
+      }
+      const sizeMb = Math.max(0.1, Number((actualSize / (1024 * 1024)).toFixed(2)));
+      const row = {
+        id: assetId, organization_id: orgId, asset_role: 'video',
+        category: session.save_to_library ? 'content_library' : 'content_post_upload',
+        tags: ['content_studio'], title: String(session.file_name).slice(0, 180),
+        file_name: storedName, mime_type: session.mime_type, file_size_bytes: actualSize,
+        storage_bucket: session.storage_bucket, storage_path: assetPath,
+        binary_data_base64: null, approval_status: 'approved', created_by: actor.id,
+      };
+      const { data: assetRow, error: assetErr } = await db.from('brand_creative_assets').insert(row).select('*').single();
+      if (assetErr || !assetRow) throw new Error(assetErr?.message || 'Unable to save media metadata.');
+      let updatedPost: ContentPost | null = null;
+      let platformWarnings: string[] = [];
+      if (session.post_id) {
+        const { data: post } = await db.from('content_posts').select('*')
+          .eq('id', session.post_id).eq('organization_id', orgId).maybeSingle();
+        if (post) {
+          const previousAssetId = post.media_asset_id || null;
+          const fileUrl = `/api/content/media/${assetId}/file`;
+          const { data: patched, error: patchErr } = await db.from('content_posts').update({
+            creative_source: 'uploaded', media_asset_id: assetId, media_urls: [fileUrl],
+            media_mime_type: session.mime_type, media_kind: 'video',
+            media_file_name: session.file_name, updated_at: new Date().toISOString(),
+          }).eq('id', post.id).eq('organization_id', orgId).select('*').single();
+          if (patchErr || !patched) throw new Error(patchErr?.message || 'Video saved but could not attach to post.');
+          await cleanupOrphanContentMediaAsset(db, orgId, previousAssetId, assetId, actor);
+          platformWarnings = validateMediaForPlatform({ platform: post.platform, format: post.format, mimeType: session.mime_type, aspectRatio: null });
+          const { data: orgRow } = await db.from('organizations').select('name').eq('id', orgId).maybeSingle();
+          updatedPost = mapContentPostRow(patched, orgRow?.name || 'Workspace');
+        }
+      }
+      await incrementUsageCounterLive(db, orgId, { storageMb: sizeMb });
+      await db.from('content_media_upload_sessions').update({ status: 'finalized', finalized_asset_id: assetId }).eq('id', uploadId);
+      const asset = {
+        id: assetRow.id, organizationId: orgId, campaignBlueprintId: null, creativeId: null,
+        assetRole: 'video', category: assetRow.category, tags: assetRow.tags || [],
+        title: assetRow.title, fileName: session.file_name, mimeType: session.mime_type,
+        fileSizeBytes: actualSize, width: null, height: null, aspectRatio: null,
+        storagePath: assetPath, fileUrl: `/api/content/media/${assetId}/file`,
+        generationPrompt: null, creativeSpec: null, referenceAssetIds: [],
+        generationProvider: null, generationModel: null, parentAssetId: null,
+        versionNumber: 1, approvalStatus: 'approved', reviewNotes: null, approvedBy: null,
+        approvedAt: null, createdBy: actor.id, createdAt: assetRow.created_at, updatedAt: assetRow.updated_at,
+      };
+      return res.status(201).json({ asset, post: updatedPost, platformWarnings });
+    } catch (err: any) {
+      return handleError(res, err, 'Unable to finalise video upload.');
+    }
+  });
+
   app.post('/api/content/media/upload', requireAuth, async (req: any, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
