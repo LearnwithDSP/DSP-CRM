@@ -165,7 +165,7 @@ export const PlatformAdminBillingTab: React.FC<BillingTabProps> = ({
           defaultTrialDays: Number(trialDays || 14),
           defaultTrialPlanKey: defaultPlanKey,
           trialEndingSoonThresholdDays: Number(endingSoonDays || 3),
-          defaultGracePeriodDays: Number(graceDays || 3),
+          defaultGracePeriodDays: Number(graceDays || 2),
           defaultExpirationBehavior: expirationBehavior,
           trialDefaultLimits: {
             aiRequests: Number(aiRequestsLimit || 150),

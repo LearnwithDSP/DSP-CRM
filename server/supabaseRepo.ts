@@ -165,7 +165,7 @@ function mapPlanRow(row: any): SubscriptionPlan {
     trialEnabled: Boolean(row.trial_enabled),
     isTrialDefaultEligible: Boolean(row.is_trial_default_eligible),
     trialDaysDefault: Number(row.trial_days_default ?? 14),
-    gracePeriodDays: Number(row.grace_period_days ?? 3),
+    gracePeriodDays: Number(row.grace_period_days ?? 2),
     expirationBehavior: (row.expiration_behavior || 'read_only') as ExpirationBehavior,
     isPublic: row.is_public !== false,
     isActive: row.is_active !== false,
@@ -266,7 +266,7 @@ export async function fetchPlatformSettingsDb(supabase: SupabaseClient): Promise
     defaultTrialDays: Number(data.default_trial_days ?? 14),
     defaultTrialPlanKey: data.default_trial_plan_key || 'growth',
     trialEndingSoonThresholdDays: Number(data.trial_ending_soon_threshold_days ?? 3),
-    defaultGracePeriodDays: Number(data.default_grace_period_days ?? 3),
+    defaultGracePeriodDays: Number(data.default_grace_period_days ?? 2),
     defaultExpirationBehavior: (data.default_expiration_behavior || 'read_only') as ExpirationBehavior,
     warningThresholds: Array.isArray(data.warning_thresholds) ? data.warning_thresholds : [50, 80, 100],
     trialDefaultLimits: {
@@ -709,7 +709,7 @@ export async function ensureClientWorkspaceOnSignupDb(
   if (trialPlan && trialPlan.trial_enabled && settings.defaultTrialDays > 0) {
     const now = new Date();
     const days = Number(trialPlan.trial_days_default || settings.defaultTrialDays || 14);
-    const graceDays = Number(trialPlan.grace_period_days ?? settings.defaultGracePeriodDays ?? 3);
+    const graceDays = Number(trialPlan.grace_period_days ?? settings.defaultGracePeriodDays ?? 2);
     const trialEnds = new Date(now.getTime() + days * 86400000);
     const graceEnds = new Date(trialEnds.getTime() + graceDays * 86400000);
 
