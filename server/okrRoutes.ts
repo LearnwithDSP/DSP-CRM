@@ -885,7 +885,13 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       ]);
 
       if (canViewOrgWide) {
-        await reconcileLinkedOrgStaffProfiles(db, orgId);
+        const reconciliation = await reconcileLinkedOrgStaffProfiles(db, orgId);
+        if (reconciliation.error) {
+          return res.status(503).json({
+            error: reconciliation.error.message || 'Unable to reconcile workspace staff records.',
+            ...(isMissingTableError(reconciliation.error) ? { migrationRequired: true } : {}),
+          });
+        }
       }
 
       const { data: myStaffRow, error: myStaffErr } = await db
@@ -895,20 +901,20 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         .eq('auth_user_id', req.user.id)
         .maybeSingle();
 
-      if (myStaffErr && isMissingTableError(myStaffErr)) {
+      if (myStaffErr) {
         return res.status(503).json({
-          error: 'OKR and staff performance database tables require migration.',
-          migrationRequired: true,
+          error: myStaffErr.message || 'Unable to load your workspace staff profile.',
+          ...(isMissingTableError(myStaffErr) ? { migrationRequired: true } : {}),
         });
       }
 
-      if (myStaffRow?.employment_status === 'deactivated' && !canViewOrgWide) {
+      if (['deactivated', 'suspended'].includes(String(myStaffRow?.employment_status || '')) && !canViewOrgWide) {
         return res
           .status(403)
           .json({ error: 'Your staff access for this workspace has been deactivated.' });
       }
       const activeMyStaffRow =
-        myStaffRow && myStaffRow.employment_status !== 'deactivated' ? myStaffRow : null;
+        myStaffRow && !['deactivated', 'suspended'].includes(String(myStaffRow.employment_status || '')) ? myStaffRow : null;
 
       const [goalsRes, objRes, krRes, kpiRes, delivRes, staffRes, notifRes] = await Promise.all([
         db.from('business_goals').select('*, business_goal_actions(*)').eq('organization_id', orgId),
