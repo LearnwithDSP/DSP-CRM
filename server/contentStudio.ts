@@ -1810,15 +1810,23 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'approvals.review', 'org.manage']))) return;
-      const batchApproveCap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'approve');
-      if (batchApproveCap.enforced && !batchApproveCap.allowed) {
-        return res.status(403).json({ error: 'Only managers or approvers can batch-approve content posts.' });
-      }
-
       const rawIds = Array.isArray(req.body?.postIds) ? req.body.postIds : [];
       const postIds = rawIds.filter((id: any) => typeof id === 'string' && UUID_REGEX.test(id));
       if (postIds.length === 0) {
         return res.status(400).json({ error: 'Select at least one post to approve.' });
+      }
+
+      const { data: candidatePosts, error: candidateError } = await db.from('content_posts')
+        .select('id, project_id').eq('organization_id', orgId).in('id', postIds)
+        .in('status', ['draft', 'awaiting_approval']);
+      if (candidateError) return res.status(400).json({ error: candidateError.message });
+      const permittedIds: string[] = [];
+      for (const post of candidatePosts || []) {
+        const cap = await userHasStaffModuleCapability(db, orgId, req.user.id, 'content', 'approve', post.project_id || null);
+        if (!cap.enforced || cap.allowed) permittedIds.push(post.id);
+      }
+      if (permittedIds.length !== postIds.length) {
+        return res.status(403).json({ error: 'You do not have approval access to every selected project. No posts were changed.' });
       }
 
       const actor = req.user as UserProfile;
@@ -1832,7 +1840,7 @@ STRICT RULES:
           updated_at: now,
         })
         .eq('organization_id', orgId)
-        .in('id', postIds)
+        .in('id', permittedIds)
         .in('status', ['draft', 'awaiting_approval'])
         .select('*');
 
