@@ -29,3 +29,11 @@ This document records the first additive application-layer security controls. It
 - Configure Supabase Auth password policy, rate limits, CAPTCHA and MFA policy.
 - Validate admin and workspace-role changes with negative authorization tests.
 - Keep this branch isolated until reviewed and merged. No deployment or production database migration is part of this change.
+
+## Staged platform-administrator MFA enforcement
+
+- Added an authenticated `/api/auth/mfa/assurance` endpoint that asks Supabase Auth to evaluate the presented JWT and returns the current/next assurance level. It does not expose factor secrets.
+- Added an AAL2 check to the server-side platform administrator middleware. It is activated only when `DSP_REQUIRE_PLATFORM_ADMIN_MFA=true` is set in the server environment.
+- The flag is intentionally not enabled by this branch. The current login UI does not yet provide a complete TOTP enrollment/challenge/verification experience. Enabling the flag before administrator enrollment is completed could lock administrators out of platform controls.
+- Before enabling: implement and test administrator TOTP enrollment, challenge and verify UI; ensure recovery procedures; enroll and verify all platform administrators; then set the flag and confirm privileged API requests with aal1 are denied and aal2 are allowed.
+- The server checks AAL2 through Supabase Auth's MFA assurance API using the bearer JWT. It does not trust frontend state or user-editable metadata.
