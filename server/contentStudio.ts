@@ -1605,6 +1605,13 @@ STRICT RULES:
 
       const mediaAssetIds: string[] = Array.isArray(body.mediaAssetIds) ? body.mediaAssetIds.map(String) : [];
       if (format === 'carousel' && mediaAssetIds.length > 0 && (mediaAssetIds.length < 2 || mediaAssetIds.length > 10 || mediaAssetIds.some((id) => !UUID_REGEX.test(id)))) return res.status(400).json({ error: 'A carousel must contain 2–10 valid slide asset IDs in the intended order.' });
+      if (format === 'carousel' && mediaAssetIds.length > 0) {
+        const { data: slides, error: slidesError } = await db.from('brand_creative_assets')
+          .select('id, mime_type, file_name').eq('organization_id', orgId).in('id', mediaAssetIds);
+        if (slidesError || !Array.isArray(slides) || slides.length !== mediaAssetIds.length || slides.some((asset: any) => !String(asset.mime_type || '').startsWith('image/'))) {
+          return res.status(400).json({ error: 'One or more selected carousel images are unavailable in this workspace.' });
+        }
+      }
       let mediaAssetId: string | null = null;
       let mediaMimeType: string | null = null;
       let mediaKind: 'image' | 'video' | null = null;
@@ -1612,7 +1619,20 @@ STRICT RULES:
       let creativeSource: ContentCreativeSource = 'none';
       let mediaUrls: string[] = [];
 
-      if (typeof body.mediaAssetId === 'string' && UUID_REGEX.test(body.mediaAssetId)) {
+      if (format === 'carousel' && mediaAssetIds.length > 0) {
+        const { data: firstAsset } = await db.from('brand_creative_assets')
+          .select('id, mime_type, file_name').eq('id', mediaAssetIds[0]).eq('organization_id', orgId).maybeSingle();
+        if (firstAsset) {
+          mediaAssetId = firstAsset.id;
+          mediaMimeType = firstAsset.mime_type;
+          mediaKind = 'image';
+          mediaFileName = firstAsset.file_name;
+          creativeSource = 'library';
+          mediaUrls = mediaAssetIds.map((id) => `/api/content/media/${id}/file`);
+        }
+      }
+
+      if (typeof body.mediaAssetId === 'string' && UUID_REGEX.test(body.mediaAssetId) && format !== 'carousel') {
         const { data: asset } = await db
           .from('brand_creative_assets')
           .select('id, mime_type, file_name')
@@ -1786,8 +1806,19 @@ STRICT RULES:
         if (!Array.isArray(body.mediaAssetIds) || body.mediaAssetIds.length < 2 || body.mediaAssetIds.length > 10 || body.mediaAssetIds.some((id: any) => typeof id !== 'string' || !UUID_REGEX.test(id))) return res.status(400).json({ error: 'A carousel must contain 2–10 valid slide asset IDs in order.' });
         const { data: slideAssets, error: slideError } = await db.from('brand_creative_assets').select('id, mime_type').eq('organization_id', orgId).in('id', body.mediaAssetIds);
         if (slideError || !Array.isArray(slideAssets) || slideAssets.length !== body.mediaAssetIds.length || slideAssets.some((asset: any) => !String(asset.mime_type || '').startsWith('image/'))) return res.status(400).json({ error: 'Every carousel slide must be an existing image in this workspace.' });
+        const { data: firstSlide } = await db.from('brand_creative_assets')
+          .select('id, mime_type, file_name')
+          .eq('id', body.mediaAssetIds[0])
+          .eq('organization_id', orgId)
+          .maybeSingle();
+        if (!firstSlide) return res.status(404).json({ error: 'First carousel slide is unavailable in this workspace.' });
         patch.media_asset_ids = body.mediaAssetIds;
+        patch.media_asset_id = firstSlide.id;
         patch.media_urls = body.mediaAssetIds.map((id: string) => `/api/content/media/${id}/file`);
+        patch.media_mime_type = firstSlide.mime_type;
+        patch.media_kind = 'image';
+        patch.media_file_name = firstSlide.file_name;
+        patch.creative_source = 'library';
       }
 
       let previousMediaToCleanup: string | null = null;
