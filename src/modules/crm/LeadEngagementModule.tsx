@@ -141,16 +141,16 @@ export const LeadEngagementModule: React.FC = () => {
 
   return <div>
     <PageHeader eyebrow="CRM · Relationship building" title="Lead engagement"
-      subtitle={`Create thoughtful email and WhatsApp follow-ups for ${activeOrganization?.name || 'this project'}.`}
+      subtitle={`Plan, personalise and review follow-ups for ${activeOrganization?.name || 'this project'}.`}
       actions={<div className="flex items-center gap-2 text-xs text-[#718078]">Approval required <HelpTip title="Human approval">Paddy AI can help prepare communication. A team member must review and approve every campaign before any sending workflow can begin.</HelpTip></div>} />
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
-      <StatCard label="Segment audience" value={audience.length} detail="Contacts in the selected audience" icon={<Users className="w-4 h-4"/>}/>
-      <StatCard label="Preliminary matches" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with a valid email' : 'WhatsApp-specific opt-in is not yet recorded'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4"/>}/>
+      <StatCard label="Contacts selected" value={audience.length} detail="Contacts in the selected audience" icon={<Users className="w-4 h-4"/>}/>
+      <StatCard label="Eligible contacts" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with a valid email' : 'WhatsApp-specific opt-in is not yet recorded'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4"/>}/>
       <StatCard label="Excluded" value={missing} detail={channel === 'whatsapp' ? 'Excluded until explicit WhatsApp opt-in is recorded' : 'Missing email or no recorded opt-in'} icon={<ShieldCheck className="w-4 h-4"/>}/>
     </div>
 
     <section className="bg-white border border-[#e6ece8] rounded-xl p-5 mb-4">
-      <div className="flex items-center gap-2 mb-2"><h2 className="font-bold text-sm text-[#15221b]">Channel consent register</h2><HelpTip title="Channel consent">Record explicit permission separately for email and WhatsApp. A general CRM opt-in is not enough to qualify someone for a channel campaign. Keep evidence in your source records; this register stores the source and optional evidence reference.</HelpTip></div>
+      <div className="flex items-center gap-2 mb-2"><h2 className="font-bold text-sm text-[#15221b]">Audience permissions</h2><HelpTip title="Channel consent">Record explicit permission separately for email and WhatsApp. A general CRM opt-in is not enough to qualify someone for a channel campaign. Keep evidence in your source records; this register stores the source and optional evidence reference.</HelpTip></div>
       <p className="text-[11px] text-[#718078] mb-3">Showing contacts in the selected segment. Consent is tracked independently for {channel === 'email' ? 'email' : 'WhatsApp'}.</p>
       {consentLoading ? <p className="text-xs text-[#718078] py-3">Loading consent records…</p> : audience.length === 0 ? <p className="text-xs text-[#718078] py-3">No contacts in this segment.</p> :
         <div className="max-h-72 overflow-y-auto divide-y divide-[#eef2ef]">{audience.map((contact) => {
@@ -164,7 +164,7 @@ export const LeadEngagementModule: React.FC = () => {
     </section>
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,.9fr)] gap-4">
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
-        <div className="flex items-center gap-2 mb-4"><h2 className="font-bold text-sm text-[#15221b]">Build a message</h2><HelpTip title="Message brief">Choose who you want to reach, select a channel and tell Paddy AI what the communication should achieve.</HelpTip></div>
+        <div className="flex items-center gap-2 mb-4"><h2 className="font-bold text-sm text-[#15221b]">1. Choose your audience and message</h2><HelpTip title="Message brief">Choose who you want to reach, select a channel and tell Paddy AI what the communication should achieve.</HelpTip></div>
         <label className="block text-xs font-semibold text-[#52635a] mb-1.5">Audience segment</label>
         <select value={segment} onChange={e=>setSegment(e.target.value)} className="w-full border border-[#dfe7e1] rounded-lg p-2.5 text-sm mb-4 bg-white">
           <option value="all">All contacts</option>{segments.map(tag=><option key={tag} value={tag}>{tag}</option>)}
@@ -179,17 +179,17 @@ export const LeadEngagementModule: React.FC = () => {
         <label className="block text-xs font-semibold text-[#52635a] mb-1.5">Writing style</label>
         <select value={tone} onChange={e=>setTone(e.target.value)} className="w-full border border-[#dfe7e1] rounded-lg p-2.5 text-sm mb-4 bg-white"><option>Helpful and professional</option><option>Warm and conversational</option><option>Direct and concise</option><option>Educational and reassuring</option></select>
         <button onClick={prepareDraft} disabled={draftingAi} className="w-full rounded-lg bg-[#16834b] hover:bg-[#116d3e] disabled:opacity-50 text-white py-2.5 text-sm font-bold flex items-center justify-center gap-2"><Sparkles className="w-4 h-4"/> {draftingAi ? "Paddy AI is drafting…" : "Draft with Paddy AI"}</button>
-        <p className="text-[11px] text-[#829087] mt-2">This first pass creates an editable draft. AI-assisted generation will be connected through Paddy AI in the next step.</p>
+        <p className="text-[11px] text-[#829087] mt-2">Paddy AI prepares an editable draft. Review it carefully before submitting it for approval.</p>
       </section>
       <section className="bg-white border border-[#e6ece8] rounded-xl p-5">
-        <div className="flex items-center gap-2 mb-3"><h2 className="font-bold text-sm text-[#15221b]">Review & approval</h2><HelpTip title="Approval gate">Review the message and preliminary audience estimate before approval. Dispatch must re-check channel-specific consent, suppression lists and provider limits.</HelpTip></div>
+        <div className="flex items-center gap-2 mb-3"><h2 className="font-bold text-sm text-[#15221b]">2. Review your message</h2><HelpTip title="Approval gate">Review the message and preliminary audience estimate before approval. Dispatch must re-check channel-specific consent, suppression lists and provider limits.</HelpTip></div>
         <div className="flex items-center justify-between mb-3"><span className="text-xs text-[#718078]">Estimated recipients</span><strong className="text-sm tabular-nums">{eligible.length}</strong></div>
         <div className="flex items-center justify-between mb-4"><span className="text-xs text-[#718078]">Writing style</span><span className="text-xs font-semibold text-[#52635a]">{tone}</span></div>
         <textarea value={draft} onChange={e=>{setDraft(e.target.value);setSavedForApproval(false)}} rows={12} placeholder="Your message draft will appear here. Review and edit it before approval." className="w-full border border-[#dfe7e1] rounded-lg p-3 text-sm resize-y"/>
         {error && <p role="alert" className="text-xs text-[#b34848] mt-3">{error}</p>}
         {draft && <div className="mt-3 flex items-center gap-2"><button disabled={saving || savedForApproval || !canCreateCampaign} onClick={saveForApproval} className="flex-1 rounded-lg bg-[#16834b] disabled:opacity-50 text-white py-2.5 text-xs font-bold flex items-center justify-center gap-2"><CheckCircle2 className="w-4 h-4"/>{saving ? 'Saving…' : savedForApproval ? 'Submitted for approval' : 'Submit for approval'}</button><button disabled={saving} onClick={()=>{setDraft('');setSavedForApproval(false)}} className="rounded-lg border border-[#e6ece8] px-3 py-2.5 text-xs font-semibold">Clear</button></div>}
         {savedForApproval && <div className="mt-3"><StatusLabel label="Persisted · awaiting human approval" tone="warning"/></div>}
-        <div className="mt-4 p-3 rounded-lg bg-[#f7f9f7] border border-[#e8eee9] flex gap-2"><AlertCircle className="w-4 h-4 text-[#718078] shrink-0 mt-0.5"/><p className="text-[11px] leading-relaxed text-[#647168]">Sending is not enabled from this screen yet. Provider compliance, opt-out enforcement, rate limits, scheduling and durable approval records must be connected before campaigns can be dispatched.</p></div>
+        <div className="mt-4 p-3 rounded-lg bg-[#f7f9f7] border border-[#e8eee9] flex gap-2"><AlertCircle className="w-4 h-4 text-[#718078] shrink-0 mt-0.5"/><p className="text-[11px] leading-relaxed text-[#647168]">This screen submits campaigns for approval; it does not send immediately. Use the email delivery panel below to choose Resend campaign delivery or open Gmail conversations in Unified Inbox.</p></div>
       </section>
     </div>
     {channel === 'email' && <EmailCampaignPlanner contactIds={audience.filter(contact => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contact.email?.trim() || '')).map(contact => contact.id)} audienceLabel={segment === 'all' ? 'All contacts' : segment} />}
