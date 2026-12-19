@@ -110,6 +110,16 @@ const DspSmartShell: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!user || typeof window === 'undefined') return;
+    const requestedModule = new URLSearchParams(window.location.search).get('module');
+    const allowedModules = new Set(['dashboard','crm','engagement','marketing','content','ads','inbox','automation','ai','reports','settings','integrations','imports','team','billing','clients','students','finance','contracts','intelligence','staff_portal']);
+    if (requestedModule && allowedModules.has(requestedModule)) {
+      setPublicView('home');
+      if (sectionAllowed(requestedModule)) setCurrentSection(requestedModule as any);
+    }
+  }, [user, workspace?.permissions.join('|')]);
+
+  useEffect(() => {
     if (!user) {
       setPublicView(resolveInitialPublicView());
       return;
@@ -202,7 +212,7 @@ const DspSmartShell: React.FC = () => {
     );
   }
 
-  if (user && typeof window !== 'undefined' && window.location.pathname === '/') {
+  if (user && typeof window !== 'undefined' && window.location.pathname === '/' && !new URLSearchParams(window.location.search).has('module')) {
     return (
       <PublicHomepage
         onLogin={() => setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard')}
