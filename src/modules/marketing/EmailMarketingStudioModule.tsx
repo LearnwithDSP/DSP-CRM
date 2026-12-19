@@ -6,7 +6,7 @@ import {EmailCampaignPlanner} from '../crm/EmailCampaignPlanner';
 
 type Pillar={name:string;purpose:string;audienceTension:string;strategicAngle:string;exampleTopics:string[];recommendedEmailType:string};
 type Topic={id:string;plan_id:string;send_date:string;pillar:string;topic:string;purpose:string;email_type:string;audience_stage:string;angle:string;subject_line:string;subject_alternatives:string[];preview_text:string;primary_cta:string;proof_needed:string;opening_hook:string;body_text:string;body_html:string;cta_url:string;personalization_notes:string[];sales_rationale:string;recommended_follow_up:string;copy_status:string};
-type Plan={id:string;name:string;strategy_summary:string;start_date:string;end_date:string;emails_per_week:number;p illars?:Pillar[];pillars:Pillar[]};
+type Plan={id:string;name:string;strategy_summary:string;start_date:string;end_date:string;emails_per_week:number;pillars:Pillar[]};
 type Brainstorm={strategicDiagnosis:string;positioningOpportunity:string;audienceSegments:Array<{name:string;pain:string;desire:string;objections:string[];buyingTriggers:string[]}>;emailPillars:Pillar[];discoveryQuestions:Array<{id:string;question:string;whyItMatters:string}>;recommendedCadence:{emailsPerWeek:number;days:string[];reason:string};firstCampaignAngle:string;modelUsed?:string};
 const week=[{day:1,label:'Mon'},{day:2,label:'Tue'},{day:3,label:'Wed'},{day:4,label:'Thu'},{day:5,label:'Fri'},{day:6,label:'Sat'},{day:0,label:'Sun'}];
 const typeLabel=(v:string)=>v.replace(/_/g,' ').replace(/\b\w/g,x=>x.toUpperCase());
