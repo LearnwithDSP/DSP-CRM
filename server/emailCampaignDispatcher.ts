@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { emitWorkflowEvent } from './automationEngine.ts';
 
 const emailPattern=/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;
 const safeEqual=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y);};
@@ -13,7 +14,7 @@ export function registerEmailCampaignDispatcher(app:Express,serviceDb:SupabaseCl
   if(secret.length<32||!safeEqual(secret,supplied))return res.status(401).json({error:'Unauthorized.'});
   if(!serviceDb)return res.status(503).json({error:'Campaign dispatcher unavailable.'});
   const now=new Date();
-  const {data:due,error:dueError}=await serviceDb.from('email_campaign_plans').select('id,organization_id,created_by,subject,html_content,audience_contact_ids,timezone,recurrence_enabled,recurrence_days,delivery_times,next_run_at,dispatch_attempts').eq('status','scheduled').eq('approval_status','approved').lte('next_run_at',now.toISOString()).order('next_run_at',{ascending:true}).limit(3);
+  const {data:due,error:dueError}=await serviceDb.from('email_campaign_plans').select('id,organization_id,created_by,name,subject,html_content,audience_contact_ids,source_topic_id,timezone,recurrence_enabled,recurrence_days,delivery_times,next_run_at,dispatch_attempts').eq('status','scheduled').eq('approval_status','approved').lte('next_run_at',now.toISOString()).order('next_run_at',{ascending:true}).limit(3);
   if(dueError)return res.status(503).json({error:'Could not load due campaigns.'});
   const outcomes:any[]=[];
   for(const campaign of due||[]){
@@ -58,6 +59,17 @@ export function registerEmailCampaignDispatcher(app:Express,serviceDb:SupabaseCl
       await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'sent'});
       reservation=null;
       await serviceDb.from('email_campaign_plan_runs').update({status:'sent',provider_message_id:payload.id,sent_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq('id',run.id);
+      try{
+       await emitWorkflowEvent({
+        db:serviceDb,
+        orgId:campaign.organization_id,
+        eventType:'email.sent',
+        entityType:'contacts',
+        entityId:String(contact.id),
+        payload:{recipientEmail:email,email,subject:campaign.subject,contactId:contact.id,providerMessageId:payload.id,campaignId:campaign.id,campaignName:campaign.name||'',strategyTopicId:campaign.source_topic_id||null},
+        idempotencyKey:`email.sent:${payload.id}`,
+       });
+      }catch{/* Delivery is complete; workflow event failures must not mark a sent email as failed. */}
       sent++;
      }catch(error){
       if(reservation)await serviceDb.rpc('finish_email_quota',{p_reservation_id:reservation,p_status:'failed'});
