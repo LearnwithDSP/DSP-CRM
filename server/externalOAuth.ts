@@ -116,17 +116,19 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const redirectUri = callbackUri(provider);
       if (session.redirect_uri !== redirectUri) return oauthError(res, 'The registered callback URL does not match this authorization.');
 
-      // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating
-      // user's active workspace membership before accepting or storing provider tokens.
-      const { data: activeMembership, error: membershipError } = await serviceDb
-        .from('organization_members')
-        .select('id')
-        .eq('organization_id', session.organization_id)
-        .eq('user_id', session.user_id)
-        .eq('membership_status', 'active')
-        .maybeSingle();
-      if (membershipError || !activeMembership) {
-        return oauthError(res, 'The initiating user no longer has active access to this workspace.', 403);
+      if (provider === 'google_gmail') {
+        // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating
+        // user's active workspace membership before accepting or storing Gmail tokens.
+        const { data: activeMembership, error: membershipError } = await serviceDb
+          .from('organization_members')
+          .select('id')
+          .eq('organization_id', session.organization_id)
+          .eq('user_id', session.user_id)
+          .eq('membership_status', 'active')
+          .maybeSingle();
+        if (membershipError || !activeMembership) {
+          return oauthError(res, 'The initiating user no longer has active access to this workspace.', 403);
+        }
       }
 
       const config = credentials(provider);
