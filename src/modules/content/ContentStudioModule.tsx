@@ -666,7 +666,7 @@ export const ContentStudioModule: React.FC = () => {
     }
   };
 
-  const handleDeletePost = async (post: ContentPost) => {
+  const handleDeletePlannerPost = async (post: ContentPost) => {
     if (!effectiveOrgId || !window.confirm(`Permanently delete “${post.title}” from the Content Planner? This cannot be undone.`)) return;
     try {
       await apiRequest<{ deleted: boolean; id: string }>(`/api/content/posts/${encodeURIComponent(post.id)}`, {
@@ -1686,7 +1686,7 @@ export const ContentStudioModule: React.FC = () => {
                               {canWrite && (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeletePost(post)}
+                                  onClick={() => handleDeletePlannerPost(post)}
                                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#b42318] hover:underline cursor-pointer"
                                   aria-label={`Delete ${post.title}`}
                                   title="Delete content"
