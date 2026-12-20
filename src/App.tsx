@@ -45,6 +45,7 @@ import {
   UpgradePromptModal,
 } from './components/billing/ContextualUpgradeBanner';
 import { ModalShell } from './components/ui/DataPrimitives';
+import type { NavSectionKey } from './types/dspSmart';
 
 type PublicView = 'home' | 'login' | 'register' | 'admin_login' | 'help' | 'privacy' | 'terms';
 
@@ -356,7 +357,7 @@ const DspSmartShell: React.FC = () => {
         <div className="fixed inset-0 z-30 md:static md:z-auto md:w-[370px] md:shrink-0 md:h-screen md:sticky md:top-0">
           <button type="button" aria-label="Close section guide overlay" onClick={() => setGuideOpen(false)} className="absolute inset-0 bg-black/25 md:hidden" />
           <div className="absolute right-0 top-0 bottom-0 w-[min(420px,100vw)] md:static md:w-full md:h-screen md:border-l md:border-[#e6ece8]">
-            <SectionGuide section={currentSection} onNavigate={(section) => setCurrentSection(section)} onClose={() => setGuideOpen(false)} />
+            <SectionGuide section={currentSection} availableSections={Object.keys(sectionPermissions).filter(sectionAllowed) as NavSectionKey[]} onNavigate={(section) => setCurrentSection(section)} onClose={() => setGuideOpen(false)} />
           </div>
         </div>
       )}
