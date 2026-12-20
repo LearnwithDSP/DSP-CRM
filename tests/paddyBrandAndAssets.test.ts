@@ -104,7 +104,7 @@ test('Brand Profile & Asset Library enforce multi-tenant isolation, permissions,
       },
     });
     assert.equal(fileOk.status, 200);
-    assert.equal(fileOk.headers.get('content-type'), 'image/png');
+    assert.equal(fileOk.headers.get('content-type'), 'image/webp');
 
     // 6. Cross-organization user CANNOT read, list, or fetch ORG_VISION's asset binary
     const crossList = await fetch(`${baseUrl}/api/paddy/assets`, {
