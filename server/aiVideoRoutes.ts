@@ -84,7 +84,7 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
     const apiKey = String(req.body?.apiKey || '').trim();
     const projectLabel = String(req.body?.projectLabel || 'DSP SMART Video Studio').trim().slice(0, 120);
     if (!UUID_REGEX.test(userId)) return res.status(401).json({ error: 'Authentication required.' });
-    if (!apiKey || apiKey.length < 20 || apiKey.length > 500) return res.status(400).json({ error: 'Enter a valid Runway Developer API key.' });
+    if (!/^key_[0-9a-f]{128}$/.test(apiKey)) return res.status(400).json({ error: 'Runway API keys must start with key_ followed by 128 hexadecimal characters. Copy the full key from the Developer Portal.' });
     try {
       await validateRunwayKey(fetchImpl, apiKey);
       const { error: storeError } = await db.rpc('store_user_runway_secret', { p_user_id: userId, p_secret: apiKey });
