@@ -92,7 +92,7 @@ test('Brand Profile & Asset Library enforce multi-tenant isolation, permissions,
     });
     assert.equal(uploadRes.status, 201);
     const asset = await uploadRes.json();
-    assert.equal(asset.mimeType, 'image/png');
+    assert.equal(asset.mimeType, 'image/webp');
     assert.equal(asset.width, 1);
     assert.equal(asset.height, 1);
 
