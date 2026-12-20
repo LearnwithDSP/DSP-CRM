@@ -11,6 +11,7 @@ import { HelpCenter } from './modules/marketing/HelpCenter';
 import { LegalPage } from './modules/marketing/LegalPage';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
+import { SectionGuide } from './components/layout/SectionGuide';
 const CommandCentreModule = React.lazy(() => import('./modules/dashboard/CommandCentreModule').then((m) => ({ default: m.CommandCentreModule })));
 const ClientWorkspacesModule = React.lazy(() => import('./modules/organizations/ClientWorkspacesModule').then((m) => ({ default: m.ClientWorkspacesModule })));
 const CrmPipelineModule = React.lazy(() => import('./modules/crm/CrmPipelineModule').then((m) => ({ default: m.CrmPipelineModule })));
@@ -23,6 +24,7 @@ const ContentStudioModule = React.lazy(() => import('./modules/content/ContentSt
 const AdvertisingModule = React.lazy(() => import('./modules/ads/AdvertisingModule').then((m) => ({ default: m.AdvertisingModule })));
 const UnifiedInboxModule = React.lazy(() => import('./modules/inbox/UnifiedInboxModule').then((m) => ({ default: m.UnifiedInboxModule })));
 const AiBrainModule = React.lazy(() => import('./modules/ai/AiBrainModule').then((m) => ({ default: m.AiBrainModule })));
+const AiVideoGenerationModule = React.lazy(() => import('./modules/ai/AiVideoGenerationModule').then((m) => ({ default: m.AiVideoGenerationModule })));
 const AutomationModule = React.lazy(() => import('./modules/automation/AutomationModule').then((m) => ({ default: m.AutomationModule })));
 const StudentsModule = React.lazy(() => import('./modules/students/StudentsModule').then((m) => ({ default: m.StudentsModule })));
 const FinanceModule = React.lazy(() => import('./modules/finance/FinanceModule').then((m) => ({ default: m.FinanceModule })));
@@ -77,6 +79,7 @@ const DspSmartShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [quickActionOpen, setQuickActionOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [publicView, setPublicView] = useState<PublicView>(resolveInitialPublicView);
   const [isStaffInviteRoute, setIsStaffInviteRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/staff-invite')
@@ -132,7 +135,7 @@ const DspSmartShell: React.FC = () => {
       const allowedModules = new Set([
         'dashboard', 'clients', 'crm', 'engagement', 'email_marketing', 'intelligence', 'staff_portal',
         'marketing', 'content', 'ads', 'inbox', 'programmatic', 'publishers',
-        'inventory', 'supply', 'ai', 'automation', 'students', 'finance',
+        'inventory', 'supply', 'ai', 'ai_video', 'automation', 'students', 'finance',
         'contracts', 'integrations', 'imports', 'team', 'billing', 'upgrade',
         'reports', 'settings', 'platform_admin',
       ]);
@@ -295,6 +298,8 @@ const DspSmartShell: React.FC = () => {
         return <SupplyPartnersModule />;
       case 'ai':
         return <AiBrainModule />;
+      case 'ai_video':
+        return <AiVideoGenerationModule />;
       case 'automation':
         return <AutomationModule />;
       case 'students':
@@ -338,6 +343,8 @@ const DspSmartShell: React.FC = () => {
             }
           }}
           onOpenQuickAction={() => setQuickActionOpen(true)}
+          onToggleGuide={() => setGuideOpen((open) => !open)}
+          guideOpen={guideOpen}
         />
 
         <div className="p-4 md:p-[28px_30px_50px] max-w-[1500px] w-full mx-auto">
@@ -345,6 +352,14 @@ const DspSmartShell: React.FC = () => {
           <Suspense fallback={<div className="min-h-[420px] rounded-xl border border-[#e6ece8] bg-white p-6 animate-pulse"><div className="h-5 w-48 rounded bg-[#edf2ee]"/><div className="mt-4 h-3 w-72 max-w-full rounded bg-[#f1f4f2]"/><div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3"><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/></div></div>}>{renderSection()}</Suspense>
         </div>
       </main>
+      {guideOpen && (
+        <div className="fixed inset-0 z-30 md:static md:z-auto md:w-[370px] md:shrink-0 md:h-screen md:sticky md:top-0">
+          <button type="button" aria-label="Close section guide overlay" onClick={() => setGuideOpen(false)} className="absolute inset-0 bg-black/25 md:hidden" />
+          <div className="absolute right-0 top-0 bottom-0 w-[min(420px,100vw)] md:static md:w-full md:h-screen md:border-l md:border-[#e6ece8]">
+            <SectionGuide section={currentSection} onNavigate={(section) => setCurrentSection(section)} onClose={() => setGuideOpen(false)} />
+          </div>
+        </div>
+      )}
       <UpgradePromptModal />
 
       <ModalShell
