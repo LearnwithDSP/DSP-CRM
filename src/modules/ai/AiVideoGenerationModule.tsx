@@ -29,7 +29,7 @@ export const AiVideoGenerationModule: React.FC = () => {
   const [generations, setGenerations] = useState<Generation[]>([]);
   const [error, setError] = useState('');
   const canGenerate = hasPermission('ai.use') && hasPermission('content.write');
-  const headers = activeOrgId && activeOrgId !== 'all' ? { 'X-Organization-Id': activeOrgId } : {};
+  const headers: Record<string, string> = activeOrgId && activeOrgId !== 'all' ? { 'X-Organization-Id': activeOrgId } : {};
 
   const load = useCallback(async () => {
     if (!activeOrgId || activeOrgId === 'all') return;
