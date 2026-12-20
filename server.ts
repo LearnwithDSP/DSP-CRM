@@ -4897,7 +4897,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: metaServiceDb,
     requireAuth,
     assertOrgAccess,
-    fetchImpl,
+    fetchImpl: fetch,
   });
 
   const okrServiceDb =
