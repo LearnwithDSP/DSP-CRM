@@ -84,7 +84,7 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
     const apiKey = String(req.body?.apiKey || '').trim();
     const projectLabel = String(req.body?.projectLabel || 'DSP SMART Video Studio').trim().slice(0, 120);
     if (!UUID_REGEX.test(userId)) return res.status(401).json({ error: 'Authentication required.' });
-    if (!/^key_[0-9a-f]{128}$/.test(apiKey)) return res.status(400).json({ error: 'Runway API keys must start with key_ followed by 128 hexadecimal characters. Copy the full key from the Developer Portal.' });
+    if (!/^key_[A-Za-z0-9_-]{20,}$/.test(apiKey)) return res.status(400).json({ error: 'Enter the full Runway Developer API key beginning with key_. Copy it from your project API Keys page.' });
     try {
       await validateRunwayKey(fetchImpl, apiKey);
       const { error: storeError } = await db.rpc('store_user_runway_secret', { p_user_id: userId, p_secret: apiKey });
@@ -174,7 +174,8 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
     try {
       const key = await runwayKey(db, userId);
       const task = await runwayRequest(fetchImpl, '/tasks/' + encodeURIComponent(row.provider_task_id), key, { method: 'GET', headers: {} });
-      const status = String(task?.status || 'PENDING').toUpperCase();
+      const providerStatus = String(task?.status || 'PENDING').toUpperCase();
+      const status = providerStatus === 'CANCELLED' ? 'CANCELED' : providerStatus;
       if (status === 'FAILED' || status === 'CANCELED') {
         const message = safeMessage(task?.failure || task?.error || 'Runway video generation did not complete.');
         await db.from('ai_video_generations').update({ status, error_message: message, updated_at: new Date().toISOString() }).eq('id', id);
