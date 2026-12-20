@@ -44,6 +44,7 @@ import type {
 type StudioTab = 'calendar' | 'planner' | 'channels';
 type CalendarViewMode = 'month' | 'week' | 'list';
 type CreativeChoice = 'none' | 'upload' | 'library' | 'ai';
+type EditableContentFormat = ContentPost['format'];
 
 const PLATFORMS: Array<{ value: ContentPost['platform']; label: string }> = [
   { value: 'instagram', label: 'Instagram' },
@@ -256,7 +257,7 @@ export const ContentStudioModule: React.FC = () => {
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editPlatform, setEditPlatform] = useState<ContentPost['platform']>('instagram');
-  const [editFormat, setEditFormat] = useState<ContentPost['format']>('static');
+  const [editFormat, setEditFormat] = useState<EditableContentFormat>('static');
   const [editTopic, setEditTopic] = useState('');
   const [editObjective, setEditObjective] = useState('');
   const [editCaption, setEditCaption] = useState('');
