@@ -105,17 +105,19 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
 
   app.get('/api/ai-video/generations', requireAuth, async (req: any, res) => {
     const db = dbOrFail(res); if (!db) return;
-    const orgId = await resolveOrg(req, res, 'content.read'); if (!orgId) return;
+    const orgId = await resolveOrg(req, res, ['content.read','content.write']); if (!orgId) return;
+    const userId = String(req.user?.id || '');
     const { data, error } = await db.from('ai_video_generations')
       .select('id,provider_task_id,model,prompt,aspect_ratio,duration_seconds,status,output_url,asset_id,error_message,created_at,updated_at')
-      .eq('organization_id', orgId).order('created_at', { ascending: false }).limit(50);
+      .eq('organization_id', orgId).eq('created_by', userId).order('created_at', { ascending: false }).limit(50);
     if (error) return res.status(503).json({ error: 'Could not load video generation history.' });
     return res.setHeader('Cache-Control', 'no-store').json({ generations: data || [] });
   });
 
   app.post('/api/ai-video/generate', requireAuth, async (req: any, res) => {
     const db = dbOrFail(res); if (!db) return;
-    const orgId = await resolveOrg(req, res, ['ai.use','content.write']); if (!orgId) return;
+    const orgId = await resolveOrg(req, res, 'ai.use'); if (!orgId) return;
+    if (!(await assertOrgAccess(req, res, orgId, 'content.write'))) return;
     const userId = String(req.user?.id || '');
     if (!UUID_REGEX.test(userId)) return res.status(401).json({ error: 'Authentication required.' });
     if (!isR2Configured()) return res.status(503).json({ error: 'Cloudflare R2 must be configured before generating videos so completed files can be stored securely.' });
@@ -147,12 +149,12 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
 
   app.get('/api/ai-video/generations/:id', requireAuth, async (req: any, res) => {
     const db = dbOrFail(res); if (!db) return;
-    const orgId = await resolveOrg(req, res, 'content.read'); if (!orgId) return;
+    const orgId = await resolveOrg(req, res, ['content.read','content.write']); if (!orgId) return;
     const userId = String(req.user?.id || '');
     const id = String(req.params.id || '');
     if (!UUID_REGEX.test(id)) return res.status(400).json({ error: 'Invalid generation ID.' });
     const { data: row, error } = await db.from('ai_video_generations').select('*')
-      .eq('id', id).eq('organization_id', orgId).maybeSingle();
+      .eq('id', id).eq('organization_id', orgId).eq('created_by', userId).maybeSingle();
     if (error || !row) return res.status(404).json({ error: 'Video generation was not found in this workspace.' });
     if (row.status === 'SUCCEEDED' || row.status === 'FAILED' || row.status === 'CANCELED') {
       return res.setHeader('Cache-Control', 'no-store').json({ generation: row });
@@ -179,7 +181,8 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
       const sizeMb = Math.max(0.01, buffer.length / (1024 * 1024));
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', sizeMb);
       if (!gate.allowed) throw new Error(gate.reason || 'Workspace storage allowance is insufficient for this generated video.');
-      const mimeType = outputResponse.headers.get('content-type')?.split(';')[0] || 'video/mp4';
+      const responseMimeType = outputResponse.headers.get('content-type')?.split(';')[0] || '';
+      const mimeType = responseMimeType.startsWith('video/') ? responseMimeType : 'video/mp4';
       const extension = mimeType.includes('webm') ? 'webm' : 'mp4';
       const assetId = crypto.randomUUID();
       const storagePath = orgId + '/ai-video/' + assetId + '.' + extension;
