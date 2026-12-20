@@ -44,7 +44,7 @@ import type {
 type StudioTab = 'calendar' | 'planner' | 'channels';
 type CalendarViewMode = 'month' | 'week' | 'list';
 type CreativeChoice = 'none' | 'upload' | 'library' | 'ai';
-type EditableContentFormat = 'static' | 'carousel' | 'video' | 'short' | 'story' | 'article';
+type EditableContentFormat = ContentPost['format'];
 
 const PLATFORMS: Array<{ value: ContentPost['platform']; label: string }> = [
   { value: 'instagram', label: 'Instagram' },
