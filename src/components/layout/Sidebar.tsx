@@ -27,6 +27,7 @@ import {
   Wallet,
   ShieldCheck,
   ClipboardCheck,
+  Clapperboard,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import type { NavSectionKey } from '../../types/dspSmart';
@@ -55,6 +56,7 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   inventory: 'Ad inventory',
   supply: 'Supply partners',
   ai: 'DSP AI Brain',
+  ai_video: 'AI Video Generation',
   automation: 'Automations',
   students: 'Students & coaching',
   finance: 'Media finance',
@@ -116,6 +118,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     intelligence: 'Connect business goals to performance, delivery and evidence-based decisions.',
     staff_portal: 'Your assigned daily deliverables, weighted performance scores and goal progress.',
     ai: 'Work with Paddy AI across supported project workflows.',
+    ai_video: 'Generate video with your connected Runway Developer API project.',
     automation: 'Build and monitor rules that automate repeatable work.',
     finance: 'Review project financial activity, transactions and balances.',
     contracts: 'Manage client service agreements, recurring retainers and invoices.',
@@ -189,6 +192,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         { key: 'email_marketing', label: 'Email Marketing Studio', icon: <Mail className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
         { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
         { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: canOpen(['content.read','content.write']) && isEntitled('content') },
+        { key: 'ai_video', label: 'AI Video Generation', icon: <Clapperboard className="w-4 h-4" />, visible: canOpen(['ai.use','content.read','content.write']) && isEntitled('content') },
         { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: canOpen(['ads.read','ads.write']) && isEntitled('ads') },
         {
           key: 'inbox',
