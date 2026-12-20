@@ -14,10 +14,16 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 const required = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET_NAME'] as const;
 export const R2_STORAGE_BUCKET = 'r2-primary';
 
+// Isolated in-memory adapter for automated tests only. Production and preview
+// deployments always use the real Cloudflare R2 client and credentials.
+const testObjects = new Map<string, { body: Buffer; contentType: string }>();
+const useInMemoryTestStorage = process.env.NODE_ENV === 'test';
+
 function clean(value: unknown): string {
   return String(value ?? '').trim().replace(/^["']|["']$/g, '');
 }
 export function isR2Configured(): boolean {
+  if (useInMemoryTestStorage) return true;
   return required.every((key) => Boolean(clean(process.env[key]))) &&
     Boolean(clean(process.env.R2_ENDPOINT) || clean(process.env.R2_ACCOUNT_ID));
 }
@@ -41,20 +47,38 @@ function bucket(): string {
   return value;
 }
 export async function putR2Object(key: string, body: Buffer, contentType: string) {
+  if (useInMemoryTestStorage) {
+    testObjects.set(key, { body: Buffer.from(body), contentType });
+    return;
+  }
   await client().send(new PutObjectCommand({
     Bucket: bucket(), Key: key, Body: body, ContentType: contentType,
     ContentLength: body.length,
   }));
 }
 export async function getR2Object(key: string): Promise<Buffer> {
+  if (useInMemoryTestStorage) {
+    const stored = testObjects.get(key);
+    if (!stored) throw new Error('Stored media is unavailable.');
+    return Buffer.from(stored.body);
+  }
   const result = await client().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
   if (!result.Body) throw new Error('Stored media is unavailable.');
   return Buffer.from(await result.Body.transformToByteArray());
 }
 export async function deleteR2Object(key: string): Promise<void> {
+  if (useInMemoryTestStorage) {
+    testObjects.delete(key);
+    return;
+  }
   await client().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }));
 }
 export async function headR2Object(key: string) {
+  if (useInMemoryTestStorage) {
+    const stored = testObjects.get(key);
+    if (!stored) throw new Error('Stored media is unavailable.');
+    return { ContentLength: stored.body.length, ContentType: stored.contentType };
+  }
   return client().send(new HeadObjectCommand({ Bucket: bucket(), Key: key }));
 }
 export async function createR2MultipartUpload(key: string, contentType: string) {
