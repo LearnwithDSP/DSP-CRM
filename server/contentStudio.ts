@@ -679,6 +679,7 @@ async function publishPostToMetaSocial(params: {
     }
 
     const igId = selectedChannel.instagramBusinessAccountId;
+    if (!igId) return { outcome: 'manual_required', detail: 'The selected Instagram Business account is unavailable.' };
     const igTokenInfo = metaChannels.igTokenMap.get(igId);
     if (!igTokenInfo) return { outcome: 'manual_required', detail: 'Instagram publishing token is unavailable.' };
 
