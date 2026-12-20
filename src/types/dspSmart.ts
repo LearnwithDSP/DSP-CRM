@@ -983,6 +983,7 @@ export type NavSectionKey =
   | 'inventory'
   | 'supply'
   | 'ai'
+  | 'ai_video'
   | 'automation'
   | 'students'
   | 'finance'
