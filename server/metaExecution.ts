@@ -1113,7 +1113,7 @@ export async function publishApprovedCampaignToMetaDb(params: {
         pauseBody.set('status', 'PAUSED');
         const pauseRes = await callMetaGraphJson(fetchImpl, pauseUrl, { method: 'POST', body: pauseBody });
         steps.push({
-          step: `safety_pause_rollback_${objectId}`,
+          step: objectId === metaIds.campaignId ? 'safety_pause_rollback' : `safety_pause_rollback_${objectId}`,
           status: pauseRes.ok ? 'rolled_back' : 'failed',
           detail: pauseRes.ok
             ? `Ensured Meta object ${objectId} remains PAUSED.`
