@@ -19,6 +19,8 @@ export const Topbar: React.FC<TopbarProps> = ({
   globalSearch,
   onGlobalSearchChange,
   onOpenQuickAction,
+  onToggleGuide,
+  guideOpen,
 }) => {
   const {
     user,
