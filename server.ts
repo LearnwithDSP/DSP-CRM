@@ -33,6 +33,7 @@ import { registerMetaReportingRoutes, type MetaReportingOptions } from './server
 import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRoutes.ts';
 import { registerKnowledgeBaseRoutes } from './server/knowledgeBaseRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
+import { registerAiVideoRoutes } from './server/aiVideoRoutes.ts';
 import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
 import { registerWorkspaceTeamRoutes } from './server/workspaceTeams.ts';
@@ -4890,6 +4891,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     serviceDb: contentStudioDb,
     requireAuth: options.contentStudio?.requireAuth ?? requireAuth,
     assertOrgAccess: options.contentStudio?.assertOrgAccess ?? assertOrgAccess,
+  });
+
+  registerAiVideoRoutes(app, {
+    serviceDb: metaServiceDb,
+    requireAuth,
+    assertOrgAccess,
+    fetchImpl: fetch,
   });
 
   const okrServiceDb =

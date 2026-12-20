@@ -110,7 +110,7 @@ function createMetaLifecycleFetchMock(options: {
         headers: { 'Content-Type': 'application/json' } }
       );
     }
-    if (urlStr.includes('/meta_camp_7001')) {
+    if (urlStr.includes('/meta_camp_7001') || urlStr.includes('/meta_adset_8001') || urlStr.includes('/meta_ad_9901')) {
       return new Response(JSON.stringify({ success: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' } }
@@ -276,8 +276,8 @@ test('Meta execution enforces separate Launch Authorization, publishes PAUSED sa
     assert.deepEqual(liveBp.metaIds.adSetIds, ['meta_adset_8001']);
     assert.deepEqual(liveBp.metaIds.adIds, ['meta_ad_9901']);
 
-    // Verify exact order of Meta Graph calls: Campaign(PAUSED) -> adimages -> AdSet(PAUSED) -> AdCreative -> Ad(PAUSED) -> Campaign(ACTIVE)
-    assert.equal(writeCalls.length, 6);
+    // Verify exact order: create all objects PAUSED, activate ad sets and ads, then activate campaign.
+    assert.equal(writeCalls.length, 8);
     assert.ok(writeCalls[0].url.endsWith('/campaigns'));
     assert.ok(writeCalls[0].bodyText.includes('status=PAUSED'));
     assert.ok(writeCalls[1].url.endsWith('/adimages'));
@@ -286,8 +286,12 @@ test('Meta execution enforces separate Launch Authorization, publishes PAUSED sa
     assert.ok(writeCalls[3].url.endsWith('/adcreatives'));
     assert.ok(writeCalls[4].url.endsWith('/ads'));
     assert.ok(writeCalls[4].bodyText.includes('status=PAUSED'));
-    assert.ok(writeCalls[5].url.endsWith('/meta_camp_7001'));
+    assert.ok(writeCalls[5].url.endsWith('/meta_adset_8001'));
     assert.ok(writeCalls[5].bodyText.includes('status=ACTIVE'));
+    assert.ok(writeCalls[6].url.endsWith('/meta_ad_9901'));
+    assert.ok(writeCalls[6].bodyText.includes('status=ACTIVE'));
+    assert.ok(writeCalls[7].url.endsWith('/meta_camp_7001'));
+    assert.ok(writeCalls[7].bodyText.includes('status=ACTIVE'));
 
     // Verify ad_campaigns table & approval events recorded
     assert.equal(harness.serviceDb.__state.tables.ad_campaigns.length, 1);

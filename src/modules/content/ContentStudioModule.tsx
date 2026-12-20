@@ -24,9 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { apiRequest, getApiToken } from '../../services/apiClient';
-import { supabase } from '../../lib/supabase';
-import * as tus from 'tus-js-client';
+import { apiRequest } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
 import { ContentMediaPreview } from './ContentMediaPreview';
@@ -596,38 +594,42 @@ export const ContentStudioModule: React.FC = () => {
       for (const file of files) {
         let res: { asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] };
         if (file.type.startsWith('video/')) {
-          if (!supabase) throw new Error('Supabase Storage is not configured for direct video uploads.');
-          const token = getApiToken();
-          if (!token) throw new Error('Your session has expired. Sign in again and retry the upload.');
-          const init = await apiRequest<{ uploadId: string; storagePath: string; bucket: string; supabaseUrl: string }>(
+          const init = await apiRequest<{ uploadId: string; storagePath: string; partSizeBytes: number; totalParts: number }>(
             '/api/content/media/upload/init',
             { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
               body: JSON.stringify({ postId: targetPostId, fileName: file.name, mimeType: file.type, fileSizeBytes: file.size,
                 title: file.name, saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary }) }
           );
-          const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-          if (!anonKey) throw new Error('Supabase public key is missing from this environment.');
-          await new Promise<void>((resolve, reject) => {
-            const upload = new tus.Upload(file, {
-              endpoint: `${init.supabaseUrl}/storage/v1/upload/resumable`,
-              retryDelays: [0, 3000, 5000, 10000, 20000],
-              chunkSize: 6 * 1024 * 1024,
-              headers: { authorization: `Bearer ${token}`, apikey: anonKey },
-              metadata: { bucketName: init.bucket, objectName: init.storagePath, contentType: file.type, cacheControl: '3600' },
-              onError: (error) => reject(new Error(`Video upload failed: ${error.message}`)),
-              onProgress: (bytesUploaded, bytesTotal) => setUploadProgress(Math.round((bytesUploaded / bytesTotal) * 100)),
-              onSuccess: () => resolve(),
-            });
-            upload.findPreviousUploads().then((previous) => {
-              if (previous.length) upload.resumeFromPreviousUpload(previous[0]);
-              upload.start();
-            }).catch(reject);
-          });
-          res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
-            '/api/content/media/upload/finalize',
-            { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
-              body: JSON.stringify({ uploadId: init.uploadId }) }
-          );
+          const parts: Array<{ PartNumber: number; ETag: string }> = [];
+          let uploadedBytes = 0;
+          try {
+            for (let partNumber = 1; partNumber <= init.totalParts; partNumber += 1) {
+              const start = (partNumber - 1) * init.partSizeBytes;
+              const chunk = file.slice(start, Math.min(start + init.partSizeBytes, file.size));
+              const signed = await apiRequest<{ url: string }>('/api/content/media/upload/part-url', {
+                method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
+                body: JSON.stringify({ uploadId: init.uploadId, partNumber }),
+              });
+              const uploadedPart = await fetch(signed.url, { method: 'PUT', body: chunk, headers: { 'Content-Type': 'application/octet-stream' } });
+              if (!uploadedPart.ok) throw new Error(`R2 video part ${partNumber} failed (${uploadedPart.status}). Check the Cloudflare R2 bucket CORS policy and retry.`);
+              const etag = uploadedPart.headers.get('ETag') || uploadedPart.headers.get('etag');
+              if (!etag) throw new Error('R2 did not expose the ETag response header. Add ETag to the bucket CORS ExposeHeaders setting, then retry the upload.');
+              parts.push({ PartNumber: partNumber, ETag: etag });
+              uploadedBytes += chunk.size;
+              setUploadProgress(Math.round((uploadedBytes / file.size) * 100));
+            }
+            res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
+              '/api/content/media/upload/finalize',
+              { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
+                body: JSON.stringify({ uploadId: init.uploadId, parts }) }
+            );
+          } catch (uploadError) {
+            await apiRequest('/api/content/media/upload/abort', {
+              method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
+              body: JSON.stringify({ uploadId: init.uploadId }),
+            }).catch(() => {});
+            throw uploadError;
+          }
         } else {
           const dataBase64 = await readFileAsDataUrl(file);
           res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(

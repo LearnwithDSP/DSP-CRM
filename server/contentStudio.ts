@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { abortR2MultipartUpload, completeR2MultipartUpload, createR2MultipartUpload, headR2Object, isR2Configured, R2_STORAGE_BUCKET, signR2DownloadUrl, signR2UploadPart, putR2Object, deleteR2Object } from './r2Storage.ts';
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -688,10 +689,14 @@ async function publishPostToMetaSocial(params: {
       const slide = loadedSlides[index];
       let signedUrl: string | null = null;
       try {
-        const storageApi = (db as any).storage;
-        if (storageApi && typeof storageApi.from === 'function') {
-          const { data } = await storageApi.from(PADDY_ASSET_BUCKET).createSignedUrl(slide.asset.storagePath, 600);
-          if (typeof data?.signedUrl === 'string' && (data.signedUrl.startsWith('https://') || data.signedUrl.startsWith('http://'))) signedUrl = data.signedUrl;
+        if (slide.asset.storageBucket === R2_STORAGE_BUCKET) {
+          signedUrl = await signR2DownloadUrl(slide.asset.storagePath, 600);
+        } else {
+          const storageApi = (db as any).storage;
+          if (storageApi && typeof storageApi.from === 'function') {
+            const { data } = await storageApi.from(slide.asset.storageBucket || PADDY_ASSET_BUCKET).createSignedUrl(slide.asset.storagePath, 600);
+            if (typeof data?.signedUrl === 'string' && (data.signedUrl.startsWith('https://') || data.signedUrl.startsWith('http://'))) signedUrl = data.signedUrl;
+          }
         }
       } catch { signedUrl = null; }
       if (!signedUrl) return { outcome: 'manual_required', detail: `Instagram could not obtain a temporary HTTPS URL for carousel slide ${index + 1}. No carousel was published.` };
@@ -865,13 +870,15 @@ async function publishPostToMetaSocial(params: {
   // Attempt signed storage URL from private bucket for Meta Graph API ingestion
   let signedPublicUrl: string | null = null;
   try {
-    const storageApi = (db as any).storage;
-    if (storageApi && typeof storageApi.from === 'function') {
-      const { data: signedData } = await storageApi
-        .from(PADDY_ASSET_BUCKET)
-        .createSignedUrl(loadedMedia.asset.storagePath, 600);
-      if (signedData?.signedUrl && /^https?:\/\//i.test(signedData.signedUrl)) {
-        signedPublicUrl = signedData.signedUrl;
+    if (loadedMedia.asset.storageBucket === R2_STORAGE_BUCKET) {
+      signedPublicUrl = await signR2DownloadUrl(loadedMedia.asset.storagePath, 600);
+    } else {
+      const storageApi = (db as any).storage;
+      if (storageApi && typeof storageApi.from === 'function') {
+        const { data: signedData } = await storageApi
+          .from(loadedMedia.asset.storageBucket || PADDY_ASSET_BUCKET)
+          .createSignedUrl(loadedMedia.asset.storagePath, 600);
+        if (signedData?.signedUrl && /^https?:\/\//i.test(signedData.signedUrl)) signedPublicUrl = signedData.signedUrl;
       }
     }
   } catch {
@@ -2096,6 +2103,57 @@ STRICT RULES:
     }
   });
 
+  app.post('/api/content/media/migrate-legacy-to-r2', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const db = getDb(req, serviceDb);
+      if (!db) return res.status(503).json({ error: 'Database not configured.' });
+      const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
+      if (error) return res.status(400).json({ error });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      if (!isR2Configured()) return res.status(503).json({ error: 'Cloudflare R2 is not configured.' });
+      const { data: rows, error: listError } = await db.from('brand_creative_assets')
+        .select('id,storage_bucket,storage_path,mime_type,file_name')
+        .eq('organization_id', orgId).order('created_at', { ascending: true }).limit(1000);
+      if (listError) throw new Error('Unable to list workspace media assets for migration.');
+      const legacy = (rows || []).filter((row: any) => row.storage_bucket !== R2_STORAGE_BUCKET);
+      const results: Array<{ assetId: string; status: 'migrated' | 'failed'; message?: string }> = [];
+      for (const row of legacy) {
+        let destination = '';
+        try {
+          const loaded = await loadAssetBinaryForOrgDb(db, orgId, row.id);
+          if (!loaded?.buffer?.length) throw new Error('Original media could not be read from its existing storage.');
+          const mime = loaded.asset.mimeType || row.mime_type || 'application/octet-stream';
+          const extension = mime.includes('video') ? 'mp4' : mime.includes('png') ? 'png' : mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'bin';
+          destination = `${orgId}/migrated-assets/${row.id}.${extension}`;
+          await putR2Object(destination, loaded.buffer, mime);
+          const { error: updateError } = await db.from('brand_creative_assets').update({
+            storage_bucket: R2_STORAGE_BUCKET, storage_path: destination,
+            binary_data_base64: null, updated_at: new Date().toISOString(),
+          }).eq('id', row.id).eq('organization_id', orgId);
+          if (updateError) {
+            await deleteR2Object(destination).catch(() => {});
+            throw new Error('R2 copy succeeded but the media record could not be updated.');
+          }
+          results.push({ assetId: row.id, status: 'migrated' });
+        } catch (assetError: any) {
+          results.push({ assetId: row.id, status: 'failed', message: String(assetError?.message || 'Migration failed.').slice(0, 300) });
+        }
+      }
+      return res.json({
+        totalLegacyAssets: legacy.length,
+        migrated: results.filter((item) => item.status === 'migrated').length,
+        failed: results.filter((item) => item.status === 'failed').length,
+        results,
+        legacyObjectsPreserved: true,
+      });
+    } catch (err: any) {
+      return handleError(res, err, 'Unable to migrate legacy workspace media to Cloudflare R2.');
+    }
+  });
+
+  const R2_VIDEO_PART_SIZE = 8 * 1024 * 1024;
+
   app.post('/api/content/media/upload/init', requireAuth, async (req: any, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
@@ -2104,6 +2162,7 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      if (!isR2Configured()) return res.status(503).json({ error: 'Cloudflare R2 is not configured for resumable video uploads.' });
       const { postId, fileName, mimeType, fileSizeBytes, saveToLibrary } = req.body || {};
       const size = Number(fileSizeBytes);
       const allowedTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm']);
@@ -2127,20 +2186,71 @@ STRICT RULES:
       const uploadId = crypto.randomUUID();
       const safeName = String(fileName || 'video').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-120) || 'video';
       const storagePath = `${orgId}/video/${uploadId}_${safeName}`;
+      const r2UploadId = await createR2MultipartUpload(storagePath, String(mimeType).toLowerCase());
       const actor = req.user as UserProfile;
       const { error: insertErr } = await db.from('content_media_upload_sessions').insert({
         id: uploadId, organization_id: orgId, post_id: postId || null,
         created_by: actor.id, file_name: safeName, mime_type: String(mimeType).toLowerCase(),
-        expected_size_bytes: size, storage_bucket: PADDY_ASSET_BUCKET, storage_path: storagePath,
-        save_to_library: saveToLibrary !== false, status: 'uploading',
+        expected_size_bytes: size, storage_bucket: R2_STORAGE_BUCKET, storage_path: storagePath,
+        r2_upload_id: r2UploadId, save_to_library: saveToLibrary !== false, status: 'uploading',
       });
-      if (insertErr) throw new Error(insertErr.message || 'Unable to create upload session.');
-      const supabaseUrl = String(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
-      if (!supabaseUrl) throw new Error('Supabase URL is not configured on the server.');
-      return res.status(201).json({ uploadId, storagePath, bucket: PADDY_ASSET_BUCKET, supabaseUrl });
+      if (insertErr) {
+        await abortR2MultipartUpload(storagePath, r2UploadId).catch(() => {});
+        throw new Error(insertErr.message || 'Unable to create upload session.');
+      }
+      return res.status(201).json({
+        uploadId, storagePath, bucket: R2_STORAGE_BUCKET, partSizeBytes: R2_VIDEO_PART_SIZE,
+        totalParts: Math.ceil(size / R2_VIDEO_PART_SIZE),
+      });
     } catch (err: any) {
-      return handleError(res, err, 'Unable to initialise resumable video upload.');
+      return handleError(res, err, 'Unable to initialise Cloudflare R2 video upload.');
     }
+  });
+
+  app.post('/api/content/media/upload/part-url', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const db = getDb(req, serviceDb);
+      if (!db) return res.status(503).json({ error: 'Database not configured.' });
+      const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
+      if (error) return res.status(400).json({ error });
+      if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      const uploadId = String(req.body?.uploadId || '');
+      const partNumber = Number(req.body?.partNumber);
+      if (!UUID_REGEX.test(uploadId)) return res.status(400).json({ error: 'Invalid upload session.' });
+      const { data: session, error: sessionError } = await db.from('content_media_upload_sessions')
+        .select('id,storage_path,r2_upload_id,expected_size_bytes,status')
+        .eq('id', uploadId).eq('organization_id', orgId).maybeSingle();
+      if (sessionError || !session || session.status !== 'uploading' || !session.r2_upload_id) {
+        return res.status(404).json({ error: 'Active R2 upload session was not found.' });
+      }
+      const totalParts = Math.ceil(Number(session.expected_size_bytes) / R2_VIDEO_PART_SIZE);
+      if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > totalParts) {
+        return res.status(400).json({ error: 'Invalid video upload part number.' });
+      }
+      const url = await signR2UploadPart(session.storage_path, session.r2_upload_id, partNumber, 900);
+      return res.json({ url, partNumber, expiresIn: 900 });
+    } catch (err: any) {
+      return handleError(res, err, 'Unable to authorize this R2 video upload part.');
+    }
+  });
+
+  app.post('/api/content/media/upload/abort', requireAuth, async (req: any, res) => {
+    const db = getDb(req, serviceDb);
+    if (!db) return res.status(503).json({ error: 'Database not configured.' });
+    const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
+    if (error) return res.status(400).json({ error });
+    if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+    const uploadId = String(req.body?.uploadId || '');
+    if (!UUID_REGEX.test(uploadId)) return res.status(400).json({ error: 'Invalid upload session.' });
+    const { data: session } = await db.from('content_media_upload_sessions')
+      .select('id,storage_path,r2_upload_id,status').eq('id', uploadId).eq('organization_id', orgId).maybeSingle();
+    if (!session) return res.json({ aborted: true });
+    if (session.r2_upload_id && session.status === 'uploading') {
+      await abortR2MultipartUpload(session.storage_path, session.r2_upload_id).catch(() => {});
+      await db.from('content_media_upload_sessions').update({ status: 'failed' }).eq('id', uploadId).eq('organization_id', orgId);
+    }
+    return res.json({ aborted: true });
   });
 
   app.post('/api/content/media/upload/finalize', requireAuth, async (req: any, res) => {
@@ -2155,34 +2265,32 @@ STRICT RULES:
       if (!UUID_REGEX.test(uploadId)) return res.status(400).json({ error: 'Invalid upload session.' });
       const { data: session, error: sessionErr } = await db.from('content_media_upload_sessions')
         .select('*').eq('id', uploadId).eq('organization_id', orgId).eq('status', 'uploading').maybeSingle();
-      if (sessionErr || !session) return res.status(404).json({ error: 'Upload session not found or already finalised.' });
+      if (sessionErr || !session || !session.r2_upload_id) return res.status(404).json({ error: 'Active R2 upload session not found. Please restart the video upload.' });
       if (new Date(session.expires_at).getTime() < Date.now()) return res.status(410).json({ error: 'Upload session expired. Please upload again.' });
-      const folder = String(session.storage_path).split('/').slice(0, -1).join('/');
-      const objectName = String(session.storage_path).split('/').pop();
-      const { data: objects, error: listErr } = await db.storage.from(session.storage_bucket).list(folder, { search: objectName });
-      if (listErr) throw new Error(listErr.message || 'Unable to verify uploaded video.');
-      const storedObject = (objects || []).find((item: any) => item.name === objectName);
-      if (!storedObject) return res.status(409).json({ error: 'Video upload is not complete yet. Resume the upload and try again.' });
-      const actualSize = Number(storedObject.metadata?.size || storedObject.metadata?.contentLength || 0);
+      const expectedParts = Math.ceil(Number(session.expected_size_bytes) / R2_VIDEO_PART_SIZE);
+      const submitted = Array.isArray(req.body?.parts) ? req.body.parts : [];
+      if (submitted.length !== expectedParts) return res.status(409).json({ error: 'Video upload is incomplete. Upload every part before finalizing.' });
+      const parts = submitted.map((part: any) => ({ PartNumber: Number(part.PartNumber), ETag: String(part.ETag || '') }))
+        .sort((a: any, b: any) => a.PartNumber - b.PartNumber);
+      if (parts.some((part: any, index: number) => part.PartNumber !== index + 1 || !/^".+"$/.test(part.ETag))) {
+        return res.status(400).json({ error: 'Video upload parts are invalid. Restart the upload and try again.' });
+      }
+      await completeR2MultipartUpload(session.storage_path, session.r2_upload_id, parts);
+      const storedObject = await headR2Object(session.storage_path);
+      const actualSize = Number(storedObject.ContentLength || 0);
       if (!actualSize || actualSize !== Number(session.expected_size_bytes)) {
         return res.status(409).json({ error: 'Uploaded file size does not match the upload request. Please retry.' });
       }
       const actor = req.user as UserProfile;
       const assetId = crypto.randomUUID();
-      const extension = String(session.file_name).split('.').pop()?.toLowerCase() || 'mp4';
-      const storedName = `${assetId}_${String(session.file_name).replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-120)}`;
-      const assetPath = `${orgId}/video/${storedName}`;
-      if (assetPath !== session.storage_path) {
-        const { error: moveErr } = await db.storage.from(session.storage_bucket).move(session.storage_path, assetPath);
-        if (moveErr) throw new Error(moveErr.message || 'Unable to finalise uploaded video object.');
-      }
+      const assetPath = session.storage_path;
       const sizeMb = Math.max(0.1, Number((actualSize / (1024 * 1024)).toFixed(2)));
       const row = {
         id: assetId, organization_id: orgId, asset_role: 'video',
         category: session.save_to_library ? 'content_library' : 'content_post_upload',
         tags: ['content_studio'], title: String(session.file_name).slice(0, 180),
-        file_name: storedName, mime_type: session.mime_type, file_size_bytes: actualSize,
-        storage_bucket: session.storage_bucket, storage_path: assetPath,
+        file_name: String(session.file_name), mime_type: session.mime_type, file_size_bytes: actualSize,
+        storage_bucket: R2_STORAGE_BUCKET, storage_path: assetPath,
         binary_data_base64: null, approval_status: 'approved', created_by: actor.id,
       };
       const { data: assetRow, error: assetErr } = await db.from('brand_creative_assets').insert(row).select('*').single();
@@ -2222,7 +2330,7 @@ STRICT RULES:
       };
       return res.status(201).json({ asset, post: updatedPost, platformWarnings });
     } catch (err: any) {
-      return handleError(res, err, 'Unable to finalise video upload.');
+      return handleError(res, err, 'Unable to finalise R2 video upload.');
     }
   });
 

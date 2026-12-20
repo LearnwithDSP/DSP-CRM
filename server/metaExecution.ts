@@ -1018,20 +1018,24 @@ export async function publishApprovedCampaignToMetaDb(params: {
       steps.push({ step: `create_ad_${cr.conceptKey}`, status: 'ok', detail: `Ad ${metaAdId} created PAUSED.` });
     }
 
-    // 5. Activate ONLY if explicitly requested after successful PAUSED creation
+    // 5. Activate the complete delivery tree only after all objects exist.
+    // Meta will not deliver an ACTIVE campaign while its ad sets or ads remain PAUSED.
     let finalCampaignStatus: CampaignBlueprintStatus = 'paused';
     if (activateImmediately) {
-      const actUrl = new URL(`https://graph.facebook.com/${creds.graphVersion}/${metaIds.campaignId}`);
-      const actBody = new URLSearchParams();
-      actBody.set('access_token', creds.accessToken);
-      actBody.set('appsecret_proof', creds.proof);
-      actBody.set('status', 'ACTIVE');
-      const actRes = await callMetaGraphJson(fetchImpl, actUrl, { method: 'POST', body: actBody });
-      if (!actRes.ok) {
-        throw new Error(actRes.errorMessage || 'Meta created campaign PAUSED, but activation failed.');
-      }
+      const activateMetaObject = async (objectId: string, step: string) => {
+        const actUrl = new URL(`https://graph.facebook.com/${creds.graphVersion}/${objectId}`);
+        const actBody = new URLSearchParams();
+        actBody.set('access_token', creds.accessToken);
+        actBody.set('appsecret_proof', creds.proof);
+        actBody.set('status', 'ACTIVE');
+        const actRes = await callMetaGraphJson(fetchImpl, actUrl, { method: 'POST', body: actBody });
+        if (!actRes.ok) throw new Error(actRes.errorMessage || `Meta could not activate ${step} ${objectId}.`);
+        steps.push({ step: `activate_${step}_${objectId}`, status: 'ok', detail: `${step} ${objectId} set ACTIVE.` });
+      };
+      for (const adSetId of metaIds.adSetIds) await activateMetaObject(adSetId, 'adset');
+      for (const adId of metaIds.adIds) await activateMetaObject(adId, 'ad');
+      await activateMetaObject(metaIds.campaignId, 'campaign');
       finalCampaignStatus = 'live';
-      steps.push({ step: 'activate_campaign', status: 'ok', detail: `Campaign ${metaIds.campaignId} set ACTIVE.` });
     }
 
     // Record linked row in ad_campaigns so DSP SMART reporting & dashboard stay synced
@@ -1098,22 +1102,25 @@ export async function publishApprovedCampaignToMetaDb(params: {
 
     return (await getCampaignBlueprintByIdDb(serviceDb, orgId, blueprintId))!;
   } catch (err: any) {
-    // Safety guard: ensure partially created Meta campaign remains PAUSED or is cleaned up
-    if (metaIds.campaignId) {
+    // Safety guard: roll back every created object, not only the parent campaign.
+    // A partially activated ad set or ad can still deliver if left ACTIVE.
+    for (const objectId of [...metaIds.adIds, ...metaIds.adSetIds, ...(metaIds.campaignId ? [metaIds.campaignId] : [])]) {
       try {
-        const pauseUrl = new URL(`https://graph.facebook.com/${creds.graphVersion}/${metaIds.campaignId}`);
+        const pauseUrl = new URL(`https://graph.facebook.com/${creds.graphVersion}/${objectId}`);
         const pauseBody = new URLSearchParams();
         pauseBody.set('access_token', creds.accessToken);
         pauseBody.set('appsecret_proof', creds.proof);
         pauseBody.set('status', 'PAUSED');
-        await callMetaGraphJson(fetchImpl, pauseUrl, { method: 'POST', body: pauseBody });
+        const pauseRes = await callMetaGraphJson(fetchImpl, pauseUrl, { method: 'POST', body: pauseBody });
         steps.push({
-          step: 'safety_pause_rollback',
-          status: 'rolled_back',
-          detail: `Ensured partial Meta campaign ${metaIds.campaignId} remains PAUSED.`,
+          step: objectId === metaIds.campaignId ? 'safety_pause_rollback' : `safety_pause_rollback_${objectId}`,
+          status: pauseRes.ok ? 'rolled_back' : 'failed',
+          detail: pauseRes.ok
+            ? `Ensured Meta object ${objectId} remains PAUSED.`
+            : pauseRes.errorMessage || `Could not pause Meta object ${objectId}.`,
         });
-      } catch {
-        // Record failure cleanly
+      } catch (pauseError: any) {
+        steps.push({ step: `safety_pause_rollback_${objectId}`, status: 'failed', detail: pauseError?.message || 'Rollback request failed.' });
       }
     }
 

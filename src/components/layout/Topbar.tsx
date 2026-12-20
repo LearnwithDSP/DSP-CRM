@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Plus, Menu, Search, CheckCheck, UserRound } from 'lucide-react';
+import { Bell, Plus, Menu, Search, CheckCheck, UserRound, BookOpen } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import type { InAppNotification } from '../../types/dspSmart';
@@ -10,6 +10,8 @@ interface TopbarProps {
   globalSearch: string;
   onGlobalSearchChange: (q: string) => void;
   onOpenQuickAction: () => void;
+  onToggleGuide: () => void;
+  guideOpen: boolean;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -17,6 +19,8 @@ export const Topbar: React.FC<TopbarProps> = ({
   globalSearch,
   onGlobalSearchChange,
   onOpenQuickAction,
+  onToggleGuide,
+  guideOpen,
 }) => {
   const {
     user,
@@ -147,6 +151,17 @@ export const Topbar: React.FC<TopbarProps> = ({
             />
           </div>
         )}
+
+        <button
+          type="button"
+          onClick={onToggleGuide}
+          aria-expanded={guideOpen}
+          aria-label={guideOpen ? 'Close section guide' : 'Open section guide'}
+          className={`h-9 rounded-lg border px-3 flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer ${guideOpen ? 'border-[#a9d5b7] bg-[#eef8f1] text-[#17683c]' : 'border-[#e6ece8] bg-white text-[#52635a] hover:bg-[#f5f8f6]'}`}
+        >
+          <BookOpen className="w-4 h-4"/>
+          <span className="hidden sm:inline">Guide</span>
+        </button>
 
         <button
           type="button"

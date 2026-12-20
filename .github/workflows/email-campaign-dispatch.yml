@@ -15,12 +15,12 @@ jobs:
     steps:
       - name: Process due email campaigns
         env:
-          DSP_SMART_PUBLIC_URL: ${{ vars.DSP_SMART_PUBLIC_URL }}
+          DSP_SMART_PUBLIC_URL: ${{ vars.DSP_SMART_PUBLIC_URL || 'https://dsp-crm-theta.vercel.app' }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           set -euo pipefail
           if [[ -z "${DSP_SMART_PUBLIC_URL}" || -z "${CRON_SECRET}" ]]; then
-            echo "::error::Configure repository variable DSP_SMART_PUBLIC_URL and secret CRON_SECRET."
+            echo "::error::Configure GitHub Actions secret CRON_SECRET. DSP_SMART_PUBLIC_URL defaults to the production DSP SMART URL; override it only if your production domain differs."
             exit 1
           fi
           BASE_URL="${DSP_SMART_PUBLIC_URL%/}"
