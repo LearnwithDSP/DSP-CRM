@@ -8,8 +8,8 @@ import { ContentMediaPreview } from '../content/ContentMediaPreview';
 type Connection = { connected: boolean; connection: null | { project_label: string; connected_at: string; last_validated_at: string; credit_balance: number | null } };
 type Generation = { id: string; provider_task_id: string; model: string; prompt: string; aspect_ratio: string; duration_seconds: number; status: 'PENDING'|'RUNNING'|'SUCCEEDED'|'FAILED'|'CANCELED'; output_url?: string | null; asset_id?: string | null; error_message?: string | null; created_at: string };
 const MODELS = [
-  { id: 'seedance2_5_flash', label: 'Seedance 2.5 Flash · Faster generation' },
-  { id: 'seedance2_5', label: 'Seedance 2.5 · Standard generation' },
+  { id: 'seedance2_5_flash', label: 'Seedance 2.5 Flash · Faster, lower-cost clips' },
+  { id: 'seedance2_5', label: 'Seedance 2.5 · Higher-quality generation' },
 ];
 const statusLabel = (status: Generation['status']) => status === 'SUCCEEDED' ? 'Completed' : status === 'FAILED' ? 'Failed' : status === 'CANCELED' ? 'Canceled' : status === 'RUNNING' ? 'Generating' : 'Queued';
 
