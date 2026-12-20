@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, ChevronRight, X } from 'lucide-react';
+import { BookOpen, ChevronRight, X } from 'lucide-react';
 import type { NavSectionKey } from '../../types/dspSmart';
 import { SECTION_LABELS } from './Sidebar';
 
@@ -37,8 +37,8 @@ const GUIDES: Partial<Record<NavSectionKey, Guide>> = {
   platform_admin: { summary: 'Platform Control Centre is for authorized platform-level administration and governance.', purpose: ['Review platform-wide organization and operational controls.', 'Manage administrative records within the permissions assigned to platform administrators.'], steps: ['Confirm you are using the platform administrator workspace.', 'Open the relevant administration area.', 'Review the organization or platform record before making changes.', 'Save only changes you are authorized to make and verify the resulting state.'], related: ['clients','billing','reports','settings'] },
 };
 
-type Props = { section: NavSectionKey; onNavigate: (section: NavSectionKey) => void; onClose: () => void };
-export const SectionGuide: React.FC<Props> = ({ section, onNavigate, onClose }) => {
+type Props = { section: NavSectionKey; availableSections: NavSectionKey[]; onNavigate: (section: NavSectionKey) => void; onClose: () => void };
+export const SectionGuide: React.FC<Props> = ({ section, availableSections, onNavigate, onClose }) => {
   const guide = GUIDES[section] || { summary: 'This section provides workspace tools for the selected business area.', purpose: ['Review the records and actions available in this module.'], steps: ['Select the correct workspace.', 'Review the information shown in this section.', 'Use the available controls and confirm the resulting status.'], related: ['dashboard'] as NavSectionKey[] };
   return (
     <aside className="w-full h-full min-h-0 bg-white border-l border-[#e6ece8] flex flex-col shadow-[-12px_0_32px_rgba(20,45,30,0.06)]">
@@ -53,7 +53,8 @@ export const SectionGuide: React.FC<Props> = ({ section, onNavigate, onClose }) 
         <section><p className="text-sm leading-6 text-[#405248]">{guide.summary}</p></section>
         <section><h3 className="text-[10px] uppercase tracking-[1.2px] font-bold text-[#718078] mb-3">What this section is for</h3><ul className="space-y-2.5">{guide.purpose.map((item,i)=><li key={i} className="flex gap-2 text-xs leading-5 text-[#33453a]"><span className="w-1.5 h-1.5 rounded-full bg-[#16834b] mt-1.5 shrink-0"/>{item}</li>)}</ul></section>
         <section><h3 className="text-[10px] uppercase tracking-[1.2px] font-bold text-[#718078] mb-3">Step-by-step</h3><ol className="space-y-3">{guide.steps.map((item,i)=><li key={i} className="flex gap-3"><span className="w-6 h-6 rounded-full bg-[#f0f5f1] text-[#17683c] text-[11px] font-bold flex items-center justify-center shrink-0">{i+1}</span><p className="text-xs leading-5 text-[#33453a] pt-0.5">{item}</p></li>)}</ol></section>
-        <section><h3 className="text-[10px] uppercase tracking-[1.2px] font-bold text-[#718078] mb-3">Related sections</h3><div className="space-y-1">{guide.related.map(key=><button key={key} type="button" onClick={()=>onNavigate(key)} className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[#edf1ee] hover:border-[#b9d9c3] hover:bg-[#f7fbf8] text-left text-xs font-semibold text-[#284433]"><span>{SECTION_LABELS[key]}</span><ChevronRight className="w-3.5 h-3.5 text-[#7c8b81]"/></button>)}</div></section>
+        <section><h3 className="text-[10px] uppercase tracking-[1.2px] font-bold text-[#718078] mb-3">Related sections</h3><div className="space-y-1">{guide.related.filter(key=>availableSections.includes(key)).map(key=><button key={key} type="button" onClick={()=>onNavigate(key)} className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[#edf1ee] hover:border-[#b9d9c3] hover:bg-[#f7fbf8] text-left text-xs font-semibold text-[#284433]"><span>{SECTION_LABELS[key]}</span><ChevronRight className="w-3.5 h-3.5 text-[#7c8b81]"/></button>)}</div></section>
+        <section><h3 className="text-[10px] uppercase tracking-[1.2px] font-bold text-[#718078] mb-3">Jump to any section</h3><div className="space-y-1">{availableSections.map(key=><button key={key} type="button" onClick={()=>onNavigate(key)} className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left text-xs transition-colors ${key===section?'bg-[#eef8f1] text-[#17683c] font-bold':'text-[#405248] hover:bg-[#f5f8f6]'}`}><span>{SECTION_LABELS[key]}</span><ChevronRight className="w-3.5 h-3.5 text-[#7c8b81]"/></button>)}</div></section>
         <p className="text-[10px] leading-4 text-[#89958d] border-t border-[#edf1ee] pt-3">The guide describes the current DSP SMART workflow and available module controls. Provider access, account permissions and workspace entitlements can affect which actions are available.</p>
       </div>
     </aside>
