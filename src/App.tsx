@@ -92,7 +92,7 @@ const DspSmartShell: React.FC = () => {
     intelligence: ['reports.read','okr.read','okr.review','org.manage'], marketing: ['marketing.read','marketing.write'],
     content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.write','inbox.reply'],
     programmatic: ['programmatic.read','programmatic.write'], publishers: ['publishers.read','publishers.write'],
-    inventory: ['inventory.read','inventory.write'], supply: ['supply.read','supply.write'], ai: ['ai.use'],
+    inventory: ['inventory.read','inventory.write'], supply: ['supply.read','supply.write'], ai: ['ai.use'], ai_video: ['ai.use','content.read','content.write'],
     automation: ['automation.read','automation.write'], students: ['students.read','students.write'],
     finance: ['finance.read','finance.write'], contracts: ['contracts.read','contracts.write'],
     integrations: ['integrations.read','integrations.write'], imports: ['imports.write','crm.write'],
