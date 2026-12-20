@@ -9,10 +9,22 @@ type Auth = (req: any, res: Response, next: NextFunction) => any;
 type Authorize = (req: any, res: Response, orgId: string, permission?: string | string[]) => Promise<boolean>;
 type Options = { serviceDb: SupabaseClient | null; requireAuth: Auth; assertOrgAccess: Authorize; fetchImpl?: typeof fetch };
 const RUNWAY_VERSION = '2024-11-06';
-const MODELS = new Set(['seedance2_5_flash','seedance2_5','veo3.1','veo3.1_fast','kling_4','kling_4_flash']);
+const MODELS = new Set(['seedance2_5_flash','seedance2_5']);
 const RATIOS = new Set(['1280:720','720:1280']);
 const DURATIONS = new Set([5,8,10]);
 const safeMessage = (value: unknown) => String(value || '').slice(0, 1200);
+
+async function validateRunwayKey(fetchImpl: typeof fetch, key: string): Promise<void> {
+  const response = await fetchImpl('https://api.dev.runwayml.com/v1/tasks/00000000-0000-4000-8000-000000000000', {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + key, 'X-Runway-Version': RUNWAY_VERSION },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (response.status === 401 || response.status === 403) throw new Error('Runway rejected this API key. Check that it was copied from the Developer Portal project API Keys page.');
+  if (response.status === 404 || response.ok) return;
+  const detail = await response.text().catch(() => '');
+  throw new Error(`Runway API key validation failed (${response.status}). ${detail.slice(0, 300)}`);
+}
 
 async function runwayRequest(fetchImpl: typeof fetch, path: string, key: string, init: RequestInit = {}) {
   const response = await fetchImpl('https://api.dev.runwayml.com/v1' + path, {
@@ -74,18 +86,18 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
     if (!UUID_REGEX.test(userId)) return res.status(401).json({ error: 'Authentication required.' });
     if (!apiKey || apiKey.length < 20 || apiKey.length > 500) return res.status(400).json({ error: 'Enter a valid Runway Developer API key.' });
     try {
-      const details = await runwayRequest(fetchImpl, '/organization', apiKey, { method: 'GET', headers: {} });
+      await validateRunwayKey(fetchImpl, apiKey);
       const { error: storeError } = await db.rpc('store_user_runway_secret', { p_user_id: userId, p_secret: apiKey });
       if (storeError) throw new Error('Runway key could not be stored securely in Supabase Vault.');
       const { error: upsertError } = await db.from('user_runway_connections').upsert({
         user_id: userId, project_label: projectLabel, last_validated_at: new Date().toISOString(),
-        credit_balance: Number.isFinite(Number(details?.creditBalance)) ? Number(details.creditBalance) : null,
+        credit_balance: null,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id' });
       if (upsertError) throw new Error('Runway key was validated but connection details could not be saved.');
       return res.setHeader('Cache-Control', 'no-store').json({
-        connected: true, creditBalance: Number.isFinite(Number(details?.creditBalance)) ? Number(details.creditBalance) : null,
-        tier: details?.tier?.name || details?.tier?.id || null,
+        connected: true, creditBalance: null,
+        tier: null,
       });
     } catch (error: any) {
       return res.status(error?.status || 422).json({ error: error?.message || 'Runway connection could not be verified.' });
