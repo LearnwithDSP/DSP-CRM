@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { R2_STORAGE_BUCKET, signR2DownloadUrl } from './r2Storage.ts';
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -688,10 +689,14 @@ async function publishPostToMetaSocial(params: {
       const slide = loadedSlides[index];
       let signedUrl: string | null = null;
       try {
-        const storageApi = (db as any).storage;
-        if (storageApi && typeof storageApi.from === 'function') {
-          const { data } = await storageApi.from(PADDY_ASSET_BUCKET).createSignedUrl(slide.asset.storagePath, 600);
-          if (typeof data?.signedUrl === 'string' && (data.signedUrl.startsWith('https://') || data.signedUrl.startsWith('http://'))) signedUrl = data.signedUrl;
+        if (slide.asset.storageBucket === R2_STORAGE_BUCKET) {
+          signedUrl = await signR2DownloadUrl(slide.asset.storagePath, 600);
+        } else {
+          const storageApi = (db as any).storage;
+          if (storageApi && typeof storageApi.from === 'function') {
+            const { data } = await storageApi.from(slide.asset.storageBucket || PADDY_ASSET_BUCKET).createSignedUrl(slide.asset.storagePath, 600);
+            if (typeof data?.signedUrl === 'string' && (data.signedUrl.startsWith('https://') || data.signedUrl.startsWith('http://'))) signedUrl = data.signedUrl;
+          }
         }
       } catch { signedUrl = null; }
       if (!signedUrl) return { outcome: 'manual_required', detail: `Instagram could not obtain a temporary HTTPS URL for carousel slide ${index + 1}. No carousel was published.` };
@@ -865,13 +870,15 @@ async function publishPostToMetaSocial(params: {
   // Attempt signed storage URL from private bucket for Meta Graph API ingestion
   let signedPublicUrl: string | null = null;
   try {
-    const storageApi = (db as any).storage;
-    if (storageApi && typeof storageApi.from === 'function') {
-      const { data: signedData } = await storageApi
-        .from(PADDY_ASSET_BUCKET)
-        .createSignedUrl(loadedMedia.asset.storagePath, 600);
-      if (signedData?.signedUrl && /^https?:\/\//i.test(signedData.signedUrl)) {
-        signedPublicUrl = signedData.signedUrl;
+    if (loadedMedia.asset.storageBucket === R2_STORAGE_BUCKET) {
+      signedPublicUrl = await signR2DownloadUrl(loadedMedia.asset.storagePath, 600);
+    } else {
+      const storageApi = (db as any).storage;
+      if (storageApi && typeof storageApi.from === 'function') {
+        const { data: signedData } = await storageApi
+          .from(loadedMedia.asset.storageBucket || PADDY_ASSET_BUCKET)
+          .createSignedUrl(loadedMedia.asset.storagePath, 600);
+        if (signedData?.signedUrl && /^https?:\/\//i.test(signedData.signedUrl)) signedPublicUrl = signedData.signedUrl;
       }
     }
   } catch {
