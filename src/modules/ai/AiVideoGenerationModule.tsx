@@ -10,10 +10,6 @@ type Generation = { id: string; provider_task_id: string; model: string; prompt:
 const MODELS = [
   { id: 'seedance2_5_flash', label: 'Seedance 2.5 Flash · Faster generation' },
   { id: 'seedance2_5', label: 'Seedance 2.5 · Standard generation' },
-  { id: 'veo3.1', label: 'Veo 3.1' },
-  { id: 'veo3.1_fast', label: 'Veo 3.1 Fast' },
-  { id: 'kling_4', label: 'Kling 4.0' },
-  { id: 'kling_4_flash', label: 'Kling 4.0 Flash' },
 ];
 const statusLabel = (status: Generation['status']) => status === 'SUCCEEDED' ? 'Completed' : status === 'FAILED' ? 'Failed' : status === 'CANCELED' ? 'Canceled' : status === 'RUNNING' ? 'Generating' : 'Queued';
 
