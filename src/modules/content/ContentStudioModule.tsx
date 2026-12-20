@@ -44,6 +44,7 @@ import type {
 type StudioTab = 'calendar' | 'planner' | 'channels';
 type CalendarViewMode = 'month' | 'week' | 'list';
 type CreativeChoice = 'none' | 'upload' | 'library' | 'ai';
+type EditableContentFormat = ContentPost['format'];
 
 const PLATFORMS: Array<{ value: ContentPost['platform']; label: string }> = [
   { value: 'instagram', label: 'Instagram' },
@@ -256,7 +257,7 @@ export const ContentStudioModule: React.FC = () => {
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editPlatform, setEditPlatform] = useState<ContentPost['platform']>('instagram');
-  const [editFormat, setEditFormat] = useState<ContentPost['format']>('static');
+  const [editFormat, setEditFormat] = useState<EditableContentFormat>('static');
   const [editTopic, setEditTopic] = useState('');
   const [editObjective, setEditObjective] = useState('');
   const [editCaption, setEditCaption] = useState('');
@@ -2388,11 +2389,11 @@ export const ContentStudioModule: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-3">
                         <label className="inline-flex items-center gap-2 rounded-lg bg-[#16834b] px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#116d3e] cursor-pointer transition-colors">
                           <Upload className="h-4 w-4" />
-                          {uploadingMedia ? 'Uploading…' : editFormat === 'carousel' ? 'CHOOSE FILES' : 'CHOOSE FILE'}
+                          {uploadingMedia ? 'Uploading…' : 'CHOOSE FILE'}
                           <input
                             type="file"
-                            multiple={editFormat === 'carousel'}
-                            accept={editFormat === 'carousel' ? 'image/png,image/jpeg,image/webp' : 'image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm'}
+                            multiple={false}
+                            accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm"
                             disabled={uploadingMedia}
                             onChange={handleFileUpload}
                             className="sr-only"
@@ -2401,7 +2402,7 @@ export const ContentStudioModule: React.FC = () => {
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-[#145c36]">Upload from your device</div>
                           <div className="mt-0.5 text-[10px] text-[#52635a]">
-                            {editFormat === 'carousel' ? 'Select multiple PNG, JPG or WebP slide graphics (10 MB max each). Selection order becomes slide order.' : 'Choose an image (10 MB max) or video (25 MB max).'}
+                            Choose an image (10 MB max) or video (25 MB max).
                           </div>
                         </div>
                       </div>
@@ -2432,7 +2433,7 @@ export const ContentStudioModule: React.FC = () => {
                     ) : (
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         {libraryAssets.map((asset) => {
-                          const isSelected = editFormat === 'carousel' ? editMediaAssetIds.includes(asset.id) : editMediaAssetId === asset.id;
+                          const isSelected = editMediaAssetId === asset.id;
                           return (
                             <div
                               key={asset.id}
@@ -2442,22 +2443,7 @@ export const ContentStudioModule: React.FC = () => {
                             >
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (editFormat === 'carousel') {
-                                    setEditMediaAssetIds((prev) => {
-                                      const next = prev.includes(asset.id)
-                                        ? prev.filter((id) => id !== asset.id)
-                                        : prev.length < 10 ? [...prev, asset.id] : prev;
-                                      setEditMediaAssetId(next[0] || null);
-                                      setEditCreativeSource(next.length ? 'library' : 'none');
-                                      return next;
-                                    });
-                                    setEditMediaMimeType(asset.mimeType);
-                                    setEditMediaFileName(asset.fileName);
-                                  } else {
-                                    handleAttachLibraryAsset(asset);
-                                  }
-                                }}
+                                onClick={() => handleAttachLibraryAsset(asset)}
                                 className="w-full text-left cursor-pointer"
                               >
                                 <div className="h-20 overflow-hidden rounded bg-[#f7faf8] flex items-center justify-center mb-1.5">
@@ -2489,47 +2475,6 @@ export const ContentStudioModule: React.FC = () => {
                         })}
                       </div>
                     )}
-                    {editFormat === 'carousel' && (
-                      <p className="mt-2 text-[10px] text-[#718078]">Select slides in the order they should appear. Selected slides: {editMediaAssetIds.length}. Use the ordering controls below to adjust.</p>
-                    )}
-                  </div>
-                )}
-
-                {editFormat === 'carousel' && editMediaAssetIds.length > 0 && (
-                  <div className="rounded-lg border border-[#e6ece8] bg-white p-3 space-y-2">
-                    <div className="text-xs font-semibold text-[#15221b]">Carousel slide order</div>
-                    {editMediaAssetIds.map((id, index) => {
-                      const asset = libraryAssets.find((item) => item.id === id);
-                      return (
-                        <div key={id} className="flex items-center gap-3 rounded-md bg-[#f7faf8] p-2">
-                          <span className="text-xs font-bold text-[#16834b] w-5 shrink-0">{index + 1}</span>
-                          <div className="w-20 h-20 shrink-0 overflow-hidden rounded-md border border-[#e1e9e3] bg-white flex items-center justify-center">
-                            {asset ? (
-                              <ContentMediaPreview
-                                orgId={effectiveOrgId}
-                                assetId={asset.id}
-                                mimeType={asset.mimeType}
-                                fileName={asset.fileName}
-                                alt={asset.title || `Carousel slide ${index + 1}`}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <span className="text-[9px] text-[#718078] text-center px-1">Preview unavailable</span>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11px] font-semibold text-[#33453a] truncate">{asset?.title || id}</div>
-                            <div className="text-[10px] text-[#718078]">{asset?.mimeType || 'Image'}</div>
-                          </div>
-                          <div className="flex flex-col gap-1 shrink-0">
-                            <button type="button" disabled={index === 0} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Up</button>
-                            <button type="button" disabled={index === editMediaAssetIds.length - 1} onClick={() => setEditMediaAssetIds((prev) => { const next = [...prev]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })} className="text-[10px] px-2 py-1 border rounded disabled:opacity-30">Down</button>
-                            <button type="button" onClick={() => setEditMediaAssetIds((prev) => prev.filter((item) => item !== id))} className="text-[10px] text-[#a13636] px-1">Remove</button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    <p className="text-[10px] text-[#718078]">A carousel needs 2–10 image slides. Only the selected slides above are sent for publishing.</p>
                   </div>
                 )}
 

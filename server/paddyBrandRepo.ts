@@ -11,6 +11,7 @@ import type {
 } from '../src/types/dspSmart.ts';
 import { incrementUsageCounterLive, checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import { recordAuditLogDb } from './supabaseRepo.ts';
+import { deleteR2Object, getR2Object, isR2Configured, putR2Object, R2_STORAGE_BUCKET } from './r2Storage.ts';
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PADDY_ASSET_BUCKET = 'paddy-brand-assets';
@@ -669,23 +670,10 @@ export async function storeBrandAssetDb(
   const safeName = sanitizeFileName(input.fileName || input.title || 'asset', validated.extension);
   const storagePath = `${input.organizationId}/${input.assetRole}/${assetId}_${safeName}`;
 
-  let storedInBucket = false;
-  try {
-    const storageApi = (db as any).storage;
-    if (storageApi && typeof storageApi.from === 'function') {
-      const { error: uploadErr } = await storageApi
-        .from(PADDY_ASSET_BUCKET)
-        .upload(storagePath, validated.buffer, {
-          contentType: validated.mimeType,
-          upsert: false,
-        });
-      if (!uploadErr) {
-        storedInBucket = true;
-      }
-    }
-  } catch {
-    storedInBucket = false;
-  }
+  // New writes go to private Cloudflare R2. Supabase Storage remains read-compatible
+  // for historical assets, but is not used as a silent fallback for new uploads.
+  if (!isR2Configured()) throw new Error('Cloudflare R2 is not configured; media upload is temporarily unavailable.');
+  await putR2Object(storagePath, validated.buffer, validated.mimeType);
 
   const insertPayload = {
     id: assetId,
@@ -705,9 +693,9 @@ export async function storeBrandAssetDb(
     width: validated.width,
     height: validated.height,
     aspect_ratio: validated.aspectRatio,
-    storage_bucket: PADDY_ASSET_BUCKET,
+    storage_bucket: R2_STORAGE_BUCKET,
     storage_path: storagePath,
-    binary_data_base64: storedInBucket ? null : validated.buffer.toString('base64'),
+    binary_data_base64: null,
     generation_prompt: input.generationPrompt || null,
     creative_spec: input.creativeSpec || null,
     reference_asset_ids: Array.isArray(input.referenceAssetIds)
@@ -765,14 +753,14 @@ export async function loadAssetBinaryForOrgDb(
   let buffer: Buffer | null = null;
   if (typeof row.binary_data_base64 === 'string' && row.binary_data_base64) {
     buffer = Buffer.from(row.binary_data_base64, 'base64');
+  } else if (row.storage_bucket === R2_STORAGE_BUCKET) {
+    try { buffer = await getR2Object(row.storage_path); } catch { buffer = null; }
   } else if ((db as any).storage && typeof (db as any).storage.from === 'function') {
+    // Legacy Supabase Storage asset compatibility.
     const { data: blobData, error: dlErr } = await (db as any).storage
       .from(row.storage_bucket || PADDY_ASSET_BUCKET)
       .download(row.storage_path);
-    if (!dlErr && blobData) {
-      const arrayBuffer = await blobData.arrayBuffer();
-      buffer = Buffer.from(arrayBuffer);
-    }
+    if (!dlErr && blobData) buffer = Buffer.from(await blobData.arrayBuffer());
   }
 
   if (!buffer || buffer.length === 0) return null;
@@ -812,11 +800,11 @@ export async function deleteBrandAssetDb(
 
   if (!existing) return false;
 
-  if ((db as any).storage && typeof (db as any).storage.from === 'function') {
-    await (db as any).storage
-      .from(existing.storage_bucket || PADDY_ASSET_BUCKET)
-      .remove([existing.storage_path])
-      .catch(() => {});
+  if (existing.storage_bucket === R2_STORAGE_BUCKET) {
+    await deleteR2Object(existing.storage_path).catch(() => {});
+  } else if ((db as any).storage && typeof (db as any).storage.from === 'function') {
+    await (db as any).storage.from(existing.storage_bucket || PADDY_ASSET_BUCKET)
+      .remove([existing.storage_path]).catch(() => {});
   }
 
   const { error } = await db

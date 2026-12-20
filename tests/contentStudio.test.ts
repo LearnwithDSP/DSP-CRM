@@ -762,7 +762,7 @@ test('Content Studio end-to-end: brainstorm, unscheduled multi-day plan, optiona
     });
     assert.equal(pngReplaceRes.status, 201);
     const pngJson = await pngReplaceRes.json();
-    assert.equal(pngJson.asset.mimeType, 'image/png');
+    assert.equal(pngJson.asset.mimeType, 'image/webp');
     assert.ok(
       !harness.serviceDb.__state.tables.brand_creative_assets.some((a: any) => a.id === mp4AssetId),
       'Exclusive replaced upload should be cleaned up when no longer referenced'
