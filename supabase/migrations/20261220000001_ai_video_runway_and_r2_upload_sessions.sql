@@ -57,7 +57,7 @@ declare v_id uuid;
 begin
   if auth.role() <> 'service_role' then raise exception 'service role required'; end if;
   delete from public.user_runway_secret_references where user_id=p_user_id returning vault_secret_id into v_id;
-  if v_id is not null then perform vault.delete_secret(v_id); end if;
+  if v_id is not null then delete from vault.secrets where id=v_id; end if;
   return v_id is not null;
 end; $$;
 
