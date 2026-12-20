@@ -1,0 +1,82 @@
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+const required = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET_NAME'] as const;
+export const R2_STORAGE_BUCKET = 'r2-primary';
+
+function clean(value: unknown): string {
+  return String(value ?? '').trim().replace(/^["']|["']$/g, '');
+}
+export function isR2Configured(): boolean {
+  return required.every((key) => Boolean(clean(process.env[key]))) &&
+    Boolean(clean(process.env.R2_ENDPOINT) || clean(process.env.R2_ACCOUNT_ID));
+}
+function client(): S3Client {
+  if (!isR2Configured()) throw new Error('Cloudflare R2 storage is not configured.');
+  const endpoint = clean(process.env.R2_ENDPOINT) ||
+    `https://${clean(process.env.R2_ACCOUNT_ID)}.r2.cloudflarestorage.com`;
+  return new S3Client({
+    region: 'auto',
+    endpoint,
+    forcePathStyle: true,
+    credentials: {
+      accessKeyId: clean(process.env.R2_ACCESS_KEY_ID),
+      secretAccessKey: clean(process.env.R2_SECRET_ACCESS_KEY),
+    },
+  });
+}
+function bucket(): string {
+  const value = clean(process.env.R2_BUCKET_NAME);
+  if (!value) throw new Error('Cloudflare R2 bucket is not configured.');
+  return value;
+}
+export async function putR2Object(key: string, body: Buffer, contentType: string) {
+  await client().send(new PutObjectCommand({
+    Bucket: bucket(), Key: key, Body: body, ContentType: contentType,
+    ContentLength: body.length,
+  }));
+}
+export async function getR2Object(key: string): Promise<Buffer> {
+  const result = await client().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
+  if (!result.Body) throw new Error('Stored media is unavailable.');
+  return Buffer.from(await result.Body.transformToByteArray());
+}
+export async function deleteR2Object(key: string): Promise<void> {
+  await client().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }));
+}
+export async function headR2Object(key: string) {
+  return client().send(new HeadObjectCommand({ Bucket: bucket(), Key: key }));
+}
+export async function createR2MultipartUpload(key: string, contentType: string) {
+  const result = await client().send(new CreateMultipartUploadCommand({
+    Bucket: bucket(), Key: key, ContentType: contentType,
+  }));
+  if (!result.UploadId) throw new Error('Unable to create multipart upload.');
+  return result.UploadId;
+}
+export async function signR2UploadPart(key: string, uploadId: string, partNumber: number, expiresIn = 900) {
+  return getSignedUrl(client(), new UploadPartCommand({
+    Bucket: bucket(), Key: key, UploadId: uploadId, PartNumber: partNumber,
+  }), { expiresIn });
+}
+export async function completeR2MultipartUpload(
+  key: string, uploadId: string, parts: Array<{ ETag: string; PartNumber: number }>
+) {
+  return client().send(new CompleteMultipartUploadCommand({
+    Bucket: bucket(), Key: key, UploadId: uploadId,
+    MultipartUpload: { Parts: parts.sort((a, b) => a.PartNumber - b.PartNumber) },
+  }));
+}
+export async function abortR2MultipartUpload(key: string, uploadId: string) {
+  await client().send(new AbortMultipartUploadCommand({ Bucket: bucket(), Key: key, UploadId: uploadId }));
+}
