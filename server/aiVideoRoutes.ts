@@ -54,7 +54,7 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
     if (!serviceDb) res.status(503).json({ error: 'AI Video service is unavailable.' });
     return serviceDb;
   };
-  const resolveOrg = async (req: any, res: Response, permission: string) => {
+  const resolveOrg = async (req: any, res: Response, permission: string | string[]) => {
     const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
     if (error) { res.status(400).json({ error }); return null; }
     if (!(await assertOrgAccess(req, res, orgId, permission))) return null;
