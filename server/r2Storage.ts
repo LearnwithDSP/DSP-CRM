@@ -93,6 +93,10 @@ export async function signR2UploadPart(key: string, uploadId: string, partNumber
     Bucket: bucket(), Key: key, UploadId: uploadId, PartNumber: partNumber,
   }), { expiresIn });
 }
+export async function signR2DownloadUrl(key: string, expiresIn = 600): Promise<string> {
+  if (useInMemoryTestStorage) throw new Error('Signed R2 URLs are unavailable in test storage.');
+  return getSignedUrl(client(), new GetObjectCommand({ Bucket: bucket(), Key: key }), { expiresIn });
+}
 export async function completeR2MultipartUpload(
   key: string, uploadId: string, parts: Array<{ ETag: string; PartNumber: number }>
 ) {
