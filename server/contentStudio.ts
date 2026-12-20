@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { abortR2MultipartUpload, completeR2MultipartUpload, createR2MultipartUpload, headR2Object, isR2Configured, R2_STORAGE_BUCKET, signR2DownloadUrl, signR2UploadPart } from './r2Storage.ts';
+import { abortR2MultipartUpload, completeR2MultipartUpload, createR2MultipartUpload, headR2Object, isR2Configured, R2_STORAGE_BUCKET, signR2DownloadUrl, signR2UploadPart, putR2Object, deleteR2Object } from './r2Storage.ts';
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -2100,6 +2100,55 @@ STRICT RULES:
       });
     } catch (err) {
       return handleError(res, err, 'Unable to load workspace media library.');
+    }
+  });
+
+  app.post('/api/content/media/migrate-legacy-to-r2', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const db = getDb(req, serviceDb);
+      if (!db) return res.status(503).json({ error: 'Database not configured.' });
+      const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
+      if (error) return res.status(400).json({ error });
+      if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
+      if (!isR2Configured()) return res.status(503).json({ error: 'Cloudflare R2 is not configured.' });
+      const { data: rows, error: listError } = await db.from('brand_creative_assets')
+        .select('id,storage_bucket,storage_path,mime_type,file_name')
+        .eq('organization_id', orgId).order('created_at', { ascending: true }).limit(1000);
+      if (listError) throw new Error('Unable to list workspace media assets for migration.');
+      const legacy = (rows || []).filter((row: any) => row.storage_bucket !== R2_STORAGE_BUCKET);
+      const results: Array<{ assetId: string; status: 'migrated' | 'failed'; message?: string }> = [];
+      for (const row of legacy) {
+        let destination = '';
+        try {
+          const loaded = await loadAssetBinaryForOrgDb(db, orgId, row.id);
+          if (!loaded?.buffer?.length) throw new Error('Original media could not be read from its existing storage.');
+          const mime = loaded.asset.mimeType || row.mime_type || 'application/octet-stream';
+          const extension = mime.includes('video') ? 'mp4' : mime.includes('png') ? 'png' : mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'bin';
+          destination = `${orgId}/migrated-assets/${row.id}.${extension}`;
+          await putR2Object(destination, loaded.buffer, mime);
+          const { error: updateError } = await db.from('brand_creative_assets').update({
+            storage_bucket: R2_STORAGE_BUCKET, storage_path: destination,
+            binary_data_base64: null, updated_at: new Date().toISOString(),
+          }).eq('id', row.id).eq('organization_id', orgId);
+          if (updateError) {
+            await deleteR2Object(destination).catch(() => {});
+            throw new Error('R2 copy succeeded but the media record could not be updated.');
+          }
+          results.push({ assetId: row.id, status: 'migrated' });
+        } catch (assetError: any) {
+          results.push({ assetId: row.id, status: 'failed', message: String(assetError?.message || 'Migration failed.').slice(0, 300) });
+        }
+      }
+      return res.json({
+        totalLegacyAssets: legacy.length,
+        migrated: results.filter((item) => item.status === 'migrated').length,
+        failed: results.filter((item) => item.status === 'failed').length,
+        results,
+        legacyObjectsPreserved: true,
+      });
+    } catch (err: any) {
+      return handleError(res, err, 'Unable to migrate legacy workspace media to Cloudflare R2.');
     }
   });
 
