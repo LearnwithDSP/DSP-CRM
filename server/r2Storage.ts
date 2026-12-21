@@ -8,6 +8,7 @@ import {
   UploadPartCommand,
   CompleteMultipartUploadCommand,
   AbortMultipartUploadCommand,
+  ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -60,6 +61,20 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
     }));
   } catch (err: any) {
     const metadata = err?.$metadata || {};
+    // Diagnostic only: test bucket-level ListBucket access after a failed PutObject.
+    // No object keys, credentials, or file contents are logged.
+    let listAccess: 'allowed' | 'denied' | 'error' = 'error';
+    let listErrorCode: string | null = null;
+    let listHttpStatus: number | null = null;
+    try {
+      await client().send(new ListObjectsV2Command({ Bucket: configuredBucket, MaxKeys: 1 }));
+      listAccess = 'allowed';
+    } catch (listErr: any) {
+      listAccess = 'denied';
+      const listMeta = listErr?.$metadata || {};
+      listErrorCode = String(listErr?.Code || listErr?.code || listErr?.name || 'Error').slice(0, 100);
+      listHttpStatus = Number.isFinite(Number(listMeta.httpStatusCode)) ? Number(listMeta.httpStatusCode) : null;
+    }
     let endpointHost: string | null = null;
     try { endpointHost = new URL(configuredEndpoint).host; } catch { endpointHost = 'invalid-endpoint'; }
     // Safe diagnostics only: never log keys, secrets, object keys, request headers or file data.
@@ -68,7 +83,9 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
       endpointHost,
       bucket: configuredBucket,
       region: 'auto',
-      forcePathStyle: true,
+      listAccess,
+      listErrorCode,
+      listHttpStatus,
       hasAccessKeyId: Boolean(clean(process.env.R2_ACCESS_KEY_ID)),
       hasSecretAccessKey: Boolean(clean(process.env.R2_SECRET_ACCESS_KEY)),
       errorName: String(err?.name || 'Error').slice(0, 100),
