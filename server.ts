@@ -34,6 +34,7 @@ import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRout
 import { registerKnowledgeBaseRoutes } from './server/knowledgeBaseRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
 import { registerAiVideoRoutes } from './server/aiVideoRoutes.ts';
+import { runR2Diagnostics } from './server/r2Storage.ts';
 import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
 import { registerWorkspaceTeamRoutes } from './server/workspaceTeams.ts';
@@ -3854,6 +3855,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     try {
       const diagnostics = await runSystemDiagnosticsDb(req.dbClient || supabaseServer, Boolean(SUPABASE_SERVICE_ROLE_KEY));
       res.json(diagnostics);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/platform-admin/r2-diagnostics', requireAuth, requirePlatformAdmin, async (_req: AuthedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const report = await runR2Diagnostics();
+      res.json(report);
     } catch (err) {
       next(err);
     }
