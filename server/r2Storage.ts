@@ -51,10 +51,36 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
     testObjects.set(key, { body: Buffer.from(body), contentType });
     return;
   }
-  await client().send(new PutObjectCommand({
-    Bucket: bucket(), Key: key, Body: body, ContentType: contentType,
-    ContentLength: body.length,
-  }));
+  const configuredEndpoint = clean(process.env.R2_ENDPOINT) ||
+    `https://${clean(process.env.R2_ACCOUNT_ID)}.r2.cloudflarestorage.com`;
+  const configuredBucket = bucket();
+  try {
+    await client().send(new PutObjectCommand({
+      Bucket: configuredBucket, Key: key, Body: body, ContentType: contentType,
+      ContentLength: body.length,
+    }));
+  } catch (err: any) {
+    const metadata = err?.$metadata || {};
+    let endpointHost: string | null = null;
+    try { endpointHost = new URL(configuredEndpoint).host; } catch { endpointHost = 'invalid-endpoint'; }
+    // Safe diagnostics only: never log keys, secrets, object keys, request headers or file data.
+    console.error('[r2.put-object] failed', JSON.stringify({
+      operation: 'PutObject',
+      endpointHost,
+      bucket: configuredBucket,
+      region: 'auto',
+      forcePathStyle: true,
+      hasAccessKeyId: Boolean(clean(process.env.R2_ACCESS_KEY_ID)),
+      hasSecretAccessKey: Boolean(clean(process.env.R2_SECRET_ACCESS_KEY)),
+      errorName: String(err?.name || 'Error').slice(0, 100),
+      errorMessage: String(err?.message || 'Unknown error').slice(0, 300),
+      providerCode: String(err?.Code || err?.code || '').slice(0, 100) || null,
+      httpStatusCode: Number.isFinite(Number(metadata.httpStatusCode)) ? Number(metadata.httpStatusCode) : null,
+      requestId: String(metadata.requestId || '').slice(0, 120) || null,
+      extendedRequestId: String(metadata.extendedRequestId || '').slice(0, 120) || null,
+    }));
+    throw err;
+  }
 }
 export async function getR2Object(key: string): Promise<Buffer> {
   if (useInMemoryTestStorage) {
