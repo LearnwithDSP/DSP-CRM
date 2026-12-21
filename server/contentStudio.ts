@@ -2496,12 +2496,13 @@ STRICT RULES:
 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
-      // Platform administrators may operate workspace content after the active workspace has been
-      // resolved and validated. Other users must hold the normal content-write or org-manage permission.
-      const canAccessCreative = req.isPlatformAdmin
-        ? await assertOrgAccess(req, res, orgId)
-        : await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']);
-      if (!canAccessCreative) return;
+      // Platform-admin status is established by the server authentication middleware.
+      // A platform admin may generate creatives in the selected workspace without being a
+      // workspace member; the post lookup below remains strictly scoped to this orgId.
+      // Non-platform users continue through the normal workspace membership + RBAC checks.
+      if (!req.isPlatformAdmin) {
+        if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      }
 
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
