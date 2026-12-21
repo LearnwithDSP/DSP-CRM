@@ -34,7 +34,6 @@ function client(): S3Client {
   return new S3Client({
     region: 'auto',
     endpoint,
-    forcePathStyle: true,
     credentials: {
       accessKeyId: clean(process.env.R2_ACCESS_KEY_ID),
       secretAccessKey: clean(process.env.R2_SECRET_ACCESS_KEY),
