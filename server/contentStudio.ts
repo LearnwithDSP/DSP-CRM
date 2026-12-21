@@ -2490,6 +2490,9 @@ STRICT RULES:
 
   app.post('/api/content/posts/:id/generate-creative', requireAuth, async (req: any, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const diagnosticId = crypto.randomUUID();
+    let diagnosticStage = 'request_received';
+    res.setHeader('X-Diagnostic-Id', diagnosticId);
     try {
       const db = getDb(req, serviceDb);
       if (!db) return res.status(503).json({ error: 'Database not configured.' });
@@ -2550,6 +2553,7 @@ STRICT RULES:
         .filter(Boolean)
         .join('\n');
 
+      diagnosticStage = 'openai_image_generation';
       const generator = imageGenerator ?? createOpenAiImageGenerator();
       const generated = await generator.generateImage({
         prompt,
@@ -2557,11 +2561,13 @@ STRICT RULES:
         qualityMode,
       });
 
+      diagnosticStage = 'storage_quota_check';
       const generatedStorageMb = Math.max(0.01, generated.buffer.length / (1024 * 1024));
       const generatedStorageGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', generatedStorageMb);
       if (!generatedStorageGate.allowed) return res.status(generatedStorageGate.statusCode).json({
         error: generatedStorageGate.reason, upgradeRequired: true, quota: generatedStorageGate.upgradePrompt,
       });
+      diagnosticStage = 'r2_upload_and_asset_record';
       const actor = req.user as UserProfile;
       const stored = await storeBrandAssetDb(db, {
         organizationId: orgId,
@@ -2579,6 +2585,7 @@ STRICT RULES:
         approvalStatus: 'generated',
       });
 
+      diagnosticStage = 'content_post_update';
       const previousAssetId = post.media_asset_id || null;
       const fileUrl = `/api/content/media/${stored.id}/file`;
       const { data: updated, error: updErr } = await db
@@ -2601,6 +2608,7 @@ STRICT RULES:
         return res.status(400).json({ error: updErr?.message || 'Generated creative, but could not link to post.' });
       }
 
+      diagnosticStage = 'post_generation_cleanup_and_usage';
       await cleanupOrphanContentMediaAsset(db, orgId, previousAssetId, stored.id, actor);
       await incrementUsageCounterLive(db, orgId, { aiRequests: 1, aiTokens: 600 });
 
@@ -2610,7 +2618,19 @@ STRICT RULES:
         post: mapContentPostRow(updated, orgRow?.name || 'Workspace'),
         modelUsed: generated.modelUsed,
       });
-    } catch (err) {
+    } catch (err: any) {
+      const awsMeta = err?.$metadata || {};
+      // Never log credentials, request headers, prompts, image bytes, or user data.
+      console.error('[content-studio.generate-creative] diagnostic failure', JSON.stringify({
+        diagnosticId,
+        stage: diagnosticStage,
+        errorName: String(err?.name || 'Error').slice(0, 100),
+        errorMessage: String(err?.message || 'Unknown error').slice(0, 500),
+        status: Number.isFinite(Number(err?.status)) ? Number(err.status) : null,
+        providerCode: String(err?.Code || err?.code || err?.codeName || '').slice(0, 120) || null,
+        httpStatusCode: Number.isFinite(Number(awsMeta?.httpStatusCode)) ? Number(awsMeta.httpStatusCode) : null,
+        providerRequestId: String(awsMeta?.requestId || awsMeta?.extendedRequestId || '').slice(0, 160) || null,
+      }));
       return handleError(res, err, 'Optional Paddy AI creative generation failed.');
     }
   });
