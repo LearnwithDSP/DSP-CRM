@@ -35,6 +35,7 @@ import { registerKnowledgeBaseRoutes } from './server/knowledgeBaseRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
 import { registerAiVideoRoutes } from './server/aiVideoRoutes.ts';
 import { runR2Diagnostics } from './server/r2Storage.ts';
+import { resolvePlatformAdminAuthorization, type PlatformTeamAuthRow } from './server/platformAdminAuth.ts';
 import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
 import { registerWorkspaceTeamRoutes } from './server/workspaceTeams.ts';
@@ -317,147 +318,217 @@ interface SupabaseProfileRow {
   platform_role: string | null;
 }
 
-async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!token) {
-    return res.status(401).json({ error: 'Authentication required.' });
-  }
+interface PlatformAuthOverrides {
+  supabaseClient?: SupabaseClient | null;
+  userClientFactory?: (token: string) => SupabaseClient;
+}
 
-  // 1. Check local HMAC session token (only if Supabase is not configured)
-  const localPayload = verifySessionToken(token);
-  if (localPayload && !supabaseServer) {
-    const foundUser = dbStore.users.find((u) => u.id === localPayload.sub);
-    if (!foundUser) {
-      return res.status(401).json({ error: 'Session user not found.' });
+function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
+  const activeSupabase =
+    authOverrides?.supabaseClient !== undefined
+      ? authOverrides.supabaseClient
+      : supabaseServer;
+  const makeUserClient =
+    authOverrides?.userClientFactory ??
+    ((token: string) => {
+      const jwtClientKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
+      return createClient(SUPABASE_URL, jwtClientKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { headers: { Authorization: `Bearer ${token}` } },
+      });
+    });
+  const hasExplicitServiceOverride = authOverrides?.supabaseClient !== undefined;
+
+  async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ error: 'Authentication required.' });
     }
-    const { passwordHash: _, ...safeUser } = foundUser;
-    req.user = safeUser;
-    req.isPlatformAdmin = isPlatformAdminUser(safeUser.id, safeUser.isPlatformSuperAdmin);
-    req.isDspInternalTeam = isDspInternalTeamMember(safeUser.id, safeUser.isPlatformSuperAdmin);
-    req.platformRole = safeUser.isPlatformSuperAdmin ? 'super_admin' : null;
-    req.dbClient = null;
-    return next();
-  }
 
-  // 2. Verify Supabase Auth JWT & evaluate live user_profiles + public.is_platform_admin()
-  if (supabaseServer) {
-    try {
-      const { data, error } = await supabaseServer.auth.getUser(token);
-      if (!error && data.user) {
-        const authUser = data.user;
-        const jwtClientKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
-        const userSupabase = createClient(SUPABASE_URL, jwtClientKey, {
-          auth: { persistSession: false, autoRefreshToken: false },
-          global: { headers: { Authorization: `Bearer ${token}` } },
-        });
+    // 1. Check local HMAC session token (only if Supabase is not configured)
+    const localPayload = verifySessionToken(token);
+    if (localPayload && !activeSupabase) {
+      const foundUser = dbStore.users.find((u) => u.id === localPayload.sub);
+      if (!foundUser) {
+        return res.status(401).json({ error: 'Session user not found.' });
+      }
+      const { passwordHash: _, ...safeUser } = foundUser;
+      req.user = safeUser;
+      req.isPlatformAdmin = isPlatformAdminUser(safeUser.id, safeUser.isPlatformSuperAdmin);
+      req.isDspInternalTeam = isDspInternalTeamMember(safeUser.id, safeUser.isPlatformSuperAdmin);
+      req.platformRole = req.isPlatformAdmin
+        ? safeUser.isPlatformSuperAdmin
+          ? 'super_admin'
+          : 'platform_admin'
+        : null;
+      req.dbClient = null;
+      return next();
+    }
 
-        let profile: SupabaseProfileRow | null = null;
-        let rpcIsPlatformAdmin = false;
+    // 2. Verify Supabase Auth JWT & evaluate live user_profiles + platform_team_members + public.is_platform_admin()
+    if (activeSupabase) {
+      try {
+        const { data, error } = await activeSupabase.auth.getUser(token);
+        if (!error && data.user) {
+          const authUser = data.user;
+          const userSupabase = makeUserClient(token);
 
-        const [profileRes, rpcAdminRes] = await Promise.all([
-          userSupabase
-            .from('user_profiles')
-            .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
-            .eq('id', authUser.id)
-            .maybeSingle<SupabaseProfileRow>(),
-          userSupabase.rpc('is_platform_admin'),
-        ]);
+          let profile: SupabaseProfileRow | null = null;
+          let teamMember: PlatformTeamAuthRow | null = null;
+          let rpcIsPlatformAdmin = false;
 
-        if (!profileRes.error && profileRes.data) {
-          profile = profileRes.data;
-        } else if (SUPABASE_SERVICE_ROLE_KEY) {
-          const fallbackProfile = await supabaseServer
-            .from('user_profiles')
-            .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
-            .eq('id', authUser.id)
-            .maybeSingle<SupabaseProfileRow>();
-          if (!fallbackProfile.error && fallbackProfile.data) {
-            profile = fallbackProfile.data;
-          }
-        }
+          const [profileRes, rpcAdminRes, teamRes] = await Promise.all([
+            userSupabase
+              .from('user_profiles')
+              .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
+              .eq('id', authUser.id)
+              .maybeSingle<SupabaseProfileRow>(),
+            userSupabase.rpc('is_platform_admin'),
+            userSupabase
+              .from('platform_team_members')
+              .select('platform_role, is_active')
+              .eq('user_id', authUser.id)
+              .maybeSingle<PlatformTeamAuthRow>(),
+          ]);
 
-        if (!rpcAdminRes.error && typeof rpcAdminRes.data === 'boolean') {
-          rpcIsPlatformAdmin = rpcAdminRes.data;
-        }
+          const canUseServiceFallback = Boolean(SUPABASE_SERVICE_ROLE_KEY || hasExplicitServiceOverride);
 
-        if (profile && profile.id !== authUser.id) {
-          return res.status(401).json({ error: 'Authenticated profile mismatch.' });
-        }
-
-        if (profile && profile.status && profile.status !== 'active') {
-          return res.status(403).json({ error: `Account is ${profile.status} and cannot access the workspace.` });
-        }
-
-        const profileRole = normalizePlatformRole(profile?.platform_role);
-        const qualifiesViaProfile = Boolean(
-          (!profile?.status || profile.status === 'active') &&
-            (profile?.is_platform_super_admin === true ||
-              profileRole === 'super_admin' ||
-              profileRole === 'platform_admin')
-        );
-
-        let isPlatformAdmin = rpcIsPlatformAdmin || qualifiesViaProfile;
-        let resolvedPlatformRole: PlatformTeamRole | null =
-          profileRole || (isPlatformAdmin ? 'super_admin' : null);
-
-        if (!isPlatformAdmin) {
-          const teamRes = await userSupabase
-            .from('platform_team_members')
-            .select('platform_role, is_active')
-            .eq('user_id', authUser.id)
-            .eq('is_active', true)
-            .maybeSingle<{ platform_role: string; is_active: boolean }>();
-
-          if (!teamRes.error && teamRes.data?.is_active) {
-            const teamRole = normalizePlatformRole(teamRes.data.platform_role);
-            if (teamRole) {
-              resolvedPlatformRole = teamRole;
-              if (teamRole === 'super_admin' || teamRole === 'platform_admin') {
-                isPlatformAdmin = true;
-              }
+          if (!profileRes.error && profileRes.data) {
+            profile = profileRes.data;
+          } else if (canUseServiceFallback) {
+            const fallbackProfile = await activeSupabase
+              .from('user_profiles')
+              .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
+              .eq('id', authUser.id)
+              .maybeSingle<SupabaseProfileRow>();
+            if (!fallbackProfile.error && fallbackProfile.data) {
+              profile = fallbackProfile.data;
             }
           }
+
+          if (!teamRes.error && teamRes.data) {
+            teamMember = teamRes.data;
+          } else if (canUseServiceFallback) {
+            const fallbackTeam = await activeSupabase
+              .from('platform_team_members')
+              .select('platform_role, is_active')
+              .eq('user_id', authUser.id)
+              .maybeSingle<PlatformTeamAuthRow>();
+            if (!fallbackTeam.error && fallbackTeam.data) {
+              teamMember = fallbackTeam.data;
+            }
+          }
+
+          if (!rpcAdminRes.error && typeof rpcAdminRes.data === 'boolean') {
+            rpcIsPlatformAdmin = rpcAdminRes.data;
+          }
+
+          if (profile && profile.id !== authUser.id) {
+            return res.status(401).json({ error: 'Authenticated profile mismatch.' });
+          }
+
+          if (profile && profile.status && profile.status.trim().toLowerCase() !== 'active') {
+            return res.status(403).json({ error: `Account is ${profile.status} and cannot access the workspace.` });
+          }
+
+          const authz = resolvePlatformAdminAuthorization({
+            profile,
+            teamMember,
+            rpcIsPlatformAdmin,
+          });
+
+          const resolvedEmail = (profile?.email || authUser.email || '').trim();
+          const resolvedFullName =
+            profile?.full_name?.trim() ||
+            (authUser.user_metadata?.full_name as string)?.trim() ||
+            resolvedEmail ||
+            'Workspace User';
+          const resolvedInitials =
+            profile?.avatar_initials?.trim() ||
+            resolvedFullName
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((p) => p[0] || '')
+              .join('')
+              .toUpperCase() ||
+            'U';
+
+          req.user = {
+            id: authUser.id,
+            fullName: resolvedFullName,
+            email: resolvedEmail,
+            avatarInitials: resolvedInitials,
+            isPlatformSuperAdmin: authz.isSuperAdmin,
+          };
+          req.authMetadata = (authUser.user_metadata || {}) as Record<string, any>;
+          req.isPlatformAdmin = authz.isPlatformAdmin;
+          req.isDspInternalTeam = authz.isDspInternalTeam;
+          req.platformRole = authz.platformRole;
+          // Use service role client when present for server-validated writes; otherwise user-scoped JWT client
+          req.dbClient =
+            hasExplicitServiceOverride || SUPABASE_SERVICE_ROLE_KEY ? activeSupabase : userSupabase;
+          return next();
         }
-
-        const resolvedEmail = (profile?.email || authUser.email || '').trim();
-        const resolvedFullName =
-          profile?.full_name?.trim() ||
-          (authUser.user_metadata?.full_name as string)?.trim() ||
-          resolvedEmail ||
-          'Workspace User';
-        const resolvedInitials =
-          profile?.avatar_initials?.trim() ||
-          resolvedFullName
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((p) => p[0] || '')
-            .join('')
-            .toUpperCase() ||
-          'U';
-
-        req.user = {
-          id: authUser.id,
-          fullName: resolvedFullName,
-          email: resolvedEmail,
-          avatarInitials: resolvedInitials,
-          isPlatformSuperAdmin: isPlatformAdmin,
-        };
-        req.authMetadata = (authUser.user_metadata || {}) as Record<string, any>;
-        req.isPlatformAdmin = isPlatformAdmin;
-        req.isDspInternalTeam = Boolean(isPlatformAdmin || resolvedPlatformRole);
-        req.platformRole = resolvedPlatformRole || (isPlatformAdmin ? 'super_admin' : null);
-        // Use service role client when present for server-validated writes; otherwise user-scoped JWT client
-        req.dbClient = SUPABASE_SERVICE_ROLE_KEY ? supabaseServer : userSupabase;
-        return next();
+      } catch (err) {
+        console.error('Supabase JWT verification error:', err);
+        return res.status(401).json({ error: 'Unable to verify authentication session.' });
       }
-    } catch (err) {
-      console.error('Supabase JWT verification error:', err);
-      return res.status(401).json({ error: 'Unable to verify authentication session.' });
+    }
+
+    return res.status(401).json({ error: 'Invalid or expired authentication token.' });
+  }
+
+  async function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+    if (!req.user || !req.isPlatformAdmin) {
+      return res.status(403).json({
+        error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
+      });
+    }
+    // MFA enforcement is explicitly staged until the administrator enrollment UI is enabled.
+    // When enabled, verify AAL2 against Supabase Auth using the presented JWT; never trust client claims.
+    if (process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' && activeSupabase) {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) return res.status(401).json({ error: 'Authentication required.' });
+      try {
+        const { data: assurance, error: assuranceError } = await activeSupabase.auth.mfa.getAuthenticatorAssuranceLevel(token);
+        if (assuranceError || assurance?.currentLevel !== 'aal2') {
+          return res.status(403).json({
+            code: 'PLATFORM_ADMIN_MFA_REQUIRED',
+            error: 'Multi-factor authentication is required for platform administrator controls.',
+            currentLevel: assurance?.currentLevel || 'aal1',
+            nextLevel: assurance?.nextLevel || null,
+          });
+        }
+      } catch {
+        return res.status(503).json({ error: 'Unable to verify administrator MFA assurance.' });
+      }
+    }
+    try {
+      const db = req.dbClient;
+      if (db) {
+        const activeOrgId = String(req.headers['x-organization-id'] || '');
+        if (!isUuid(activeOrgId)) {
+          return res.status(403).json({ error: 'Switch to your internal DSP CRM workspace to access platform controls.' });
+        }
+        const ownOrganizations = await getAccessibleOrganizationsDb(db, req.user, false);
+        const activeOrganization = ownOrganizations.find((org) => org.id === activeOrgId);
+        if (
+          !activeOrganization ||
+          activeOrganization.organizationType !== 'internal' ||
+          activeOrganization.status !== 'active'
+        ) {
+          return res.status(403).json({ error: 'Platform controls are available only from your internal DSP CRM workspace.' });
+        }
+      }
+      next();
+    } catch (error) {
+      next(error);
     }
   }
 
-  return res.status(401).json({ error: 'Invalid or expired authentication token.' });
+  return { requireAuth, requirePlatformAdmin };
 }
 
 async function assertOrgAccess(
@@ -521,50 +592,7 @@ async function assertOrgAccess(
   return true;
 }
 
-async function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.user || !req.isPlatformAdmin) {
-    return res.status(403).json({
-      error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
-    });
-  }
-  // MFA enforcement is explicitly staged until the administrator enrollment UI is enabled.
-  // When enabled, verify AAL2 against Supabase Auth using the presented JWT; never trust client claims.
-  if (process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' && supabaseServer) {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    if (!token) return res.status(401).json({ error: 'Authentication required.' });
-    try {
-      const { data: assurance, error: assuranceError } = await supabaseServer.auth.mfa.getAuthenticatorAssuranceLevel(token);
-      if (assuranceError || assurance?.currentLevel !== 'aal2') {
-        return res.status(403).json({
-          code: 'PLATFORM_ADMIN_MFA_REQUIRED',
-          error: 'Multi-factor authentication is required for platform administrator controls.',
-          currentLevel: assurance?.currentLevel || 'aal1',
-          nextLevel: assurance?.nextLevel || null,
-        });
-      }
-    } catch {
-      return res.status(503).json({ error: 'Unable to verify administrator MFA assurance.' });
-    }
-  }
-  try {
-    const db = req.dbClient;
-    if (db) {
-      const activeOrgId = String(req.headers['x-organization-id'] || '');
-      if (!isUuid(activeOrgId)) {
-        return res.status(403).json({ error: 'Switch to your internal DSP CRM workspace to access platform controls.' });
-      }
-      const ownOrganizations = await getAccessibleOrganizationsDb(db, req.user, false);
-      const activeOrganization = ownOrganizations.find((org) => org.id === activeOrgId);
-      if (!activeOrganization || activeOrganization.organizationType !== 'internal') {
-        return res.status(403).json({ error: 'Platform controls are available only from your internal DSP CRM workspace.' });
-      }
-    }
-    next();
-  } catch (error) {
-    next(error);
-  }
-}
+
 
 function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.user || !req.isDspInternalTeam) {
@@ -597,6 +625,7 @@ function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
 }
 
 export interface CreateApiAppOptions {
+  platformAuth?: PlatformAuthOverrides;
   metaOAuth?: Partial<MetaOAuthOptions>;
   providerConnections?: Partial<ProviderRoutesOptions>;
   whatsappWebhook?: { serviceDb?: SupabaseClient | null; verifyToken?: string; appSecret?: string };
@@ -608,6 +637,7 @@ export interface CreateApiAppOptions {
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
+  const { requireAuth, requirePlatformAdmin } = createAuthMiddlewares(options.platformAuth);
   const app = express();
   const allowedOrigins = buildAllowedOrigins();
 
@@ -4829,10 +4859,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     assertOrgAccess: options.providerConnections?.assertOrgAccess ?? assertOrgAccess,
   });
 
+  const centralEmailDb =
+    options.platformAuth?.supabaseClient !== undefined
+      ? options.platformAuth.supabaseClient
+      : metaServiceDb;
+
   registerCentralEmailRoutes(app, {
-    serviceDb: metaServiceDb,
+    serviceDb: centralEmailDb,
     requireAuth,
     assertOrgAccess,
+    requirePlatformAdmin,
   });
 
   registerExternalOAuthRoutes(app, {

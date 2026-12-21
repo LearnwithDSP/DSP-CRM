@@ -1,18 +1,30 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { resolvePlatformAdminAuthorization } from './platformAdminAuth.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string) => Promise<boolean>;
-interface Options { serviceDb: SupabaseClient | null; requireAuth: AuthMiddleware; assertOrgAccess: OrgAuthorizer; }
+interface Options {
+  serviceDb: SupabaseClient | null;
+  requireAuth: AuthMiddleware;
+  assertOrgAccess: OrgAuthorizer;
+  requirePlatformAdmin?: AuthMiddleware;
+}
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clean=(v:unknown,n=500)=>typeof v==='string'?v.trim().slice(0,n):'';
 const emailPattern=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function isPlatformAdmin(db:SupabaseClient,userId:string):Promise<boolean>{
   if(!userId)return false;
-  const {data}=await db.from('user_profiles').select('is_platform_super_admin,platform_role').eq('id',userId).maybeSingle();
-  return Boolean(data?.is_platform_super_admin || data?.platform_role==='super_admin' || data?.platform_role==='platform_admin');
+  const [profileRes, teamRes] = await Promise.all([
+    db.from('user_profiles').select('status,is_platform_super_admin,platform_role').eq('id',userId).maybeSingle(),
+    db.from('platform_team_members').select('platform_role,is_active').eq('user_id',userId).maybeSingle(),
+  ]);
+  return resolvePlatformAdminAuthorization({
+    profile: profileRes.error ? null : profileRes.data,
+    teamMember: teamRes.error ? null : teamRes.data,
+  }).isPlatformAdmin;
 }
 async function centralKey(db:SupabaseClient):Promise<string>{
   const {data,error}=await db.rpc('get_platform_provider_secret',{p_provider_key:'resend'});
@@ -36,17 +48,20 @@ function validUnsubscribeToken(orgId:string,email:string,token:string):boolean {
     return expected.length===supplied.length&&crypto.timingSafeEqual(expected,supplied);
   }catch{return false;}
 }
-export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,assertOrgAccess}:Options):void{
-  app.get('/api/platform-admin/email-provider',requireAuth,async(req:any,res:Response)=>{
+export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,assertOrgAccess,requirePlatformAdmin}:Options):void{
+  const platformAdminGuard: AuthMiddleware = requirePlatformAdmin || (async (req:any,res:Response,next:NextFunction)=>{
     if(!serviceDb)return res.status(503).json({error:'Secure provider storage is unavailable.'});
     if(!(await isPlatformAdmin(serviceDb,req.user?.id)))return res.status(403).json({error:'Platform administrator access required.'});
+    return next();
+  });
+  app.get('/api/platform-admin/email-provider',requireAuth,platformAdminGuard,async(_req:any,res:Response)=>{
+    if(!serviceDb)return res.status(503).json({error:'Secure provider storage is unavailable.'});
     const {data:settings}=await serviceDb.from('platform_email_settings').select('sending_domain,daily_limit,default_org_daily_limit,monthly_limit,default_org_monthly_limit,verified_at').eq('id',true).maybeSingle();
     const {data:secret}=await serviceDb.from('platform_provider_secret_references').select('provider_key').eq('provider_key','resend').maybeSingle();
     return res.setHeader('Cache-Control','no-store').json({configured:Boolean(secret),settings:settings||null});
   });
-  app.put('/api/platform-admin/email-provider',requireAuth,async(req:any,res:Response)=>{
+  app.put('/api/platform-admin/email-provider',requireAuth,platformAdminGuard,async(req:any,res:Response)=>{
     if(!serviceDb)return res.status(503).json({error:'Secure provider storage is unavailable.'});
-    if(!(await isPlatformAdmin(serviceDb,req.user?.id)))return res.status(403).json({error:'Platform administrator access required.'});
     const apiKey=clean(req.body?.apiKey,300),domain=clean(req.body?.sendingDomain,253).toLowerCase().replace(/^@/,'');
     const dailyLimit=Math.max(1,Math.min(100000,Number(req.body?.dailyLimit)||100));
     const orgLimit=Math.max(1,Math.min(10000,Number(req.body?.defaultOrgDailyLimit)||20));
@@ -98,7 +113,10 @@ export function registerCentralEmailRoutes(app:Express,{serviceDb,requireAuth,as
       serviceDb.from('email_usage_daily').select('sent,reserved,failed,usage_date').eq('organization_id',orgId).eq('usage_date',new Date().toISOString().slice(0,10)).maybeSingle(),
       serviceDb.from('user_resend_connections').select('sending_domain,verified_at').eq('user_id',req.user?.id).maybeSingle()
     ]);
-    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},isPlatformAdmin:await isPlatformAdmin(serviceDb,req.user?.id),platform:{configured:Boolean(connection?.verified_at),sendingDomain:connection?.sending_domain||null}});
+    const callerIsPlatformAdmin = typeof req.isPlatformAdmin === 'boolean'
+      ? req.isPlatformAdmin
+      : await isPlatformAdmin(serviceDb, req.user?.id);
+    return res.setHeader('Cache-Control','no-store').json({profile:profile||null,usage:usage||{sent:0,reserved:0,failed:0},isPlatformAdmin:callerIsPlatformAdmin,platform:{configured:Boolean(connection?.verified_at),sendingDomain:connection?.sending_domain||null}});
   });
   app.put('/api/email/sender-profile',requireAuth,async(req:any,res:Response)=>{
     const orgId=clean(req.header('x-organization-id'),64);

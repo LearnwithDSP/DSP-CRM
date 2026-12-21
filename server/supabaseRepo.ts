@@ -111,15 +111,17 @@ function mapRoleKeyToTemplateKey(roleKey: string): string {
 }
 
 export function normalizePlatformRole(raw: string | null | undefined): PlatformTeamRole | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase();
   if (
-    raw === 'super_admin' ||
-    raw === 'platform_admin' ||
-    raw === 'dsp_operations' ||
-    raw === 'dsp_account_lead' ||
-    raw === 'dsp_support' ||
-    raw === 'dsp_finance'
+    normalized === 'super_admin' ||
+    normalized === 'platform_admin' ||
+    normalized === 'dsp_operations' ||
+    normalized === 'dsp_account_lead' ||
+    normalized === 'dsp_support' ||
+    normalized === 'dsp_finance'
   ) {
-    return raw;
+    return normalized;
   }
   return null;
 }
@@ -319,9 +321,10 @@ export async function fetchUsersMap(supabase: SupabaseClient): Promise<Map<strin
       email: row.email || '',
       avatarInitials: row.avatar_initials || 'U',
       isPlatformSuperAdmin: Boolean(
-        row.is_platform_super_admin ||
-          row.platform_role === 'super_admin' ||
-          row.platform_role === 'platform_admin'
+        (!row.status || String(row.status).trim().toLowerCase() === 'active') &&
+          (row.is_platform_super_admin === true ||
+            row.platform_role === 'super_admin' ||
+            row.platform_role === 'platform_admin')
       ),
     });
   }
@@ -1641,17 +1644,32 @@ export async function fetchAllPlatformAdminRowsDb(supabase: SupabaseClient) {
     };
   });
 
-  const users = (profilesRes.data || []).map((u: any) => ({
-    id: u.id,
-    fullName: u.full_name || u.email || 'User',
-    email: u.email || '',
-    avatarInitials: u.avatar_initials || 'U',
-    isPlatformSuperAdmin: Boolean(
-      u.is_platform_super_admin || u.platform_role === 'super_admin' || u.platform_role === 'platform_admin'
-    ),
-    memberships: memberships.filter((m) => m.userId === u.id),
-    platformMember: platformTeam.find((p) => p.userId === u.id) || null,
-  }));
+  const users = (profilesRes.data || []).map((u: any) => {
+    const teamMember = platformTeam.find((p) => p.userId === u.id) || null;
+    const isActiveProfile = !u.status || String(u.status).trim().toLowerCase() === 'active';
+    const isRevokedTeam = Boolean(teamMember && teamMember.isActive === false);
+    const hasActiveAdminTeam = Boolean(
+      teamMember &&
+        teamMember.isActive === true &&
+        (teamMember.platformRole === 'super_admin' || teamMember.platformRole === 'platform_admin')
+    );
+    return {
+      id: u.id,
+      fullName: u.full_name || u.email || 'User',
+      email: u.email || '',
+      avatarInitials: u.avatar_initials || 'U',
+      isPlatformSuperAdmin: Boolean(
+        isActiveProfile &&
+          !isRevokedTeam &&
+          (u.is_platform_super_admin === true ||
+            u.platform_role === 'super_admin' ||
+            u.platform_role === 'platform_admin' ||
+            hasActiveAdminTeam)
+      ),
+      memberships: memberships.filter((m) => m.userId === u.id),
+      platformMember: teamMember,
+    };
+  });
 
   return {
     organizations,

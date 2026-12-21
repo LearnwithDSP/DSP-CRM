@@ -6,6 +6,7 @@ import {
   isUuid,
   recordAuditLogDb,
 } from './supabaseRepo.ts';
+import { resolvePlatformAdminAuthorization } from './platformAdminAuth.ts';
 import type {
   ExpirationBehavior,
   InvoiceRecord,
@@ -34,18 +35,23 @@ const FREE_EMAIL_DOMAINS = new Set([
 ]);
 
 export function isPlatformAdminUser(userId: string, isFlaggedSuperAdmin?: boolean): boolean {
-  if (isFlaggedSuperAdmin) return true;
-  return dbStore.platformTeamMembers.some(
-    (m) =>
-      m.userId === userId &&
-      m.isActive &&
-      (m.platformRole === 'super_admin' || m.platformRole === 'platform_admin')
-  );
+  const member = dbStore.platformTeamMembers.find((m) => m.userId === userId);
+  return resolvePlatformAdminAuthorization({
+    profile: { is_platform_super_admin: Boolean(isFlaggedSuperAdmin) },
+    teamMember: member
+      ? { platform_role: member.platformRole, is_active: member.isActive }
+      : null,
+  }).isPlatformAdmin;
 }
 
 export function isDspInternalTeamMember(userId: string, isFlaggedSuperAdmin?: boolean): boolean {
-  if (isFlaggedSuperAdmin) return true;
-  return dbStore.platformTeamMembers.some((m) => m.userId === userId && m.isActive);
+  const member = dbStore.platformTeamMembers.find((m) => m.userId === userId);
+  return resolvePlatformAdminAuthorization({
+    profile: { is_platform_super_admin: Boolean(isFlaggedSuperAdmin) },
+    teamMember: member
+      ? { platform_role: member.platformRole, is_active: member.isActive }
+      : null,
+  }).isDspInternalTeam;
 }
 
 export function computeUsageMetersFromValues(
