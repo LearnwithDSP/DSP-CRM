@@ -674,6 +674,11 @@ export async function storeBrandAssetDb(
   // for historical assets, but is not used as a silent fallback for new uploads.
   if (!isR2Configured()) throw new Error('Cloudflare R2 is not configured; media upload is temporarily unavailable.');
   await putR2Object(storagePath, validated.buffer, validated.mimeType);
+  console.info('[brand-assets.store] R2 upload succeeded', JSON.stringify({
+    storageProvider: 'cloudflare-r2',
+    mimeType: validated.mimeType,
+    sizeBytes: validated.buffer.length,
+  }));
 
   const insertPayload = {
     id: assetId,
@@ -717,6 +722,12 @@ export async function storeBrandAssetDb(
     )
     .single();
   if (error || !data) {
+    console.error('[brand-assets.store] Supabase asset-record insert failed', JSON.stringify({
+      operation: 'insert_brand_creative_assets',
+      errorCode: String(error?.code || '').slice(0, 80) || null,
+      errorMessage: String(error?.message || 'No asset row returned').slice(0, 300),
+      httpStatus: Number.isFinite(Number((error as any)?.status)) ? Number((error as any).status) : null,
+    }));
     throw new Error(error?.message || 'Unable to store brand asset record.');
   }
 
