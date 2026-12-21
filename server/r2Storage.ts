@@ -61,8 +61,36 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
     }));
   } catch (err: any) {
     const metadata = err?.$metadata || {};
+    const response = err?.$response;
+    const headers = response?.headers || {};
+    // Read only a bounded portion of the provider's XML error body. Extract
+    // allow-listed diagnostic fields; never log the raw body, object key or credentials.
+    let responseBody = '';
+    try {
+      const body = response?.body;
+      if (body && typeof body[Symbol.asyncIterator] === 'function') {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of body) {
+          const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          const remaining = 8192 - total;
+          if (remaining <= 0) break;
+          chunks.push(part.subarray(0, remaining));
+          total += Math.min(part.length, remaining);
+          if (total >= 8192) break;
+        }
+        responseBody = Buffer.concat(chunks).toString('utf8');
+      }
+    } catch {
+      responseBody = '';
+    }
+    const xmlField = (name: string): string | null => {
+      const match = responseBody.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, 'i'));
+      return match?.[1]?.replace(/&amp;/g, '&').replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+        .replace(/[\\r\\n\\t]+/g, ' ').trim().slice(0, 300) || null;
+    };
     // Diagnostic only: test bucket-level ListBucket access after a failed PutObject.
-    // No object keys, credentials, or file contents are logged.
     let listAccess: 'allowed' | 'denied' | 'error' = 'error';
     let listErrorCode: string | null = null;
     let listHttpStatus: number | null = null;
@@ -77,7 +105,10 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
     }
     let endpointHost: string | null = null;
     try { endpointHost = new URL(configuredEndpoint).host; } catch { endpointHost = 'invalid-endpoint'; }
-    // Safe diagnostics only: never log keys, secrets, object keys, request headers or file data.
+    const safeHeader = (name: string): string | null => {
+      const value = headers[name] ?? headers[name.toLowerCase()];
+      return value == null ? null : String(value).slice(0, 200);
+    };
     console.error('[r2.put-object] failed', JSON.stringify({
       operation: 'PutObject',
       endpointHost,
@@ -90,7 +121,19 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
       hasSecretAccessKey: Boolean(clean(process.env.R2_SECRET_ACCESS_KEY)),
       errorName: String(err?.name || 'Error').slice(0, 100),
       errorMessage: String(err?.message || 'Unknown error').slice(0, 300),
-      providerCode: String(err?.Code || err?.code || '').slice(0, 100) || null,
+      providerCode: String(err?.Code || err?.code || xmlField('Code') || '').slice(0, 100) || null,
+      providerMessage: xmlField('Message'),
+      providerRegion: xmlField('Region'),
+      providerRequestId: xmlField('RequestId'),
+      providerHostId: xmlField('HostId'),
+      responseHeaders: {
+        requestId: safeHeader('x-amz-request-id'),
+        extendedRequestId: safeHeader('x-amz-id-2'),
+        cloudflareRay: safeHeader('cf-ray'),
+        bucketRegion: safeHeader('x-amz-bucket-region'),
+        server: safeHeader('server'),
+        contentType: safeHeader('content-type'),
+      },
       httpStatusCode: Number.isFinite(Number(metadata.httpStatusCode)) ? Number(metadata.httpStatusCode) : null,
       requestId: String(metadata.requestId || '').slice(0, 120) || null,
       extendedRequestId: String(metadata.extendedRequestId || '').slice(0, 120) || null,
