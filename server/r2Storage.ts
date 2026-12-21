@@ -139,6 +139,7 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
       extendedRequestId: String(metadata.extendedRequestId || '').slice(0, 120) || null,
     }));
     throw err;
+  }
 }
 export async function getR2Object(key: string): Promise<Buffer> {
   if (useInMemoryTestStorage) {
