@@ -16,6 +16,8 @@ export const IntegrationsModule: React.FC = () => {
     dismissMetaOAuthNotice,
   } = useApp();
   const [connectingMeta, setConnectingMeta] = useState(false);
+  const [disconnectingMeta, setDisconnectingMeta] = useState(false);
+  const [confirmDisconnectMeta, setConfirmDisconnectMeta] = useState(false);
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [savingAccount, setSavingAccount] = useState(false);
@@ -93,9 +95,30 @@ export const IntegrationsModule: React.FC = () => {
     }
   };
 
+  const disconnectMeta = async () => {
+    if (activeOrgId === 'all' || !canManageIntegrations || disconnectingMeta) return;
+    setDisconnectingMeta(true);
+    try {
+      await apiRequest('/api/integrations/meta/disconnect', { method: 'POST' });
+      setMetaAccounts([]);
+      setSelectedAccountId('');
+      setConfirmDisconnectMeta(false);
+      showToast('Meta Ads disconnected and credentials removed.');
+      await refreshWorkspace();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to disconnect Meta Ads.');
+    } finally {
+      setDisconnectingMeta(false);
+    }
+  };
+
   const integrations = workspace?.integrations || [];
   const gmailConnected = integrations.some((item) => item.providerKey === 'google_gmail' && item.status === 'connected');
-  const metaAdsConnected = integrations.some((item) => item.providerKey === 'meta_ads' && item.status === 'connected');
+  const metaAdsIntegration = integrations.find((item) => item.providerKey === 'meta_ads');
+  const metaAdsConnected = metaAdsIntegration?.status === 'connected';
+  const metaAdsCanDisconnect = Boolean(
+    metaAdsIntegration && ['connected', 'needs_setup', 'expired'].includes(metaAdsIntegration.status)
+  );
   const scopeName =
     activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Active Workspace';
 
@@ -161,19 +184,71 @@ export const IntegrationsModule: React.FC = () => {
 
       <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-bold text-[#15221b] m-0">Meta Ads account</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-[#15221b] m-0">Meta Ads account</h3>
+            <StatusLabel
+              label={metaAdsIntegration?.status ? metaAdsIntegration.status.replace('_', ' ') : 'Not connected'}
+              tone={
+                metaAdsIntegration?.status === 'connected'
+                  ? 'success'
+                  : metaAdsIntegration?.status === 'expired'
+                  ? 'danger'
+                  : 'warning'
+              }
+            />
+          </div>
           <p className="text-xs text-[#718078] mt-1 mb-0">
-            Authorise your organisation's Meta business assets securely. Meta credentials stay on the server.
+            {metaAdsIntegration?.accountLabel
+              ? `${metaAdsIntegration.accountLabel} · Authorise your organisation's Meta business assets securely.`
+              : "Authorise your organisation's Meta business assets securely. Meta credentials stay on the server."}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={connectMeta}
-          disabled={activeOrgId === 'all' || !canManageIntegrations || connectingMeta || metaAdsConnected}
-          className="shrink-0 rounded-lg bg-[#1877f2] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {connectingMeta ? 'Redirecting to Meta…' : metaAdsConnected ? 'Account Connected' : 'Connect Meta Ads'}
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {metaAdsCanDisconnect && !confirmDisconnectMeta && (
+            <button
+              type="button"
+              onClick={() => setConfirmDisconnectMeta(true)}
+              disabled={activeOrgId === 'all' || !canManageIntegrations || disconnectingMeta}
+              className="rounded-lg border border-[#f3c6c6] text-[#991b1b] bg-white text-xs font-semibold px-3.5 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Disconnect
+            </button>
+          )}
+          {metaAdsCanDisconnect && confirmDisconnectMeta && (
+            <>
+              <button
+                type="button"
+                onClick={disconnectMeta}
+                disabled={disconnectingMeta}
+                className="rounded-lg bg-[#b91c1c] text-white text-xs font-semibold px-3.5 py-2.5 disabled:opacity-50"
+              >
+                {disconnectingMeta ? 'Disconnecting…' : 'Confirm disconnect'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDisconnectMeta(false)}
+                disabled={disconnectingMeta}
+                className="rounded-lg border border-[#dce5df] text-[#304b39] text-xs font-semibold px-3 py-2.5"
+              >
+                Cancel
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={connectMeta}
+            disabled={activeOrgId === 'all' || !canManageIntegrations || connectingMeta || metaAdsConnected}
+            className="shrink-0 rounded-lg bg-[#1877f2] text-white text-xs font-semibold px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {connectingMeta
+              ? 'Redirecting to Meta…'
+              : metaAdsConnected
+              ? 'Account Connected'
+              : metaAdsIntegration?.status === 'expired'
+              ? 'Reconnect Meta Ads'
+              : 'Connect Meta Ads'}
+          </button>
+        </div>
       </div>
 
       {integrations.some((item) => item.providerKey === 'meta_ads' && ['connected', 'needs_setup'].includes(item.status)) && (

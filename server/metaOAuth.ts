@@ -2,13 +2,18 @@ import crypto from 'node:crypto';
 import type { Express, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../src/types/dspSmart.ts';
-import { getMetaAccessToken, storeMetaAccessToken } from './metaVault.ts';
+import {
+  deleteMetaAccessToken,
+  getMetaAccessToken,
+  storeMetaAccessToken,
+} from './metaVault.ts';
 import { isValidSupabaseKey, normalizeEnvValue } from './dataStore.ts';
+import { mapMetaGraphOAuthError } from './metaOAuthConfig.ts';
+import { resolvePlatformAdminAuthorization } from './platformAdminAuth.ts';
 import { buildOrgBillingSummaryLive } from './trialEngine.ts';
 import {
   canUserAccessOrganizationDb,
   getUserPermissionsForOrgDb,
-  normalizePlatformRole,
   recordAuditLogDb,
 } from './supabaseRepo.ts';
 
@@ -24,6 +29,7 @@ export interface MetaOAuthRateLimitConfig {
   windowMs?: number;
   startMax?: number;
   callbackMax?: number;
+  adAccountsMax?: number;
 }
 
 export interface MetaOAuthOptions {
@@ -262,6 +268,54 @@ async function safeFetchJson<T>(
   }
 }
 
+function isTokenExpired(tokenExpiresAt: unknown): boolean {
+  if (typeof tokenExpiresAt !== 'string' || !tokenExpiresAt.trim()) return false;
+  const parsed = Date.parse(tokenExpiresAt);
+  return Number.isFinite(parsed) && parsed <= Date.now();
+}
+
+function classifyMetaGraphStatus(
+  status: number,
+  payload: any
+): 'expired' | 'rate_limited' | 'other' {
+  const errObj = payload?.error && typeof payload.error === 'object' ? payload.error : {};
+  const code = Number(errObj.code);
+  const subcode = Number(errObj.error_subcode);
+  if (status === 401 || code === 190 || subcode === 463 || subcode === 458) {
+    return 'expired';
+  }
+  if (
+    status === 429 ||
+    code === 4 ||
+    code === 17 ||
+    code === 32 ||
+    code === 613 ||
+    code === 80004
+  ) {
+    return 'rate_limited';
+  }
+  return 'other';
+}
+
+async function markMetaConnectionExpired(
+  serviceDb: SupabaseClient,
+  connectionId: string,
+  orgId: string
+): Promise<void> {
+  try {
+    await serviceDb
+      .from('integration_connections')
+      .update({
+        status: 'expired',
+        error_detail: 'Meta authorization expired or was revoked. Reconnect Meta Ads.',
+      })
+      .eq('id', connectionId)
+      .eq('organization_id', orgId);
+  } catch {
+    // Non-fatal status update failure
+  }
+}
+
 export function registerMetaOAuthRoutes(
   app: Express,
   {
@@ -278,6 +332,7 @@ export function registerMetaOAuthRoutes(
   const windowMs = rateLimit?.windowMs ?? 60_000;
   const checkStartLimit = createRateLimiter(windowMs, rateLimit?.startMax ?? 10);
   const checkCallbackLimit = createRateLimiter(windowMs, rateLimit?.callbackMax ?? 20);
+  const checkAdAccountsLimit = createRateLimiter(windowMs, rateLimit?.adAccountsMax ?? 30);
 
   // Start: authenticated user + tenant permission, then issue a short-lived one-time state.
   app.get('/api/integrations/meta/oauth/start', requireAuth, async (req: any, res) => {
@@ -408,12 +463,17 @@ export function registerMetaOAuthRoutes(
       }
 
       // Revalidate the initiating account and current tenant permissions; state alone is not authority.
-      const [authUserRes, profileRes] = await Promise.all([
+      const [authUserRes, profileRes, teamMemberRes] = await Promise.all([
         serviceDb.auth.admin.getUserById(userId),
         serviceDb
           .from('user_profiles')
           .select('id, full_name, email, avatar_initials, status, is_platform_super_admin, platform_role')
           .eq('id', userId)
+          .maybeSingle(),
+        serviceDb
+          .from('platform_team_members')
+          .select('platform_role, is_active')
+          .eq('user_id', userId)
           .maybeSingle(),
       ]);
       if (
@@ -421,23 +481,23 @@ export function registerMetaOAuthRoutes(
         !authUserRes.data?.user ||
         profileRes.error ||
         !profileRes.data ||
+        teamMemberRes.error ||
         (profileRes.data.status && profileRes.data.status !== 'active')
       ) {
         return finish('error', 'initiating_user_unavailable');
       }
       const profile = profileRes.data;
-      const profileRole = normalizePlatformRole(profile.platform_role);
-      const isPlatformAdmin = Boolean(
-        profile.is_platform_super_admin ||
-          profileRole === 'super_admin' ||
-          profileRole === 'platform_admin'
-      );
+      const resolvedAuth = resolvePlatformAdminAuthorization({
+        profile,
+        teamMember: teamMemberRes.data,
+      });
+      const isPlatformAdmin = resolvedAuth.isPlatformAdmin;
       const user: UserProfile = {
         id: userId,
         fullName: profile.full_name || authUserRes.data.user.email || 'Workspace User',
         email: profile.email || authUserRes.data.user.email || '',
         avatarInitials: profile.avatar_initials || 'U',
-        isPlatformSuperAdmin: isPlatformAdmin,
+        isPlatformSuperAdmin: resolvedAuth.isSuperAdmin,
       };
       const allowed = await canUserAccessOrg(serviceDb, user, orgId, isPlatformAdmin);
       const permissions = allowed
@@ -453,14 +513,20 @@ export function registerMetaOAuthRoutes(
       tokenUrl.searchParams.set('redirect_uri', config.redirectUri);
       tokenUrl.searchParams.set('code', code);
 
-      const tokenRes = await safeFetchJson<{ access_token?: string; token_type?: string; expires_in?: number }>(
+      const tokenRes = await safeFetchJson<{
+        access_token?: string;
+        token_type?: string;
+        expires_in?: number;
+        error?: { code?: number; error_subcode?: number; message?: string; type?: string };
+      }>(
         fetchImpl,
         tokenUrl,
         'code_exchange'
       );
       if (!tokenRes.ok || typeof tokenRes.payload?.access_token !== 'string' || !tokenRes.payload.access_token) {
-        console.error('Meta authorization-code exchange failed; HTTP status:', tokenRes.status);
-        return finish('error', 'token_exchange_failed');
+        const mapped = mapMetaGraphOAuthError(tokenRes.payload, config.redirectUri);
+        console.error('Meta authorization-code exchange failed; HTTP status:', tokenRes.status, 'code:', mapped.code);
+        return finish('error', mapped.reason);
       }
 
       // Exchange for a longer-lived user token; fail closed rather than silently keeping a short-lived token.
@@ -576,6 +642,15 @@ export function registerMetaOAuthRoutes(
   app.get('/api/integrations/meta/ad-accounts', requireAuth, async (req: any, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
+      const rateKey = `ad_accounts_list:${req.user?.id || 'anon'}:${req.ip || 'unknown'}`;
+      const rate = checkAdAccountsLimit(rateKey);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({
+          error: 'Too many Meta ad account requests. Please wait a moment and try again.',
+          code: 'RATE_LIMITED',
+        });
+      }
       if (!hasValidServiceRole(serviceDb)) {
         return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
       }
@@ -592,11 +667,23 @@ export function registerMetaOAuthRoutes(
 
       const { data: connection, error } = await serviceDb
         .from('integration_connections')
-        .select('id, external_account_id, status')
+        .select('id, external_account_id, status, token_expires_at')
         .eq('organization_id', orgId)
         .eq('provider_key', 'meta_ads')
         .maybeSingle();
-      if (error || !connection || connection.status !== 'connected') {
+      if (error || !connection) {
+        return res.status(409).json({ error: 'Connect a Meta account before selecting an ad account.' });
+      }
+      if (connection.status === 'expired' || isTokenExpired(connection.token_expires_at)) {
+        if (connection.status !== 'expired') {
+          await markMetaConnectionExpired(serviceDb, connection.id, orgId);
+        }
+        return res.status(409).json({
+          error: 'Your Meta Ads authorization has expired. Please reconnect Meta Ads in Integrations.',
+          code: 'META_TOKEN_EXPIRED',
+        });
+      }
+      if (connection.status !== 'connected') {
         return res.status(409).json({ error: 'Connect a Meta account before selecting an ad account.' });
       }
 
@@ -622,8 +709,24 @@ export function registerMetaOAuthRoutes(
           timezone_name?: string;
           account_status?: number;
         }>;
+        error?: { code?: number; error_subcode?: number; message?: string };
       }>(fetchImpl, url, 'list_adaccounts');
       if (!response.ok || !Array.isArray(response.payload?.data)) {
+        const failureKind = classifyMetaGraphStatus(response.status, response.payload);
+        if (failureKind === 'expired') {
+          await markMetaConnectionExpired(serviceDb, connection.id, orgId);
+          return res.status(401).json({
+            error: 'Your Meta Ads authorization has expired or been revoked. Please reconnect Meta Ads in Integrations.',
+            code: 'META_TOKEN_EXPIRED',
+          });
+        }
+        if (failureKind === 'rate_limited') {
+          res.setHeader('Retry-After', '60');
+          return res.status(429).json({
+            error: 'Meta Ads API rate limit reached. Please wait a moment and try again.',
+            code: 'META_RATE_LIMITED',
+          });
+        }
         return res.status(502).json({ error: 'Meta could not return ad accounts for this connection.' });
       }
       const accounts = response.payload.data
@@ -653,6 +756,15 @@ export function registerMetaOAuthRoutes(
   app.post('/api/integrations/meta/ad-accounts/select', requireAuth, async (req: any, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
+      const rateKey = `ad_accounts_select:${req.user?.id || 'anon'}:${req.ip || 'unknown'}`;
+      const rate = checkAdAccountsLimit(rateKey);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({
+          error: 'Too many Meta ad account selection requests. Please wait a moment and try again.',
+          code: 'RATE_LIMITED',
+        });
+      }
       if (!hasValidServiceRole(serviceDb)) {
         return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
       }
@@ -674,11 +786,23 @@ export function registerMetaOAuthRoutes(
 
       const { data: connection, error } = await serviceDb
         .from('integration_connections')
-        .select('id, status, external_account_id')
+        .select('id, status, external_account_id, token_expires_at')
         .eq('organization_id', orgId)
         .eq('provider_key', 'meta_ads')
         .maybeSingle();
-      if (error || !connection || connection.status !== 'connected') {
+      if (error || !connection) {
+        return res.status(409).json({ error: 'Connect a Meta account first.' });
+      }
+      if (connection.status === 'expired' || isTokenExpired(connection.token_expires_at)) {
+        if (connection.status !== 'expired') {
+          await markMetaConnectionExpired(serviceDb, connection.id, orgId);
+        }
+        return res.status(409).json({
+          error: 'Your Meta Ads authorization has expired. Please reconnect Meta Ads in Integrations.',
+          code: 'META_TOKEN_EXPIRED',
+        });
+      }
+      if (connection.status !== 'connected') {
         return res.status(409).json({ error: 'Connect a Meta account first.' });
       }
       if (!connection.external_account_id) {
@@ -716,7 +840,25 @@ export function registerMetaOAuthRoutes(
         currency?: string;
         timezone_name?: string;
         account_status?: number;
+        error?: { code?: number; error_subcode?: number; message?: string };
       }>(fetchImpl, url, 'verify_adaccount');
+      if (!response.ok) {
+        const failureKind = classifyMetaGraphStatus(response.status, response.payload);
+        if (failureKind === 'expired') {
+          await markMetaConnectionExpired(serviceDb, connection.id, orgId);
+          return res.status(401).json({
+            error: 'Your Meta Ads authorization has expired or been revoked. Please reconnect Meta Ads in Integrations.',
+            code: 'META_TOKEN_EXPIRED',
+          });
+        }
+        if (failureKind === 'rate_limited') {
+          res.setHeader('Retry-After', '60');
+          return res.status(429).json({
+            error: 'Meta Ads API rate limit reached. Please wait a moment and try again.',
+            code: 'META_RATE_LIMITED',
+          });
+        }
+      }
       const account = response.payload;
       if (
         !response.ok ||
@@ -769,6 +911,112 @@ export function registerMetaOAuthRoutes(
       }
       console.error('Meta ad-account select error:', error instanceof Error ? error.name : 'unknown');
       return res.status(500).json({ error: 'Unable to select Meta ad account.' });
+    }
+  });
+
+  // Disconnect Meta Ads: best-effort remote revocation, Vault secret deletion, clear ad-account link, and audit log.
+  app.post('/api/integrations/meta/disconnect', requireAuth, async (req: any, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const rateKey = `meta_disconnect:${req.user?.id || 'anon'}:${req.ip || 'unknown'}`;
+      const rate = checkAdAccountsLimit(rateKey);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({
+          error: 'Too many disconnect requests. Please wait a moment and try again.',
+          code: 'RATE_LIMITED',
+        });
+      }
+      if (!hasValidServiceRole(serviceDb)) {
+        return res.status(503).json({ error: 'Secure Meta connection is not configured.' });
+      }
+      const { orgId, error: orgError } = resolveTrustedActiveWorkspaceOrgId(
+        req,
+        'Select a valid workspace.'
+      );
+      if (orgError) {
+        return res.status(400).json({ error: orgError });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+
+      const { data: connection, error } = await serviceDb
+        .from('integration_connections')
+        .select('id, status')
+        .eq('organization_id', orgId)
+        .eq('provider_key', 'meta_ads')
+        .maybeSingle();
+      if (error) {
+        return res.status(500).json({ error: 'Unable to load workspace Meta connection.' });
+      }
+      if (!connection) {
+        return res.json({ disconnected: true, alreadyDisconnected: true });
+      }
+
+      // Best-effort remote permission revocation on Meta; never block local Vault cleanup if unavailable.
+      let remoteRevocation: 'revoked' | 'skipped' | 'failed' = 'skipped';
+      if (connection.status === 'connected') {
+        const appSecret = normalizeEnvValue(process.env.META_APP_SECRET);
+        const graphVersion = normalizeEnvValue(process.env.META_GRAPH_API_VERSION);
+        if (
+          appSecret &&
+          !isPlaceholderValue(appSecret) &&
+          graphVersion &&
+          /^v\d+\.\d+$/.test(graphVersion)
+        ) {
+          try {
+            const accessToken = await getMetaAccessToken(serviceDb, connection.id);
+            const proof = crypto.createHmac('sha256', appSecret).update(accessToken).digest('hex');
+            const revokeUrl = new URL(`https://graph.facebook.com/${graphVersion}/me/permissions`);
+            revokeUrl.searchParams.set('access_token', accessToken);
+            revokeUrl.searchParams.set('appsecret_proof', proof);
+            const revokeRes = await fetchImpl(revokeUrl, {
+              method: 'DELETE',
+              signal: AbortSignal.timeout(5000),
+            });
+            remoteRevocation = revokeRes.ok ? 'revoked' : 'failed';
+          } catch {
+            remoteRevocation = 'failed';
+          }
+        }
+      }
+
+      try {
+        await deleteMetaAccessToken(serviceDb, connection.id);
+      } catch {
+        return res.status(503).json({
+          error: 'Unable to securely remove Meta credentials from Vault.',
+        });
+      }
+
+      // Clear selected ad-account reference so stale account IDs never persist after disconnect.
+      const { error: clearError } = await serviceDb
+        .from('integration_connections')
+        .update({
+          external_account_id: null,
+          status: 'disconnected',
+          error_detail: null,
+        })
+        .eq('id', connection.id)
+        .eq('organization_id', orgId);
+      if (clearError) {
+        return res.status(500).json({ error: 'Unable to finalize Meta disconnection.' });
+      }
+
+      const actor = req.user as UserProfile;
+      await recordAuditLog(serviceDb, {
+        organizationId: orgId,
+        actorUserId: actor.id,
+        actorName: actor.fullName,
+        action: 'META_ADS_DISCONNECTED',
+        entityType: 'integration_connections',
+        entityId: connection.id,
+        details: `Meta Ads disconnected and Vault credential deleted (remote revocation: ${remoteRevocation}).`,
+      });
+
+      return res.json({ disconnected: true, remoteRevocation });
+    } catch (error) {
+      console.error('Meta disconnect error:', error instanceof Error ? error.name : 'unknown');
+      return res.status(500).json({ error: 'Unable to disconnect Meta Ads.' });
     }
   });
 }

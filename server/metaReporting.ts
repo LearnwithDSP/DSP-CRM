@@ -678,7 +678,7 @@ export function registerMetaReportingRoutes(
 
       const { data: connection, error: connErr } = await serviceDb
         .from('integration_connections')
-        .select('id, status, external_account_id, account_label')
+        .select('id, status, external_account_id, account_label, token_expires_at')
         .eq('organization_id', orgId)
         .eq('provider_key', 'meta_ads')
         .maybeSingle();
@@ -692,7 +692,25 @@ export function registerMetaReportingRoutes(
           code: 'META_NOT_CONNECTED',
         });
       }
-      if (connection.status === 'expired') {
+      const isCampaignTokenExpired =
+        typeof connection.token_expires_at === 'string' &&
+        Number.isFinite(Date.parse(connection.token_expires_at)) &&
+        Date.parse(connection.token_expires_at) <= Date.now();
+      if (connection.status === 'expired' || isCampaignTokenExpired) {
+        if (connection.status !== 'expired') {
+          try {
+            await serviceDb
+              .from('integration_connections')
+              .update({
+                status: 'expired',
+                error_detail: 'Meta authorization expired or was revoked. Reconnect Meta Ads.',
+              })
+              .eq('id', connection.id)
+              .eq('organization_id', orgId);
+          } catch {
+            // Ignore non-fatal status update failure
+          }
+        }
         return res.status(409).json({
           error: 'Your Meta Ads authorization has expired. Please reconnect Meta Ads in Integrations.',
           code: 'META_TOKEN_EXPIRED',
@@ -995,7 +1013,7 @@ export function registerMetaReportingRoutes(
 
       const { data: connection, error: connErr } = await serviceDb
         .from('integration_connections')
-        .select('id, status, external_account_id, account_label')
+        .select('id, status, external_account_id, account_label, token_expires_at')
         .eq('organization_id', orgId)
         .eq('provider_key', 'meta_ads')
         .maybeSingle();
@@ -1003,10 +1021,40 @@ export function registerMetaReportingRoutes(
       if (connErr) {
         return res.status(500).json({ error: 'Unable to load workspace Meta integration state.' });
       }
+      if (!connection) {
+        return res.status(409).json({
+          error: 'Meta Ads is not connected for this workspace. Connect Meta Ads in Integrations first.',
+          code: 'META_NOT_CONNECTED',
+        });
+      }
+      const isCreativesTokenExpired =
+        typeof connection.token_expires_at === 'string' &&
+        Number.isFinite(Date.parse(connection.token_expires_at)) &&
+        Date.parse(connection.token_expires_at) <= Date.now();
+      if (connection.status === 'expired' || isCreativesTokenExpired) {
+        if (connection.status !== 'expired') {
+          try {
+            await serviceDb
+              .from('integration_connections')
+              .update({
+                status: 'expired',
+                error_detail: 'Meta authorization expired or was revoked. Reconnect Meta Ads.',
+              })
+              .eq('id', connection.id)
+              .eq('organization_id', orgId);
+          } catch {
+            // Ignore non-fatal status update failure
+          }
+        }
+        return res.status(409).json({
+          error: 'Your Meta Ads authorization has expired. Please reconnect Meta Ads in Integrations.',
+          code: 'META_TOKEN_EXPIRED',
+        });
+      }
       if (!connection || connection.status !== 'connected') {
         return res.status(409).json({
           error: 'Meta Ads is not connected for this workspace. Connect Meta Ads in Integrations first.',
-          code: connection?.status === 'expired' ? 'META_TOKEN_EXPIRED' : 'META_NOT_CONNECTED',
+          code: 'META_NOT_CONNECTED',
         });
       }
 
@@ -1333,6 +1381,20 @@ export function registerMetaReportingRoutes(
         return res.json(responsePayload);
       } catch (err) {
         if (err instanceof MetaGraphApiError) {
+          if (err.markExpired) {
+            try {
+              await serviceDb
+                .from('integration_connections')
+                .update({
+                  status: 'expired',
+                  error_detail: 'Meta authorization expired or was revoked. Reconnect Meta Ads.',
+                })
+                .eq('id', connection.id)
+                .eq('organization_id', orgId);
+            } catch {
+              // Ignore non-fatal status update failure
+            }
+          }
           if (err.retryAfterSec) {
             res.setHeader('Retry-After', String(err.retryAfterSec));
           }

@@ -58,12 +58,44 @@ async function getOrgMetaCredentials(
 
   const { data: conn, error } = await serviceDb
     .from('integration_connections')
-    .select('id, status, external_account_id, account_label')
+    .select('id, status, external_account_id, account_label, token_expires_at')
     .eq('organization_id', orgId)
     .eq('provider_key', 'meta_ads')
     .maybeSingle();
 
-  if (error || !conn || conn.status !== 'connected') {
+  if (error || !conn) {
+    const err: any = new Error(
+      'Meta Ads is not connected for this workspace. Connect Meta Ads in Integrations first.'
+    );
+    err.status = 409;
+    throw err;
+  }
+  const tokenExpired =
+    typeof conn.token_expires_at === 'string' &&
+    Number.isFinite(Date.parse(conn.token_expires_at)) &&
+    Date.parse(conn.token_expires_at) <= Date.now();
+  if (conn.status === 'expired' || tokenExpired) {
+    if (conn.status !== 'expired') {
+      try {
+        await serviceDb
+          .from('integration_connections')
+          .update({
+            status: 'expired',
+            error_detail: 'Meta authorization expired or was revoked. Reconnect Meta Ads.',
+          })
+          .eq('id', conn.id)
+          .eq('organization_id', orgId);
+      } catch {
+        // Non-fatal status update failure
+      }
+    }
+    const err: any = new Error(
+      'Your Meta Ads authorization has expired. Please reconnect Meta Ads in Integrations.'
+    );
+    err.status = 409;
+    throw err;
+  }
+  if (conn.status !== 'connected') {
     const err: any = new Error(
       'Meta Ads is not connected for this workspace. Connect Meta Ads in Integrations first.'
     );
@@ -699,6 +731,31 @@ export async function publishApprovedCampaignToMetaDb(params: {
     throw err;
   }
 
+  // Resume a safely-paused partial attempt instead of creating duplicate Meta objects.
+  const previousMetaIds = current.metaIds || {};
+  const metaIds: {
+    campaignId?: string;
+    adSetIds: string[];
+    creativeIds: string[];
+    adIds: string[];
+    imageHashes: Record<string, string>;
+  } = {
+    campaignId: previousMetaIds.campaignId,
+    adSetIds: previousMetaIds.adSetIds || [],
+    creativeIds: previousMetaIds.creativeIds || [],
+    adIds: previousMetaIds.adIds || [],
+    imageHashes: previousMetaIds.imageHashes || {},
+  };
+
+  // Check before acquiring the 'publishing' lock so blocked retries never leave the blueprint stuck.
+  if (metaIds.adSetIds.length > 0 || metaIds.creativeIds.length > 0 || metaIds.adIds.length > 0) {
+    const err: any = new Error(
+      'A previous Meta attempt already created ad sets or ads. Automatic retry is blocked to prevent duplicates; inspect the paused Meta objects before retrying.'
+    );
+    err.status = 409;
+    throw err;
+  }
+
   // Mark publishing lock to prevent concurrent duplicate execution
   const { data: lockRow } = await serviceDb
     .from('paddy_campaign_blueprints')
@@ -716,31 +773,6 @@ export async function publishApprovedCampaignToMetaDb(params: {
   }
 
   const steps: Array<{ step: string; status: 'ok' | 'failed' | 'rolled_back'; detail: string }> = [];
-  // Resume a safely-paused partial attempt instead of creating duplicate Meta objects.
-  const previousMetaIds = current.metaIds || {};
-  const metaIds: {
-    campaignId?: string;
-    adSetIds: string[];
-    creativeIds: string[];
-    adIds: string[];
-    imageHashes: Record<string, string>;
-  } = {
-    campaignId: previousMetaIds.campaignId,
-    adSetIds: previousMetaIds.adSetIds || [],
-    creativeIds: previousMetaIds.creativeIds || [],
-    adIds: previousMetaIds.adIds || [],
-    imageHashes: previousMetaIds.imageHashes || {},
-  };
-
-  // The current retry path can safely resume only before any ad sets/ads were created.
-  // Do not risk duplicating partially-created ad sets or ads.
-  if (metaIds.adSetIds.length > 0 || metaIds.creativeIds.length > 0 || metaIds.adIds.length > 0) {
-    const err: any = new Error(
-      'A previous Meta attempt already created ad sets or ads. Automatic retry is blocked to prevent duplicates; inspect the paused Meta objects before retrying.'
-    );
-    err.status = 409;
-    throw err;
-  }
 
   const isCboCampaign =
     current.aiBlueprint.budget?.budgetLevel === 'CBO' &&
@@ -779,7 +811,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
       body: campBody,
     });
     if (!campRes.ok || !campRes.payload?.id) {
-      throw new Error(campRes.errorMessage || 'Meta rejected Campaign creation.');
+      const err: any = new Error(campRes.errorMessage || 'Meta rejected Campaign creation.');
+      err.metaErrorCode = campRes.errorCode;
+      throw err;
     }
     metaIds.campaignId = String(campRes.payload.id);
     steps.push({ step: 'create_campaign_paused', status: 'ok', detail: `Campaign ${metaIds.campaignId} created PAUSED.` });
@@ -819,7 +853,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
         );
         const firstImg = imgRes.payload?.images ? Object.values(imgRes.payload.images)[0] : undefined;
         if (!imgRes.ok || !firstImg?.hash) {
-          throw new Error(imgRes.errorMessage || `Meta rejected image upload for "${cr.conceptName}".`);
+          const err: any = new Error(imgRes.errorMessage || `Meta rejected image upload for "${cr.conceptName}".`);
+          err.metaErrorCode = imgRes.errorCode;
+          throw err;
         }
         hash = firstImg.hash;
         metaIds.imageHashes[cr.id] = hash;
@@ -917,7 +953,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
         body,
       });
       if (!adSetRes.ok || !adSetRes.payload?.id) {
-        throw new Error(adSetRes.errorMessage || `Meta rejected Ad Set "${adSet.name}".`);
+        const err: any = new Error(adSetRes.errorMessage || `Meta rejected Ad Set "${adSet.name}".`);
+        err.metaErrorCode = adSetRes.errorCode;
+        throw err;
       }
       metaIds.adSetIds.push(String(adSetRes.payload.id));
       steps.push({ step: `create_adset_${adSet.key}`, status: 'ok', detail: `Ad Set ${adSetRes.payload.id} created PAUSED.` });
@@ -979,7 +1017,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
         body: crBody,
       });
       if (!crRes.ok || !crRes.payload?.id) {
-        throw new Error(crRes.errorMessage || `Meta rejected Ad Creative "${cr.conceptName}".`);
+        const err: any = new Error(crRes.errorMessage || `Meta rejected Ad Creative "${cr.conceptName}".`);
+        err.metaErrorCode = crRes.errorCode;
+        throw err;
       }
       const metaCreativeId = String(crRes.payload.id);
       metaIds.creativeIds.push(metaCreativeId);
@@ -1000,7 +1040,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
         body: adBody,
       });
       if (!adRes.ok || !adRes.payload?.id) {
-        throw new Error(adRes.errorMessage || `Meta rejected Ad creation for "${cr.conceptName}".`);
+        const err: any = new Error(adRes.errorMessage || `Meta rejected Ad creation for "${cr.conceptName}".`);
+        err.metaErrorCode = adRes.errorCode;
+        throw err;
       }
       const metaAdId = String(adRes.payload.id);
       metaIds.adIds.push(metaAdId);
@@ -1029,7 +1071,11 @@ export async function publishApprovedCampaignToMetaDb(params: {
         actBody.set('appsecret_proof', creds.proof);
         actBody.set('status', 'ACTIVE');
         const actRes = await callMetaGraphJson(fetchImpl, actUrl, { method: 'POST', body: actBody });
-        if (!actRes.ok) throw new Error(actRes.errorMessage || `Meta could not activate ${step} ${objectId}.`);
+        if (!actRes.ok) {
+          const err: any = new Error(actRes.errorMessage || `Meta could not activate ${step} ${objectId}.`);
+          err.metaErrorCode = actRes.errorCode;
+          throw err;
+        }
         steps.push({ step: `activate_${step}_${objectId}`, status: 'ok', detail: `${step} ${objectId} set ACTIVE.` });
       };
       for (const adSetId of metaIds.adSetIds) await activateMetaObject(adSetId, 'adset');
@@ -1124,10 +1170,34 @@ export async function publishApprovedCampaignToMetaDb(params: {
       }
     }
 
+    const sanitizeError = (raw: unknown): string => {
+      let msg = typeof raw === 'string' && raw.trim() ? raw : 'Meta campaign execution failed.';
+      for (const secret of [creds.accessToken, creds.appSecret, creds.proof]) {
+        if (secret) msg = msg.split(secret).join('[REDACTED]');
+      }
+      return msg.slice(0, 500);
+    };
+    const safeErrorMessage = sanitizeError(err?.message);
+
+    if (err?.metaErrorCode === 190) {
+      try {
+        await serviceDb
+          .from('integration_connections')
+          .update({
+            status: 'expired',
+            error_detail: 'Meta authorization expired or was revoked. Reconnect Meta Ads.',
+          })
+          .eq('id', creds.connectionId)
+          .eq('organization_id', orgId);
+      } catch {
+        // Non-fatal status update failure
+      }
+    }
+
     steps.push({
       step: 'execution_error',
       status: 'failed',
-      detail: err?.message || 'Meta campaign execution failed.',
+      detail: safeErrorMessage,
     });
 
     await serviceDb
@@ -1137,7 +1207,7 @@ export async function publishApprovedCampaignToMetaDb(params: {
         meta_ids: metaIds,
         launch_result: {
           status: 'failed',
-          message: err?.message || 'Meta campaign execution failed.',
+          message: safeErrorMessage,
           launchedAt: new Date().toISOString(),
           steps,
         },
@@ -1151,11 +1221,11 @@ export async function publishApprovedCampaignToMetaDb(params: {
       actorUserId: actor.id,
       actorName: actor.fullName,
       eventType: 'META_CAMPAIGN_LAUNCH_FAILED',
-      details: err?.message || 'Meta campaign execution failed; partial resources kept paused.',
+      details: safeErrorMessage,
       metadata: { metaIds, steps },
     });
 
-    const outErr: any = new Error(err?.message || 'Meta campaign execution failed.');
+    const outErr: any = new Error(safeErrorMessage);
     outErr.status = 502;
     throw outErr;
   }

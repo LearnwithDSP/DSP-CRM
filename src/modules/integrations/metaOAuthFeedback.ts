@@ -12,6 +12,10 @@ const SAFE_META_OAUTH_ERROR_MESSAGES: Record<string, string> = {
   initiating_user_unavailable: 'Your account session could not be verified for this Meta connection.',
   workspace_access_changed: 'Workspace permissions changed before Meta authorization completed.',
   token_exchange_failed: 'Meta authorization could not be completed. Please try again.',
+  redirect_uri_mismatch:
+    'Meta rejected the verification code because the OAuth callback redirect URI did not match your Meta App Dashboard configuration.',
+  authorization_code_expired_or_used:
+    'This Meta authorization code expired or was already used. Please start a fresh connection.',
   token_lifecycle_exchange_failed: 'Meta token verification did not complete. Please try again.',
   required_permissions_not_granted:
     'Required Meta Ads permissions (ads_read and ads_management) were not granted.',

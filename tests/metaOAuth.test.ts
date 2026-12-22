@@ -55,6 +55,7 @@ function createFakeServiceDb() {
   const oauthStates: OAuthStateRow[] = [];
   const connections: IntegrationConnectionRow[] = [];
   const vaultSecrets = new Map<string, string>();
+  const platformTeamMembers = new Map<string, { platform_role: string; is_active: boolean }>();
   const auditLogs: any[] = [];
   const users = new Map<
     string,
@@ -117,6 +118,7 @@ function createFakeServiceDb() {
       oauthStates,
       connections,
       vaultSecrets,
+      platformTeamMembers,
       auditLogs,
       users,
       setFailVaultStore: (val: boolean) => {
@@ -173,6 +175,23 @@ function createFakeServiceDb() {
           maybeSingle: async () => {
             const u = users.get(eqId) || null;
             return { data: u, error: null };
+          },
+        };
+      }
+
+      if (table === 'platform_team_members') {
+        let eqUserId = '';
+        return {
+          select() {
+            return this;
+          },
+          eq(col: string, val: string) {
+            if (col === 'user_id') eqUserId = val;
+            return this;
+          },
+          maybeSingle: async () => {
+            const m = platformTeamMembers.get(eqUserId) || null;
+            return { data: m, error: null };
           },
         };
       }
@@ -1117,4 +1136,295 @@ test('Frontend Meta OAuth feedback parser uses safe allowlist and strips query p
     hash: '#top',
   });
   assert.equal(cleaned, '/?foo=bar#top');
+
+  const redirectErr = parseMetaOAuthCallbackSearch('?meta_oauth=error&reason=redirect_uri_mismatch');
+  assert.equal(redirectErr?.status, 'error');
+  assert.ok(redirectErr?.message.includes('redirect URI'));
+
+  const expiredCodeErr = parseMetaOAuthCallbackSearch(
+    '?meta_oauth=error&reason=authorization_code_expired_or_used'
+  );
+  assert.equal(expiredCodeErr?.status, 'error');
+  assert.ok(expiredCodeErr?.message.includes('expired or was already used'));
+});
+
+test('Reconciliation hardening: revoked platform_team_members rejected in callback and redirect_uri mismatch mapped safely', async () => {
+  setValidMetaEnv();
+
+  // 1. Revoked platform_team_members row overrides stale user_profiles.is_platform_super_admin
+  const h1 = makeTestHarness({ fetchImpl: createMetaGraphFetchMock() });
+  const baseUrl1 = await h1.start();
+  try {
+    h1.serviceDb.__state.users.get(USER_OUTSIDER)!.is_platform_super_admin = true;
+    h1.serviceDb.__state.users.get(USER_OUTSIDER)!.platform_role = 'super_admin';
+    h1.serviceDb.__state.platformTeamMembers.set(USER_OUTSIDER, {
+      platform_role: 'super_admin',
+      is_active: false,
+    });
+    const rawState = crypto.randomBytes(32).toString('base64url');
+    const stateHash = crypto.createHash('sha256').update(rawState).digest('hex');
+    await h1.serviceDb.from('meta_oauth_states').insert({
+      state_hash: stateHash,
+      user_id: USER_OUTSIDER,
+      organization_id: ORG_A,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const cbRes = await fetch(
+      `${baseUrl1}/api/meta/oauth/callback?state=${encodeURIComponent(rawState)}&code=${encodeURIComponent(TEST_AUTH_CODE)}`,
+      { redirect: 'manual' }
+    );
+    assert.equal(cbRes.status, 303);
+    assert.match(cbRes.headers.get('location') || '', /reason=workspace_access_changed$/);
+  } finally {
+    await h1.stop();
+  }
+
+  // 2. Meta redirect_uri mismatch error mapped to safe allowlisted reason
+  const h2 = makeTestHarness({
+    fetchImpl: async (input) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      if (url.pathname.endsWith('/oauth/access_token')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 100,
+              error_subcode: 36008,
+              message: `Error validating verification code. ${TEST_APP_SECRET}`,
+            },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  const baseUrl2 = await h2.start();
+  try {
+    const startRes = await fetch(`${baseUrl2}/api/integrations/meta/oauth/start?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    const { authorizationUrl } = (await startRes.json()) as { authorizationUrl: string };
+    const state = new URL(authorizationUrl).searchParams.get('state')!;
+    const cbRes = await fetch(
+      `${baseUrl2}/api/meta/oauth/callback?state=${encodeURIComponent(state)}&code=${encodeURIComponent(TEST_AUTH_CODE)}`,
+      { redirect: 'manual' }
+    );
+    const location = cbRes.headers.get('location') || '';
+    assert.match(location, /reason=redirect_uri_mismatch$/);
+    assert.ok(!location.includes(TEST_APP_SECRET));
+  } finally {
+    await h2.stop();
+  }
+});
+
+test('Token expiration, Graph 401/429 handling, and rate limiting on ad-account endpoints', async () => {
+  setValidMetaEnv();
+  let mode: 'ok' | 'expired' | 'rate_limited' = 'ok';
+
+  const harness = makeTestHarness({
+    rateLimit: { windowMs: 60_000, adAccountsMax: 5 },
+    fetchImpl: async (input) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      if (url.pathname.endsWith('/me/adaccounts') || url.pathname.endsWith('/act_123456789')) {
+        if (mode === 'expired') {
+          return new Response(
+            JSON.stringify({ error: { code: 190, error_subcode: 463, message: 'Session expired' } }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (mode === 'rate_limited') {
+          return new Response(
+            JSON.stringify({ error: { code: 17, message: 'User request limit reached' } }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+
+  const baseUrl = await harness.start();
+  try {
+    const connId = crypto.randomUUID();
+    const secretId = crypto.randomUUID();
+    harness.serviceDb.__state.vaultSecrets.set(secretId, TEST_LONG_TOKEN);
+    harness.serviceDb.__state.connections.push({
+      id: connId,
+      organization_id: ORG_A,
+      provider_key: 'meta_ads',
+      category: 'advertising',
+      account_label: 'Org A Meta',
+      status: 'connected',
+      granted_scopes: ['ads_read', 'ads_management'],
+      token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+      last_synced_at: null,
+      error_detail: null,
+      created_at: new Date().toISOString(),
+      vault_secret_id: secretId,
+      external_account_id: null,
+    });
+
+    // 1. Expired token_expires_at blocks discovery without calling Meta and flips status to expired
+    const expList = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(expList.status, 409);
+    const expListJson = (await expList.json()) as { code?: string };
+    assert.equal(expListJson.code, 'META_TOKEN_EXPIRED');
+    assert.equal(harness.serviceDb.__state.connections[0].status, 'expired');
+
+    // 2. Expired token_expires_at blocks selection too
+    harness.serviceDb.__state.connections[0].status = 'connected';
+    const expSelect = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts/select`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer test-user-${USER_ADMIN}`,
+        'X-Organization-Id': ORG_A,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ accountId: '123456789' }),
+    });
+    assert.equal(expSelect.status, 409);
+    assert.equal(harness.serviceDb.__state.connections[0].status, 'expired');
+
+    // 3. Valid expiry date, but Meta returns 429 rate limit
+    harness.serviceDb.__state.connections[0].status = 'connected';
+    harness.serviceDb.__state.connections[0].token_expires_at = new Date(Date.now() + 86_400_000).toISOString();
+    mode = 'rate_limited';
+    const rlRes = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(rlRes.status, 429);
+    assert.equal(rlRes.headers.get('retry-after'), '60');
+
+    // 4. Meta returns 401/code 190 -> marks connection expired
+    mode = 'expired';
+    const graphExpRes = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(graphExpRes.status, 401);
+    assert.equal(harness.serviceDb.__state.connections[0].status, 'expired');
+
+    // 5. Endpoint rate limiting enforces 429 after adAccountsMax (5)
+    mode = 'ok';
+    harness.serviceDb.__state.connections[0].status = 'connected';
+    const ok5 = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    // Call 1..4 already hit checkAdAccountsLimit (expList, rlRes, graphExpRes, wait: expSelect uses separate key!)
+    assert.equal(ok5.status, 200);
+    const okExtra = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(okExtra.status, 200);
+    const limited = await fetch(`${baseUrl}/api/integrations/meta/ad-accounts?organizationId=${ORG_A}`, {
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(limited.status, 429);
+  } finally {
+    await harness.stop();
+  }
+});
+
+test('Meta disconnect enforces auth/workspace isolation, revokes best-effort, deletes Vault secret, clears ad account, and writes audit log', async () => {
+  setValidMetaEnv();
+  let remoteRevokeCalled = false;
+  let shouldFailRevoke = false;
+
+  const harness = makeTestHarness({
+    fetchImpl: async (input, init) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      if (url.pathname.endsWith('/me/permissions') && init?.method === 'DELETE') {
+        remoteRevokeCalled = true;
+        return new Response(shouldFailRevoke ? '{"error":{"message":"down"}}' : '{"success":true}', {
+          status: shouldFailRevoke ? 500 : 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+
+  const baseUrl = await harness.start();
+  try {
+    const connId = crypto.randomUUID();
+    const secretId = crypto.randomUUID();
+    harness.serviceDb.__state.vaultSecrets.set(secretId, TEST_LONG_TOKEN);
+    harness.serviceDb.__state.connections.push({
+      id: connId,
+      organization_id: ORG_A,
+      provider_key: 'meta_ads',
+      category: 'advertising',
+      account_label: 'Primary Ad Account',
+      status: 'connected',
+      granted_scopes: ['ads_read', 'ads_management'],
+      token_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      last_synced_at: new Date().toISOString(),
+      error_detail: null,
+      created_at: new Date().toISOString(),
+      vault_secret_id: secretId,
+      external_account_id: '123456789',
+    });
+
+    // Reject unauthenticated
+    const unauth = await fetch(`${baseUrl}/api/integrations/meta/disconnect`, { method: 'POST' });
+    assert.equal(unauth.status, 401);
+
+    // Reject body-supplied organizationId
+    const bodyOrg = await fetch(`${baseUrl}/api/integrations/meta/disconnect`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer test-user-${USER_ADMIN}`,
+        'X-Organization-Id': ORG_A,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ organizationId: ORG_B }),
+    });
+    assert.equal(bodyOrg.status, 400);
+
+    // Reject viewer without integrations.write
+    const viewer = await fetch(`${baseUrl}/api/integrations/meta/disconnect`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer test-user-${USER_VIEWER}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(viewer.status, 403);
+
+    // Reject cross-workspace outsider
+    const outsider = await fetch(`${baseUrl}/api/integrations/meta/disconnect`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer test-user-${USER_OUTSIDER}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(outsider.status, 403);
+
+    // Vault secret must still be intact
+    assert.equal(harness.serviceDb.__state.vaultSecrets.size, 1);
+    assert.equal(harness.serviceDb.__state.connections[0].status, 'connected');
+
+    // Authorized disconnect succeeds even when remote revoke fails
+    shouldFailRevoke = true;
+    const ok = await fetch(`${baseUrl}/api/integrations/meta/disconnect`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer test-user-${USER_ADMIN}`, 'X-Organization-Id': ORG_A },
+    });
+    assert.equal(ok.status, 200);
+    const json = (await ok.json()) as { disconnected: boolean; remoteRevocation: string };
+    assert.equal(json.disconnected, true);
+    assert.equal(json.remoteRevocation, 'failed');
+    assert.equal(remoteRevokeCalled, true);
+
+    // Vault secret deleted, external_account_id cleared, status disconnected, audit logged
+    assert.equal(harness.serviceDb.__state.vaultSecrets.size, 0);
+    assert.equal(harness.serviceDb.__state.connections[0].vault_secret_id, null);
+    assert.equal(harness.serviceDb.__state.connections[0].external_account_id, null);
+    assert.equal(harness.serviceDb.__state.connections[0].status, 'disconnected');
+    assert.ok(
+      harness.serviceDb.__state.auditLogs.some((l: any) => l.action === 'META_ADS_DISCONNECTED')
+    );
+  } finally {
+    await harness.stop();
+  }
 });
