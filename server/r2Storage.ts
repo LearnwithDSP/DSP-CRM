@@ -521,6 +521,49 @@ async function readBoundedErrorBodyAndReplay(
   return '';
 }
 
+export interface R2SafeSigningSnapshot {
+  algorithm: string | null;
+  credentialScopeDate: string | null;
+  signingRegion: string | null;
+  signingService: string | null;
+  host: string | null;
+  pathStyle: boolean;
+  bucketPathPresent: boolean;
+  signedHeaderNames: string[];
+  contentHashMode: string | null;
+}
+
+function attachSafeSigningCaptureMiddleware(
+  s3: S3Client,
+  meta: { forcePathStyle: boolean; onSigningSnapshot?: (snapshot: R2SafeSigningSnapshot) => void }
+) {
+  if (!meta.onSigningSnapshot) return;
+  s3.middlewareStack.add(
+    (next) => async (args) => {
+      const request: any = args.request;
+      const headers = request?.headers || {};
+      const authorization = String(headers.authorization || headers.Authorization || '');
+      const scope = authorization.match(/Credential=[^/\s,]+\/(\d{8})\/([^/\s,]+)\/([^/\s,]+)\/aws4_request/i);
+      const pathname = String(request?.path || '').split('?')[0];
+      const segments = pathname.split('/').filter(Boolean);
+      meta.onSigningSnapshot?.({
+        algorithm: authorization.match(/^([A-Za-z0-9-]+)/)?.[1] || null,
+        credentialScopeDate: scope?.[1] || null,
+        signingRegion: scope?.[2] || null,
+        signingService: scope?.[3] || null,
+        host: String(request?.hostname || headers.host || '').slice(0, 255) || null,
+        pathStyle: meta.forcePathStyle,
+        bucketPathPresent: meta.forcePathStyle && segments.length > 0,
+        signedHeaderNames: (scope ? (authorization.match(/SignedHeaders=([^,]+)/i)?.[1] || '') : '')
+          .split(';').filter(Boolean).map((name) => name.toLowerCase()).sort(),
+        contentHashMode: String(headers['x-amz-content-sha256'] || '').slice(0, 80) || null,
+      });
+      return next(args);
+    },
+    { step: 'finalizeRequest', priority: 'low', name: 'r2SafeSigningCaptureMiddleware', override: true }
+  );
+}
+
 function attachSafeErrorCaptureMiddleware(
   s3: S3Client,
   meta: {
@@ -573,6 +616,7 @@ export interface CreateR2ClientOptions {
   maxAttempts?: number;
   credentialsOverride?: { accessKeyId: string; secretAccessKey: string };
   onErrorSnapshot?: (snapshot: R2SafeErrorSnapshot) => void;
+  onSigningSnapshot?: (snapshot: R2SafeSigningSnapshot) => void;
 }
 
 export function createR2Client(options: CreateR2ClientOptions = {}): S3Client {
@@ -610,6 +654,10 @@ export function createR2Client(options: CreateR2ClientOptions = {}): S3Client {
     endpointHost: endpointInfo.endpointHost,
     forcePathStyle,
     onErrorSnapshot: options.onErrorSnapshot,
+  });
+  attachSafeSigningCaptureMiddleware(s3, {
+    forcePathStyle,
+    onSigningSnapshot: options.onSigningSnapshot,
   });
 
   return s3;
@@ -741,7 +789,7 @@ export function classifyR2Error(
   ) {
     const addressingHint = context.alternateAddressingSucceeded
       ? ' Alternate S3 addressing succeeded during diagnostics — update R2_FORCE_PATH_STYLE accordingly.'
-      : ' Ask a platform administrator to run POST /api/platform-admin/r2-diagnostics to inspect addressing and jurisdiction routing.';
+      : ' Addressing alternatives have not identified a working route; inspect the backend signing scope and R2 bucket authorization using the Cloudflare Ray ID in the server logs.';
     return new R2StorageError({
       ...baseMeta,
       status: 502,
@@ -795,11 +843,15 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
   const configuredBucket = bucket();
   const forcePathStyle = resolveR2ForcePathStyle();
   let putSnapshot: R2SafeErrorSnapshot | null = null;
+  let signingSnapshot: R2SafeSigningSnapshot | null = null;
   try {
     await createR2Client({
       forcePathStyle,
       onErrorSnapshot: (snap) => {
         putSnapshot = snap;
+      },
+      onSigningSnapshot: (snap) => {
+        signingSnapshot = snap;
       },
     }).send(
       new PutObjectCommand({
@@ -866,6 +918,7 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
         forcePathStyle,
         bucket: configuredBucket,
         region: 'auto',
+        signing: signingSnapshot,
         listAccess,
         listErrorCode,
         listHttpStatus,
