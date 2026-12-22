@@ -163,10 +163,15 @@ const DspSmartShell: React.FC = () => {
         return;
       }
       if (path === '/') { setPublicView('home'); return; }
+      if (path === '/platform-admin' && (user.isPlatformSuperAdmin || isPlatformAdmin)) {
+        if (currentSection !== 'platform_admin') setCurrentSection('platform_admin');
+        window.history.replaceState({}, '', '/admin-dashboard');
+        return;
+      }
       if (loginOrCallbackPath || path === '/platform-admin') {
         const targetPath = currentSection === 'upgrade'
           ? '/upgrade'
-          : currentSection === 'platform_admin' || user.isPlatformSuperAdmin
+          : currentSection === 'platform_admin' || user.isPlatformSuperAdmin || isPlatformAdmin
           ? '/admin-dashboard'
           : dashboardPath;
         if (path !== targetPath) window.history.replaceState({}, '', targetPath);
