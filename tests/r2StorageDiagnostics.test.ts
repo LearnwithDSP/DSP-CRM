@@ -16,6 +16,46 @@ import { GetObjectCommand, PutObjectCommand, ListObjectsV2Command, DeleteObjectC
 const TEST_ACCESS_KEY = 'R2_TEST_ACCESS_KEY_NEVER_LOG_ME';
 const TEST_SECRET_KEY = 'R2_TEST_SECRET_KEY_NEVER_LOG_ME_12345';
 
+test('R2 signing diagnostics expose safe SigV4 scope without credentials or object keys', async () => {
+  let snapshot: any = null;
+  let requestPath = '';
+  const server = http.createServer((req, res) => {
+    requestPath = req.url || '';
+    req.resume();
+    req.on('end', () => { res.writeHead(200, { ETag: '"signed-ok"' }); res.end(); });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const s3 = createR2Client({
+      endpointOverride: endpoint,
+      credentialsOverride: { accessKeyId: TEST_ACCESS_KEY, secretAccessKey: TEST_SECRET_KEY },
+      onSigningSnapshot: (value) => { snapshot = value; },
+    });
+    await s3.send(new PutObjectCommand({
+      Bucket: 'dsp-smart-media',
+      Key: 'private-org/ai_generated/private-file.webp',
+      Body: Buffer.from('x'),
+      ContentType: 'image/webp',
+      ContentLength: 1,
+    }));
+    s3.destroy();
+    assert.equal(snapshot.algorithm, 'AWS4-HMAC-SHA256');
+    assert.equal(snapshot.signingRegion, 'auto');
+    assert.equal(snapshot.signingService, 's3');
+    assert.equal(snapshot.host, `127.0.0.1:${(server.address() as AddressInfo).port}`);
+    assert.equal(snapshot.pathStyle, true);
+    assert.equal(snapshot.bucketPathPresent, true);
+    assert.ok(snapshot.signedHeaderNames.includes('host'));
+    assert.equal(JSON.stringify(snapshot).includes(TEST_ACCESS_KEY), false);
+    assert.equal(JSON.stringify(snapshot).includes(TEST_SECRET_KEY), false);
+    assert.equal(JSON.stringify(snapshot).includes('private-file'), false);
+    assert.ok(requestPath.startsWith('/dsp-smart-media/'));
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
 test('resolveR2EndpointInfo normalizes origin and flags accidental bucket path', () => {
   const prev = process.env.R2_ENDPOINT;
   try {
