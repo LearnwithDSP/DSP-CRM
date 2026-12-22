@@ -55,6 +55,9 @@ export const PlatformAdminModule: React.FC = () => {
   const [data, setData] = useState<PlatformAdminBootstrap | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [r2Diagnostic, setR2Diagnostic] = useState<Record<string, any> | null>(null);
+  const [r2DiagnosticLoading, setR2DiagnosticLoading] = useState(false);
+  const [r2DiagnosticError, setR2DiagnosticError] = useState<string | null>(null);
 
   // Filters
   const [orgSearch, setOrgSearch] = useState('');
@@ -97,6 +100,29 @@ export const PlatformAdminModule: React.FC = () => {
   useEffect(() => {
     void fetchBootstrap();
   }, [fetchBootstrap]);
+
+  const runR2Diagnostics = async () => {
+    setR2DiagnosticLoading(true);
+    setR2DiagnosticError(null);
+    setR2Diagnostic(null);
+    try {
+      const report = await apiRequest<Record<string, any>>('/api/platform-admin/r2-diagnostics', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setR2Diagnostic(report);
+    } catch (err: any) {
+      setR2DiagnosticError(
+        err?.status === 401
+          ? 'Your admin session has expired. Sign out and sign in again, then retry.'
+          : err?.status === 403
+          ? 'Your account is signed in but does not have platform-admin permission.'
+          : err?.message || 'R2 diagnostics could not be completed.'
+      );
+    } finally {
+      setR2DiagnosticLoading(false);
+    }
+  };
 
   if (!hasInternalAccess) {
     return (
@@ -311,6 +337,22 @@ export const PlatformAdminModule: React.FC = () => {
               detail={`${formatMoneyMinor(data.overview.openInvoicesMinor)} open invoices`}
               icon={<Receipt className="w-4 h-4" />}
             />
+          </div>
+
+          <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 space-y-3 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-[14px] font-bold text-[#15221b] m-0">Cloudflare R2 storage health</h3>
+                <p className="text-[11px] text-[#718078] mt-1 mb-0">Secure server-side checks for upload, read, list and delete permissions.</p>
+              </div>
+              <button type="button" onClick={() => void runR2Diagnostics()} disabled={r2DiagnosticLoading}
+                className="px-3.5 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                <RefreshCw className={`w-3.5 h-3.5 ${r2DiagnosticLoading ? 'animate-spin' : ''}`} />
+                {r2DiagnosticLoading ? 'Checking R2…' : 'Run R2 health check'}
+              </button>
+            </div>
+            {r2DiagnosticError && <div role="alert" className="rounded-lg border border-[#f5c2c2] bg-[#fff7f7] p-3 text-xs text-[#9d3434]">{r2DiagnosticError}</div>}
+            {r2Diagnostic && <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[#101b15] p-3 text-[11px] leading-relaxed text-[#d7eadc]">{JSON.stringify(r2Diagnostic, null, 2)}</pre>}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
