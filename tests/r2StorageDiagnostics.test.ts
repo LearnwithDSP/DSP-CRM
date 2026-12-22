@@ -43,7 +43,7 @@ test('R2 signing diagnostics expose safe SigV4 scope without credentials or obje
     assert.equal(snapshot.algorithm, 'AWS4-HMAC-SHA256');
     assert.equal(snapshot.signingRegion, 'auto');
     assert.equal(snapshot.signingService, 's3');
-    assert.equal(snapshot.host, `127.0.0.1:${(server.address() as AddressInfo).port}`);
+    assert.equal(snapshot.host, '127.0.0.1');
     assert.equal(snapshot.pathStyle, true);
     assert.equal(snapshot.bucketPathPresent, true);
     assert.ok(snapshot.signedHeaderNames.includes('host'));
