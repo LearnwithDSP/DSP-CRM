@@ -543,7 +543,7 @@ function attachSafeSigningCaptureMiddleware(
       const request: any = args.request;
       const headers = request?.headers || {};
       const authorization = String(headers.authorization || headers.Authorization || '');
-      const scope = authorization.match(/Credential=[^/\\s,]+\\/(\\d{8})\\/([^/\\s,]+)\\/([^/\\s,]+)\\/aws4_request/i);
+      const scope = authorization.match(/Credential=[^/\s,]+\/(\d{8})\/([^/\s,]+)\/([^/\s,]+)\/aws4_request/i);
       const pathname = String(request?.path || '').split('?')[0];
       const segments = pathname.split('/').filter(Boolean);
       meta.onSigningSnapshot?.({
@@ -553,7 +553,7 @@ function attachSafeSigningCaptureMiddleware(
         signingService: scope?.[3] || null,
         host: String(request?.hostname || headers.host || '').slice(0, 255) || null,
         pathStyle: meta.forcePathStyle,
-        bucketPathPresent: meta.forcePathStyle ? segments.length > 0 : segments.length === 0,
+        bucketPathPresent: meta.forcePathStyle && segments.length > 0,
         signedHeaderNames: (scope ? (authorization.match(/SignedHeaders=([^,]+)/i)?.[1] || '') : '')
           .split(';').filter(Boolean).map((name) => name.toLowerCase()).sort(),
         contentHashMode: String(headers['x-amz-content-sha256'] || '').slice(0, 80) || null,
