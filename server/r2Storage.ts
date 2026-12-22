@@ -26,6 +26,10 @@ const diagEnvKeys = [
 export const R2_STORAGE_BUCKET = 'r2-primary';
 const DIAGNOSTIC_PREFIX = '_r2-diagnostics/';
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
+const MAX_ERROR_READ_TIMEOUT_MS = 2000;
+export const DEFAULT_R2_DIAG_OPERATION_TIMEOUT_MS = 4000;
+export const DEFAULT_R2_DIAG_TOTAL_TIMEOUT_MS = 18000;
+export const DEFAULT_R2_DIAG_CLEANUP_TIMEOUT_MS = 2500;
 
 // Isolated in-memory adapter for automated tests only. Production and preview
 // deployments always use the real Cloudflare R2 client and credentials.
@@ -79,6 +83,7 @@ export interface R2DiagnosticOperationResult {
   operation: 'PutObject' | 'GetObject' | 'ListObjectsV2' | 'DeleteObject';
   ok: boolean;
   skipped?: boolean;
+  timedOut?: boolean;
   durationMs: number;
   httpStatusCode: number | null;
   errorName: string | null;
@@ -91,8 +96,15 @@ export interface R2DiagnosticOperationResult {
 }
 
 export interface R2DiagnosticsReport {
+  requestId?: string;
   configured: boolean;
   timestamp: string;
+  totalDurationMs: number;
+  timedOut: boolean;
+  timeoutMs: number;
+  operationTimeoutMs: number;
+  cleanupAttempted: boolean;
+  cleanupSucceeded: boolean | null;
   endpointInfo: Omit<R2EndpointInfo, 'endpoint'>;
   bucketConfigured: boolean;
   forcePathStylePrimary: boolean;
@@ -102,6 +114,8 @@ export interface R2DiagnosticsReport {
     forcePathStyle: boolean;
     operation: 'PutObject';
     ok: boolean;
+    timedOut?: boolean;
+    durationMs?: number;
     httpStatusCode: number | null;
     providerCode: string | null;
     providerMessage: string | null;
@@ -277,7 +291,29 @@ function toBufferChunk(chunk: unknown): Buffer {
   return Buffer.from(String(chunk), 'utf8');
 }
 
-async function readBoundedErrorBodyAndReplay(httpResp: any): Promise<string> {
+async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  const safeMs = Math.max(1, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`${label} timed out after ${safeMs}ms`);
+          err.name = 'TimeoutError';
+          reject(err);
+        }, safeMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function readBoundedErrorBodyAndReplay(
+  httpResp: any,
+  timeoutMs = MAX_ERROR_READ_TIMEOUT_MS
+): Promise<string> {
   const body = httpResp?.body;
   if (!body) return '';
 
@@ -288,17 +324,30 @@ async function readBoundedErrorBodyAndReplay(httpResp: any): Promise<string> {
     return Buffer.from(body).subarray(0, MAX_ERROR_BODY_BYTES).toString('utf8');
   }
 
-  // Handle Web ReadableStream or Node/async-iterable streams without losing bytes
-  // needed by the AWS SDK's XML error deserializer.
+  // Handle Web ReadableStream or Node/async-iterable streams with bounded byte count
+  // AND bounded read deadline so a stalled error stream can never hang the request.
   const collected: Buffer[] = [];
   let total = 0;
+  const deadline = Date.now() + Math.max(100, timeoutMs);
+  const remainingMs = () => Math.max(1, deadline - Date.now());
 
   try {
     if (typeof body[Symbol.asyncIterator] === 'function') {
       const iterator: AsyncIterator<unknown> = body[Symbol.asyncIterator]();
       let done = false;
+      let timedOut = false;
       while (total < MAX_ERROR_BODY_BYTES) {
-        const next = await iterator.next();
+        if (Date.now() >= deadline) {
+          timedOut = true;
+          break;
+        }
+        let next: IteratorResult<unknown>;
+        try {
+          next = await raceWithTimeout(iterator.next(), remainingMs(), 'R2 error body read');
+        } catch {
+          timedOut = true;
+          break;
+        }
         if (next.done) {
           done = true;
           break;
@@ -308,18 +357,11 @@ async function readBoundedErrorBodyAndReplay(httpResp: any): Promise<string> {
         total += part.length;
       }
       const replayBuffer = Buffer.concat(collected);
-      if (done) {
-        httpResp.body = Readable.from([replayBuffer]);
-      } else {
-        async function* replayRemaining() {
-          if (replayBuffer.length > 0) yield replayBuffer;
-          while (true) {
-            const next = await iterator.next();
-            if (next.done) break;
-            yield toBufferChunk(next.value);
-          }
+      if (done || timedOut || total >= MAX_ERROR_BODY_BYTES) {
+        if (!done && typeof body.destroy === 'function') {
+          try { body.destroy(); } catch { /* ignore */ }
         }
-        httpResp.body = Readable.from(replayRemaining());
+        httpResp.body = Readable.from([replayBuffer]);
       }
       return replayBuffer.subarray(0, MAX_ERROR_BODY_BYTES).toString('utf8');
     }
@@ -327,8 +369,19 @@ async function readBoundedErrorBodyAndReplay(httpResp: any): Promise<string> {
     if (typeof body.getReader === 'function') {
       const reader = body.getReader();
       let done = false;
+      let timedOut = false;
       while (total < MAX_ERROR_BODY_BYTES) {
-        const next = await reader.read();
+        if (Date.now() >= deadline) {
+          timedOut = true;
+          break;
+        }
+        let next: ReadableStreamReadResult<unknown>;
+        try {
+          next = await raceWithTimeout(reader.read(), remainingMs(), 'R2 error stream read');
+        } catch {
+          timedOut = true;
+          break;
+        }
         if (next.done) {
           done = true;
           break;
@@ -338,18 +391,11 @@ async function readBoundedErrorBodyAndReplay(httpResp: any): Promise<string> {
         total += part.length;
       }
       const replayBuffer = Buffer.concat(collected);
-      if (done) {
-        httpResp.body = Readable.from([replayBuffer]);
-      } else {
-        async function* replayRemaining() {
-          if (replayBuffer.length > 0) yield replayBuffer;
-          while (true) {
-            const next = await reader.read();
-            if (next.done) break;
-            yield toBufferChunk(next.value);
-          }
+      if (done || timedOut || total >= MAX_ERROR_BODY_BYTES) {
+        if (!done && typeof reader.cancel === 'function') {
+          try { void reader.cancel(); } catch { /* ignore */ }
         }
-        httpResp.body = Readable.from(replayRemaining());
+        httpResp.body = Readable.from([replayBuffer]);
       }
       return replayBuffer.subarray(0, MAX_ERROR_BODY_BYTES).toString('utf8');
     }
@@ -413,6 +459,7 @@ function attachSafeErrorCaptureMiddleware(
 export interface CreateR2ClientOptions {
   endpointOverride?: string;
   forcePathStyle?: boolean;
+  maxAttempts?: number;
   credentialsOverride?: { accessKeyId: string; secretAccessKey: string };
   onErrorSnapshot?: (snapshot: R2SafeErrorSnapshot) => void;
 }
@@ -439,6 +486,7 @@ export function createR2Client(options: CreateR2ClientOptions = {}): S3Client {
     region: 'auto',
     endpoint: endpointInfo.endpoint,
     forcePathStyle,
+    ...(typeof options.maxAttempts === 'number' ? { maxAttempts: Math.max(1, Math.floor(options.maxAttempts)) } : {}),
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
     credentials: {
@@ -524,15 +572,25 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
     let listSnapshot: R2SafeErrorSnapshot | null = null;
     let listErrorCode: string | null = null;
     let listHttpStatus: number | null = null;
+    const listAbort = new AbortController();
+    const listTimer = setTimeout(() => listAbort.abort(), DEFAULT_R2_DIAG_OPERATION_TIMEOUT_MS);
     try {
-      await client((snap) => {
-        listSnapshot = snap;
-      }).send(
-        new ListObjectsV2Command({
-          Bucket: configuredBucket,
-          Prefix: DIAGNOSTIC_PREFIX,
-          MaxKeys: 1,
-        })
+      await raceWithTimeout(
+        createR2Client({
+          maxAttempts: 1,
+          onErrorSnapshot: (snap) => {
+            listSnapshot = snap;
+          },
+        }).send(
+          new ListObjectsV2Command({
+            Bucket: configuredBucket,
+            Prefix: DIAGNOSTIC_PREFIX,
+            MaxKeys: 1,
+          }),
+          { abortSignal: listAbort.signal }
+        ),
+        DEFAULT_R2_DIAG_OPERATION_TIMEOUT_MS,
+        'R2 ListObjectsV2 diagnostic'
       );
       listAccess = 'allowed';
     } catch (listErr: any) {
@@ -545,6 +603,8 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
       listHttpStatus =
         capturedList?.httpStatusCode ??
         (Number.isFinite(Number(listMeta.httpStatusCode)) ? Number(listMeta.httpStatusCode) : null);
+    } finally {
+      clearTimeout(listTimer);
     }
     const capturedPut = putSnapshot as R2SafeErrorSnapshot | null;
     const capturedList = listSnapshot as R2SafeErrorSnapshot | null;
@@ -597,11 +657,54 @@ export interface RunR2DiagnosticsOptions {
   bucketOverride?: string;
   credentialsOverride?: { accessKeyId: string; secretAccessKey: string };
   forcePathStylePrimary?: boolean;
+  operationTimeoutMs?: number;
+  totalTimeoutMs?: number;
+  cleanupTimeoutMs?: number;
+  requestId?: string;
+  onLog?: (entry: Record<string, unknown>) => void;
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string };
+  return (
+    e.name === 'TimeoutError' ||
+    e.name === 'AbortError' ||
+    /timed out|aborted/i.test(String(e.message || ''))
+  );
 }
 
 export async function runR2Diagnostics(
   options: RunR2DiagnosticsOptions = {}
 ): Promise<R2DiagnosticsReport> {
+  const startedAt = Date.now();
+  const requestId = options.requestId || crypto.randomUUID();
+  const operationTimeoutMs = Math.max(
+    100,
+    options.operationTimeoutMs ?? DEFAULT_R2_DIAG_OPERATION_TIMEOUT_MS
+  );
+  const totalTimeoutMs = Math.max(
+    operationTimeoutMs,
+    options.totalTimeoutMs ?? DEFAULT_R2_DIAG_TOTAL_TIMEOUT_MS
+  );
+  const cleanupTimeoutMs = Math.max(
+    100,
+    options.cleanupTimeoutMs ?? DEFAULT_R2_DIAG_CLEANUP_TIMEOUT_MS
+  );
+  const deadline = startedAt + totalTimeoutMs;
+  const emitLog = (entry: Record<string, unknown>) => {
+    const safeEntry = {
+      requestId,
+      elapsedMs: Date.now() - startedAt,
+      ...entry,
+    };
+    if (options.onLog) {
+      options.onLog(safeEntry);
+      return;
+    }
+    console.log('[r2.diagnostics]', JSON.stringify(safeEntry));
+  };
+
   const endpointInfo = resolveR2EndpointInfo(options.endpointOverride);
   const env = inspectR2Env();
   const forcePathStylePrimary = Boolean(options.forcePathStylePrimary);
@@ -622,10 +725,35 @@ export async function runR2Diagnostics(
     source: endpointInfo.source,
   };
 
+  emitLog({
+    event: 'diagnostics.start',
+    configured,
+    endpointHost: safeEndpointInfo.endpointHost,
+    endpointHadPath: safeEndpointInfo.endpointHadPath,
+    usesEuJurisdiction: safeEndpointInfo.usesEuJurisdiction,
+    forcePathStylePrimary,
+    operationTimeoutMs,
+    totalTimeoutMs,
+  });
+
   if (!configured) {
+    const totalDurationMs = Date.now() - startedAt;
+    emitLog({
+      event: 'diagnostics.complete',
+      configured: false,
+      totalDurationMs,
+      timedOut: false,
+    });
     return {
+      requestId,
       configured: false,
       timestamp: new Date().toISOString(),
+      totalDurationMs,
+      timedOut: false,
+      timeoutMs: totalTimeoutMs,
+      operationTimeoutMs,
+      cleanupAttempted: false,
+      cleanupSucceeded: null,
       endpointInfo: safeEndpointInfo,
       bucketConfigured: Boolean(resolvedBucket),
       forcePathStylePrimary,
@@ -638,151 +766,261 @@ export async function runR2Diagnostics(
   const probeBody = Buffer.from(`dsp-crm-r2-diagnostic:${new Date().toISOString()}`, 'utf8');
   const results: R2DiagnosticOperationResult[] = [];
   let putSucceeded = false;
+  let anyTimedOut = false;
+  let cleanupAttempted = false;
+  let cleanupSucceeded: boolean | null = null;
+
+  const remainingBudgetMs = () => deadline - Date.now();
+
+  const makeSkippedResult = (
+    operation: R2DiagnosticOperationResult['operation'],
+    timedOut = false
+  ): R2DiagnosticOperationResult => ({
+    operation,
+    ok: false,
+    skipped: true,
+    ...(timedOut ? { timedOut: true } : {}),
+    durationMs: 0,
+    httpStatusCode: null,
+    errorName: timedOut ? 'TimeoutError' : null,
+    providerCode: null,
+    providerMessage: null,
+    providerRegion: null,
+    providerRequestId: null,
+    providerHostId: null,
+    responseHeaders: null,
+  });
 
   const runWithCapture = async (
     operation: R2DiagnosticOperationResult['operation'],
     forcePathStyle: boolean,
-    fn: (s3: S3Client) => Promise<void>
+    budgetMs: number,
+    fn: (s3: S3Client, signal: AbortSignal) => Promise<void>
   ): Promise<{ result: R2DiagnosticOperationResult; snapshot: R2SafeErrorSnapshot | null }> => {
+    const effectiveTimeoutMs = Math.max(50, Math.min(operationTimeoutMs, budgetMs));
     let captured: R2SafeErrorSnapshot | null = null;
-    const started = Date.now();
+    const opStarted = Date.now();
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let s3: S3Client | null = null;
+
+    emitLog({
+      event: 'op.start',
+      operation,
+      forcePathStyle,
+      timeoutMs: effectiveTimeoutMs,
+    });
+
     try {
-      const s3 = createR2Client({
+      s3 = createR2Client({
         endpointOverride: options.endpointOverride,
         credentialsOverride: options.credentialsOverride,
         forcePathStyle,
+        maxAttempts: 1,
         onErrorSnapshot: (snap) => {
           captured = snap;
         },
       });
-      await fn(s3);
-      return {
-        result: {
-          operation,
-          ok: true,
-          durationMs: Date.now() - started,
-          httpStatusCode: operation === 'DeleteObject' ? 204 : 200,
-          errorName: null,
-          providerCode: null,
-          providerMessage: null,
-          providerRegion: null,
-          providerRequestId: null,
-          providerHostId: null,
-          responseHeaders: null,
-        },
-        snapshot: captured,
+      timer = setTimeout(() => {
+        const timeoutErr = new Error(`${operation} timed out after ${effectiveTimeoutMs}ms`);
+        timeoutErr.name = 'TimeoutError';
+        ac.abort(timeoutErr);
+      }, effectiveTimeoutMs);
+
+      await raceWithTimeout(
+        fn(s3, ac.signal),
+        effectiveTimeoutMs,
+        `R2 ${operation}`
+      );
+
+      const okResult: R2DiagnosticOperationResult = {
+        operation,
+        ok: true,
+        timedOut: false,
+        durationMs: Date.now() - opStarted,
+        httpStatusCode: operation === 'DeleteObject' ? 204 : 200,
+        errorName: null,
+        providerCode: null,
+        providerMessage: null,
+        providerRegion: null,
+        providerRequestId: null,
+        providerHostId: null,
+        responseHeaders: null,
       };
+      emitLog({
+        event: 'op.end',
+        operation,
+        forcePathStyle,
+        ok: true,
+        timedOut: false,
+        durationMs: okResult.durationMs,
+        httpStatusCode: okResult.httpStatusCode,
+      });
+      return { result: okResult, snapshot: captured };
     } catch (err: any) {
-      return {
-        result: mergeErrorDetails(operation, err, captured, Date.now() - started),
-        snapshot: captured,
-      };
+      const timedOut = ac.signal.aborted || isTimeoutError(err);
+      if (timedOut) anyTimedOut = true;
+      const merged = mergeErrorDetails(operation, err, captured, Date.now() - opStarted);
+      merged.timedOut = timedOut;
+      if (timedOut) {
+        merged.errorName = 'TimeoutError';
+      }
+      emitLog({
+        event: 'op.end',
+        operation,
+        forcePathStyle,
+        ok: false,
+        timedOut,
+        durationMs: merged.durationMs,
+        httpStatusCode: merged.httpStatusCode,
+        errorName: merged.errorName,
+        providerCode: merged.providerCode,
+        providerRequestId: merged.providerRequestId,
+        cloudflareRay: merged.responseHeaders?.cloudflareRay || null,
+      });
+      return { result: merged, snapshot: captured };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (s3) {
+        try {
+          s3.destroy();
+        } catch {
+          // Ignore client teardown errors.
+        }
+      }
     }
   };
 
-  const putRun = await runWithCapture('PutObject', forcePathStylePrimary, async (s3) => {
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: resolvedBucket,
-        Key: probeKey,
-        Body: probeBody,
-        ContentType: 'text/plain',
-        ContentLength: probeBody.length,
-      })
-    );
-  });
-  results.push(putRun.result);
-  putSucceeded = putRun.result.ok;
-
   try {
-    if (putSucceeded) {
-      const getRun = await runWithCapture('GetObject', forcePathStylePrimary, async (s3) => {
-        const res = await s3.send(new GetObjectCommand({ Bucket: resolvedBucket, Key: probeKey }));
-        if (!res.Body) throw new Error('Diagnostic object body was empty.');
-        await res.Body.transformToByteArray();
-      });
+    const putRun = await runWithCapture(
+      'PutObject',
+      forcePathStylePrimary,
+      remainingBudgetMs(),
+      async (s3, signal) => {
+        await s3.send(
+          new PutObjectCommand({
+            Bucket: resolvedBucket,
+            Key: probeKey,
+            Body: probeBody,
+            ContentType: 'text/plain',
+            ContentLength: probeBody.length,
+          }),
+          { abortSignal: signal }
+        );
+      }
+    );
+    results.push(putRun.result);
+    putSucceeded = putRun.result.ok;
+
+    if (putSucceeded && remainingBudgetMs() > 0) {
+      const getRun = await runWithCapture(
+        'GetObject',
+        forcePathStylePrimary,
+        remainingBudgetMs(),
+        async (s3, signal) => {
+          const res = await s3.send(
+            new GetObjectCommand({ Bucket: resolvedBucket, Key: probeKey }),
+            { abortSignal: signal }
+          );
+          if (!res.Body) throw new Error('Diagnostic object body was empty.');
+          await raceWithTimeout(
+            res.Body.transformToByteArray(),
+            Math.max(50, Math.min(operationTimeoutMs, remainingBudgetMs())),
+            'R2 GetObject body read'
+          );
+        }
+      );
       results.push(getRun.result);
+    } else if (!putSucceeded) {
+      results.push(makeSkippedResult('GetObject', false));
     } else {
-      results.push({
-        operation: 'GetObject',
-        ok: false,
-        skipped: true,
-        durationMs: 0,
-        httpStatusCode: null,
-        errorName: null,
-        providerCode: null,
-        providerMessage: null,
-        providerRegion: null,
-        providerRequestId: null,
-        providerHostId: null,
-        responseHeaders: null,
-      });
+      anyTimedOut = true;
+      results.push(makeSkippedResult('GetObject', true));
     }
 
-    const listRun = await runWithCapture('ListObjectsV2', forcePathStylePrimary, async (s3) => {
-      await s3.send(
-        new ListObjectsV2Command({
-          Bucket: resolvedBucket,
-          Prefix: DIAGNOSTIC_PREFIX,
-          MaxKeys: 5,
-        })
+    if (remainingBudgetMs() > 0) {
+      const listRun = await runWithCapture(
+        'ListObjectsV2',
+        forcePathStylePrimary,
+        remainingBudgetMs(),
+        async (s3, signal) => {
+          await s3.send(
+            new ListObjectsV2Command({
+              Bucket: resolvedBucket,
+              Prefix: DIAGNOSTIC_PREFIX,
+              MaxKeys: 5,
+            }),
+            { abortSignal: signal }
+          );
+        }
       );
-    });
-    results.push(listRun.result);
+      results.push(listRun.result);
+    } else {
+      anyTimedOut = true;
+      results.push(makeSkippedResult('ListObjectsV2', true));
+    }
   } finally {
     if (putSucceeded) {
-      const deleteRun = await runWithCapture('DeleteObject', forcePathStylePrimary, async (s3) => {
-        await s3.send(new DeleteObjectCommand({ Bucket: resolvedBucket, Key: probeKey }));
-      });
+      cleanupAttempted = true;
+      const deleteRun = await runWithCapture(
+        'DeleteObject',
+        forcePathStylePrimary,
+        Math.min(cleanupTimeoutMs, Math.max(cleanupTimeoutMs, remainingBudgetMs())),
+        async (s3, signal) => {
+          await s3.send(
+            new DeleteObjectCommand({ Bucket: resolvedBucket, Key: probeKey }),
+            { abortSignal: signal }
+          );
+        }
+      );
+      cleanupSucceeded = deleteRun.result.ok;
       results.push(deleteRun.result);
     } else {
-      results.push({
-        operation: 'DeleteObject',
-        ok: false,
-        skipped: true,
-        durationMs: 0,
-        httpStatusCode: null,
-        errorName: null,
-        providerCode: null,
-        providerMessage: null,
-        providerRegion: null,
-        providerRequestId: null,
-        providerHostId: null,
-        responseHeaders: null,
-      });
+      results.push(makeSkippedResult('DeleteObject', false));
     }
   }
 
   let alternateAddressingProbe: R2DiagnosticsReport['alternateAddressingProbe'];
-  if (!putSucceeded && putRun.result.httpStatusCode === 403) {
+  const primaryPut = results.find((r) => r.operation === 'PutObject');
+  if (!putSucceeded && primaryPut?.httpStatusCode === 403 && remainingBudgetMs() > 250) {
     const altForcePathStyle = !forcePathStylePrimary;
     const altKey = `${DIAGNOSTIC_PREFIX}probe-alt-${crypto.randomUUID()}.txt`;
-    const altPut = await runWithCapture('PutObject', altForcePathStyle, async (s3) => {
-      await s3.send(
-        new PutObjectCommand({
-          Bucket: resolvedBucket,
-          Key: altKey,
-          Body: probeBody,
-          ContentType: 'text/plain',
-          ContentLength: probeBody.length,
-        })
-      );
-    });
-    if (altPut.result.ok) {
-      try {
-        await createR2Client({
-          endpointOverride: options.endpointOverride,
-          credentialsOverride: options.credentialsOverride,
-          forcePathStyle: altForcePathStyle,
-        }).send(new DeleteObjectCommand({ Bucket: resolvedBucket, Key: altKey }));
-      } catch {
-        // Best-effort cleanup of diagnostic probe object.
+    const altPut = await runWithCapture(
+      'PutObject',
+      altForcePathStyle,
+      remainingBudgetMs(),
+      async (s3, signal) => {
+        await s3.send(
+          new PutObjectCommand({
+            Bucket: resolvedBucket,
+            Key: altKey,
+            Body: probeBody,
+            ContentType: 'text/plain',
+            ContentLength: probeBody.length,
+          }),
+          { abortSignal: signal }
+        );
       }
+    );
+    if (altPut.result.ok) {
+      await runWithCapture(
+        'DeleteObject',
+        altForcePathStyle,
+        cleanupTimeoutMs,
+        async (s3, signal) => {
+          await s3.send(
+            new DeleteObjectCommand({ Bucket: resolvedBucket, Key: altKey }),
+            { abortSignal: signal }
+          );
+        }
+      );
     }
     alternateAddressingProbe = {
       forcePathStyle: altForcePathStyle,
       operation: 'PutObject',
       ok: altPut.result.ok,
+      timedOut: Boolean(altPut.result.timedOut),
+      durationMs: altPut.result.durationMs,
       httpStatusCode: altPut.result.httpStatusCode,
       providerCode: altPut.result.providerCode,
       providerMessage: altPut.result.providerMessage,
@@ -792,9 +1030,30 @@ export async function runR2Diagnostics(
     };
   }
 
+  const totalDurationMs = Date.now() - startedAt;
+  emitLog({
+    event: 'diagnostics.complete',
+    configured: true,
+    totalDurationMs,
+    timedOut: anyTimedOut,
+    cleanupAttempted,
+    cleanupSucceeded,
+    putOk: results.find((r) => r.operation === 'PutObject')?.ok ?? false,
+    getOk: results.find((r) => r.operation === 'GetObject')?.ok ?? false,
+    listOk: results.find((r) => r.operation === 'ListObjectsV2')?.ok ?? false,
+    deleteOk: results.find((r) => r.operation === 'DeleteObject')?.ok ?? false,
+  });
+
   return {
+    requestId,
     configured: true,
     timestamp: new Date().toISOString(),
+    totalDurationMs,
+    timedOut: anyTimedOut,
+    timeoutMs: totalTimeoutMs,
+    operationTimeoutMs,
+    cleanupAttempted,
+    cleanupSucceeded,
     endpointInfo: safeEndpointInfo,
     bucketConfigured: true,
     forcePathStylePrimary,

@@ -306,6 +306,22 @@ interface AuthedRequest extends Request {
   isPlatformAdmin?: boolean;
   isDspInternalTeam?: boolean;
   dbClient?: SupabaseClient | null;
+  r2DiagRequestId?: string;
+  r2DiagStartMs?: number;
+  r2DiagPhase?: 'request_received' | 'auth' | 'org_authz' | 'r2_diagnostics' | 'complete';
+  r2DiagTimedOut?: boolean;
+}
+
+function logR2DiagHttp(req: AuthedRequest, entry: Record<string, unknown>) {
+  if (!req.r2DiagRequestId) return;
+  console.log(
+    '[r2.diagnostics.http]',
+    JSON.stringify({
+      requestId: req.r2DiagRequestId,
+      elapsedMs: req.r2DiagStartMs ? Date.now() - req.r2DiagStartMs : 0,
+      ...entry,
+    })
+  );
 }
 
 interface SupabaseProfileRow {
@@ -340,9 +356,12 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
   const hasExplicitServiceOverride = authOverrides?.supabaseClient !== undefined;
 
   async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+    const authStarted = Date.now();
+    if (req.r2DiagRequestId) req.r2DiagPhase = 'auth';
     const authHeader = req.headers.authorization || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (!token) {
+      logR2DiagHttp(req, { event: 'auth.result', ok: false, statusCode: 401, reason: 'missing_bearer_token', durationMs: Date.now() - authStarted });
       return res.status(401).json({ error: 'Authentication required.' });
     }
 
@@ -468,19 +487,34 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
           // Use service role client when present for server-validated writes; otherwise user-scoped JWT client
           req.dbClient =
             hasExplicitServiceOverride || SUPABASE_SERVICE_ROLE_KEY ? activeSupabase : userSupabase;
+          logR2DiagHttp(req, {
+            event: 'auth.result',
+            ok: true,
+            statusCode: 200,
+            durationMs: Date.now() - authStarted,
+            isPlatformAdmin: authz.isPlatformAdmin,
+            platformRole: authz.platformRole,
+            hasProfile: Boolean(profile),
+            hasTeamMember: Boolean(teamMember),
+          });
           return next();
         }
       } catch (err) {
         console.error('Supabase JWT verification error:', err);
+        logR2DiagHttp(req, { event: 'auth.result', ok: false, statusCode: 401, reason: 'jwt_verification_error', durationMs: Date.now() - authStarted });
         return res.status(401).json({ error: 'Unable to verify authentication session.' });
       }
     }
 
+    logR2DiagHttp(req, { event: 'auth.result', ok: false, statusCode: 401, reason: 'invalid_or_expired_token', durationMs: Date.now() - authStarted });
     return res.status(401).json({ error: 'Invalid or expired authentication token.' });
   }
 
   async function requirePlatformAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+    const orgAuthzStarted = Date.now();
+    if (req.r2DiagRequestId) req.r2DiagPhase = 'org_authz';
     if (!req.user || !req.isPlatformAdmin) {
+      logR2DiagHttp(req, { event: 'org_authz.result', ok: false, statusCode: 403, reason: 'not_platform_admin', durationMs: Date.now() - orgAuthzStarted });
       return res.status(403).json({
         error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
       });
@@ -510,6 +544,7 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
       if (db) {
         const activeOrgId = String(req.headers['x-organization-id'] || '');
         if (!isUuid(activeOrgId)) {
+          logR2DiagHttp(req, { event: 'org_authz.result', ok: false, statusCode: 403, reason: 'missing_or_invalid_org_header', durationMs: Date.now() - orgAuthzStarted });
           return res.status(403).json({ error: 'Switch to your internal DSP CRM workspace to access platform controls.' });
         }
         const ownOrganizations = await getAccessibleOrganizationsDb(db, req.user, false);
@@ -519,11 +554,14 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
           activeOrganization.organizationType !== 'internal' ||
           activeOrganization.status !== 'active'
         ) {
+          logR2DiagHttp(req, { event: 'org_authz.result', ok: false, statusCode: 403, reason: 'org_not_active_internal', durationMs: Date.now() - orgAuthzStarted });
           return res.status(403).json({ error: 'Platform controls are available only from your internal DSP CRM workspace.' });
         }
       }
+      logR2DiagHttp(req, { event: 'org_authz.result', ok: true, statusCode: 200, durationMs: Date.now() - orgAuthzStarted });
       next();
     } catch (error) {
+      logR2DiagHttp(req, { event: 'org_authz.result', ok: false, statusCode: 500, reason: 'org_lookup_error', durationMs: Date.now() - orgAuthzStarted });
       next(error);
     }
   }
@@ -634,6 +672,10 @@ export interface CreateApiAppOptions {
   contentStudio?: Partial<ContentStudioRoutesOptions>;
   okr?: Partial<OkrRoutesOptions>;
   automation?: Partial<AutomationRoutesOptions>;
+  r2Diagnostics?: {
+    runner?: (opts: { requestId: string }) => Promise<any>;
+    routeTimeoutMs?: number;
+  };
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
@@ -3890,13 +3932,99 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
-  app.post('/api/platform-admin/r2-diagnostics', requireAuth, requirePlatformAdmin, async (_req: AuthedRequest, res, next) => {
+  const r2DiagRouteTimeoutMs = Math.max(
+    200,
+    options.r2Diagnostics?.routeTimeoutMs ?? 22000
+  );
+  const r2DiagRunner =
+    options.r2Diagnostics?.runner ??
+    ((opts: { requestId: string }) => runR2Diagnostics({ requestId: opts.requestId }));
+
+  const r2DiagWatchdog = (req: AuthedRequest, res: Response, next: NextFunction) => {
+    const requestId = crypto.randomUUID();
+    const startedAt = Date.now();
+    req.r2DiagRequestId = requestId;
+    req.r2DiagStartMs = startedAt;
+    req.r2DiagPhase = 'request_received';
+    req.r2DiagTimedOut = false;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Diagnostic-Request-Id', requestId);
+
+    const rawAuth = String(req.headers.authorization || '');
+    const rawOrg = String(req.headers['x-organization-id'] || '');
+    const contentType = String(req.headers['content-type'] || '');
+    logR2DiagHttp(req, {
+      event: 'request.start',
+      method: req.method,
+      path: req.path,
+      hasBearerAuth: rawAuth.startsWith('Bearer ') && rawAuth.length > 7,
+      hasOrgHeader: Boolean(rawOrg.trim()),
+      orgHeaderIsUuid: isUuid(rawOrg.trim()),
+      hasJsonContentType: contentType.toLowerCase().includes('application/json'),
+      routeTimeoutMs: r2DiagRouteTimeoutMs,
+    });
+
+    const watchdogTimer = setTimeout(() => {
+      if (res.headersSent) return;
+      req.r2DiagTimedOut = true;
+      const totalDurationMs = Date.now() - startedAt;
+      logR2DiagHttp(req, {
+        event: 'request.timeout',
+        statusCode: 504,
+        lastPhase: req.r2DiagPhase,
+        totalDurationMs,
+      });
+      res.status(504).json({
+        error: 'Cloudflare R2 diagnostic timed out before completing.',
+        requestId,
+        timedOut: true,
+        lastPhase: req.r2DiagPhase,
+        totalDurationMs,
+      });
+    }, r2DiagRouteTimeoutMs);
+
+    const cleanup = () => {
+      clearTimeout(watchdogTimer);
+    };
+    res.once('finish', () => {
+      cleanup();
+      logR2DiagHttp(req, {
+        event: 'response.end',
+        statusCode: res.statusCode,
+        totalDurationMs: Date.now() - startedAt,
+        timedOut: Boolean(req.r2DiagTimedOut),
+        lastPhase: req.r2DiagPhase,
+      });
+    });
+    res.once('close', cleanup);
+
+    next();
+  };
+
+  app.post('/api/platform-admin/r2-diagnostics', r2DiagWatchdog, requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
+    const requestId = req.r2DiagRequestId || crypto.randomUUID();
+    const startedAt = req.r2DiagStartMs || Date.now();
+    req.r2DiagPhase = 'r2_diagnostics';
     try {
-      res.setHeader('Cache-Control', 'no-store');
-      const report = await runR2Diagnostics();
-      res.json(report);
-    } catch (err) {
-      next(err);
+      const report = await r2DiagRunner({ requestId });
+      if (res.headersSent || req.r2DiagTimedOut) return;
+      req.r2DiagPhase = 'complete';
+      res.status(200).json(report);
+    } catch (err: any) {
+      if (res.headersSent || req.r2DiagTimedOut) return;
+      req.r2DiagPhase = 'complete';
+      const totalDurationMs = Date.now() - startedAt;
+      logR2DiagHttp(req, {
+        event: 'handler.error',
+        statusCode: 502,
+        errorName: String(err?.name || 'Error').slice(0, 100),
+        totalDurationMs,
+      });
+      res.status(502).json({
+        error: 'Cloudflare R2 diagnostic failed unexpectedly.',
+        requestId,
+        totalDurationMs,
+      });
     }
   });
 

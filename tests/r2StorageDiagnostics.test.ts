@@ -200,9 +200,220 @@ test('POST /api/platform-admin/r2-diagnostics requires authentication', async ()
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/platform-admin/r2-diagnostics`, {
       method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Organization-Id': 'f8fee13b-46b9-4f7f-8ab9-e978595579ee',
+      },
     });
     assert.equal(res.status, 401);
+    assert.ok(res.headers.get('x-diagnostic-request-id'));
   } finally {
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+test('runR2Diagnostics times out promptly on hanging PutObject and never leaks secrets in logs', async () => {
+  const server = http.createServer((req, _res) => {
+    // Deliberately never respond to simulate stalled R2/network connection
+    req.resume();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const logs: Array<Record<string, unknown>> = [];
+
+  try {
+    const started = Date.now();
+    const diag = await runR2Diagnostics({
+      endpointOverride: endpoint,
+      bucketOverride: 'dsp-smart-media',
+      credentialsOverride: { accessKeyId: TEST_ACCESS_KEY, secretAccessKey: TEST_SECRET_KEY },
+      forcePathStylePrimary: true,
+      operationTimeoutMs: 250,
+      totalTimeoutMs: 450,
+      onLog: (entry) => logs.push(entry),
+    });
+    const elapsed = Date.now() - started;
+
+    assert.ok(elapsed < 2000, `Expected fast timeout, got ${elapsed}ms`);
+    assert.equal(diag.timedOut, true);
+    assert.equal(diag.cleanupAttempted, false);
+    const putResult = diag.results.find((r) => r.operation === 'PutObject')!;
+    assert.equal(putResult.ok, false);
+    assert.equal(putResult.timedOut, true);
+    assert.equal(putResult.errorName, 'TimeoutError');
+
+    const logBlob = JSON.stringify(logs);
+    assert.ok(logs.some((l) => l.event === 'diagnostics.start'));
+    assert.ok(logs.some((l) => l.event === 'op.start' && l.operation === 'PutObject'));
+    assert.ok(logs.some((l) => l.event === 'op.end' && l.operation === 'PutObject' && l.timedOut === true));
+    assert.ok(logs.some((l) => l.event === 'diagnostics.complete'));
+    assert.equal(logBlob.includes(TEST_ACCESS_KEY), false);
+    assert.equal(logBlob.includes(TEST_SECRET_KEY), false);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test('runR2Diagnostics aborts stalled GetObject body and always runs DeleteObject cleanup', async () => {
+  const objects = new Map<string, Buffer>();
+  const server = http.createServer((req, res) => {
+    const url = req.url || '/';
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      if (req.method === 'PUT') {
+        objects.set(url.split('?')[0], Buffer.concat(chunks));
+        res.writeHead(200, { ETag: '"ok"' });
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && url.includes('list-type=2')) {
+        res.writeHead(200, { 'Content-Type': 'application/xml' });
+        res.end(
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>dsp-smart-media</Name><KeyCount>${objects.size}</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>`
+        );
+        return;
+      }
+      if (req.method === 'GET') {
+        // Send headers then stall body indefinitely
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': '500' });
+        res.write('partial-data');
+        return;
+      }
+      if (req.method === 'DELETE') {
+        objects.delete(url.split('?')[0]);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    const diag = await runR2Diagnostics({
+      endpointOverride: endpoint,
+      bucketOverride: 'dsp-smart-media',
+      credentialsOverride: { accessKeyId: TEST_ACCESS_KEY, secretAccessKey: TEST_SECRET_KEY },
+      forcePathStylePrimary: true,
+      operationTimeoutMs: 250,
+      totalTimeoutMs: 2000,
+      cleanupTimeoutMs: 1000,
+      onLog: () => {},
+    });
+
+    assert.equal(diag.timedOut, true);
+    assert.equal(diag.cleanupAttempted, true);
+    assert.equal(diag.cleanupSucceeded, true);
+    assert.equal(diag.results.find((r) => r.operation === 'PutObject')?.ok, true);
+    assert.equal(diag.results.find((r) => r.operation === 'GetObject')?.timedOut, true);
+    assert.equal(diag.results.find((r) => r.operation === 'DeleteObject')?.ok, true);
+    assert.equal(objects.size, 0, 'Diagnostic object must be cleaned up after stalled GetObject');
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test('POST /api/platform-admin/r2-diagnostics handles timeout (504), unexpected failure (502), rejected creds (401), and success (200)', async () => {
+  const INTERNAL_ORG_ID = 'f8fee13b-46b9-4f7f-8ab9-e978595579ee';
+  const ADMIN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+  const makeMockSupabase = () => {
+    const tableRows = (t: string): Record<string, any>[] => {
+      if (t === 'user_profiles') {
+        return [{ id: ADMIN_ID, full_name: 'Admin', email: 'admin@dsp.test', status: 'active', is_platform_super_admin: true, platform_role: 'super_admin' }];
+      }
+      if (t === 'organizations') {
+        return [{ id: INTERNAL_ORG_ID, name: 'DSP CRM', slug: 'dsp-crm-agency', organization_type: 'internal', status: 'active', owner_user_id: ADMIN_ID, deleted_at: null, settings: {} }];
+      }
+      if (t === 'organization_members') {
+        return [{ organization_id: INTERNAL_ORG_ID, user_id: ADMIN_ID, membership_status: 'active' }];
+      }
+      return [];
+    };
+    const qb = (rows: Record<string, any>[]) => {
+      let filtered = [...rows];
+      const b: any = {
+        select: () => b,
+        eq: (k: string, v: any) => { filtered = filtered.filter((r) => r[k] === v); return b; },
+        neq: (k: string, v: any) => { filtered = filtered.filter((r) => r[k] !== v); return b; },
+        is: (k: string, v: any) => { filtered = filtered.filter((r) => (v === null ? r[k] == null : r[k] === v)); return b; },
+        in: (k: string, vs: any[]) => { const s = new Set(vs); filtered = filtered.filter((r) => s.has(r[k])); return b; },
+        order: () => b,
+        maybeSingle: () => Promise.resolve({ data: filtered[0] ?? null, error: null }),
+        then: (res: any, rej: any) => Promise.resolve({ data: filtered, error: null }).then(res, rej),
+      };
+      return b;
+    };
+    const serviceClient = {
+      auth: {
+        getUser: async (tok: string) =>
+          tok === 'valid-admin'
+            ? { data: { user: { id: ADMIN_ID, email: 'admin@dsp.test', user_metadata: {} } }, error: null }
+            : { data: { user: null }, error: { message: 'Invalid token' } },
+      },
+      from: (t: string) => qb(tableRows(t)),
+      rpc: async () => ({ data: true, error: null }),
+    } as any;
+    const userClientFactory = () => ({
+      from: (t: string) => qb(tableRows(t)),
+      rpc: async () => ({ data: true, error: null }),
+    }) as any;
+    return { supabaseClient: serviceClient, userClientFactory };
+  };
+
+  const runScenario = async (
+    runner: (opts: { requestId: string }) => Promise<any>,
+    token: string
+  ) => {
+    const app = createApiApp({
+      platformAuth: makeMockSupabase(),
+      r2Diagnostics: { runner, routeTimeoutMs: 250 },
+    });
+    const srv = http.createServer(app);
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/platform-admin/r2-diagnostics`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Organization-Id': INTERNAL_ORG_ID,
+          'Content-Type': 'application/json',
+        },
+      });
+      return { status: res.status, body: await res.json() };
+    } finally {
+      srv.closeAllConnections?.();
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  };
+
+  // Rejected credentials -> 401
+  const rejected = await runScenario(async () => ({ ok: true }), 'bad-token');
+  assert.equal(rejected.status, 401);
+
+  // Hanging runner -> 504 JSON with lastPhase
+  const timedOut = await runScenario(() => new Promise(() => {}), 'valid-admin');
+  assert.equal(timedOut.status, 504);
+  assert.equal(timedOut.body.timedOut, true);
+  assert.equal(timedOut.body.lastPhase, 'r2_diagnostics');
+  assert.ok(timedOut.body.requestId);
+
+  // Unexpected throw -> 502 JSON
+  const failed = await runScenario(async () => { throw new Error('boom'); }, 'valid-admin');
+  assert.equal(failed.status, 502);
+  assert.ok(failed.body.requestId);
+
+  // Successful completion -> 200 JSON
+  const ok = await runScenario(async ({ requestId }) => ({ requestId, configured: true, results: [] }), 'valid-admin');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.configured, true);
+  assert.ok(ok.body.requestId);
+});
+
