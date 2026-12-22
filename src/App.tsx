@@ -6,7 +6,8 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
-import { PublicHomepage } from './modules/marketing/PublicHomepage';
+import { PublicSalesPage } from './modules/marketing/PublicSalesPage';
+import { SalesThankYouPage } from './modules/marketing/SalesThankYouPage';
 import { HelpCenter } from './modules/marketing/HelpCenter';
 import { LegalPage } from './modules/marketing/LegalPage';
 import { Sidebar } from './components/layout/Sidebar';
@@ -47,7 +48,7 @@ import {
 import { ModalShell } from './components/ui/DataPrimitives';
 import type { NavSectionKey } from './types/dspSmart';
 
-type PublicView = 'home' | 'login' | 'register' | 'admin_login' | 'help' | 'privacy' | 'terms';
+type PublicView = 'home' | 'login' | 'register' | 'admin_login' | 'thank_you' | 'help' | 'privacy' | 'terms';
 
 function resolveInitialPublicView(): PublicView {
   if (typeof window === 'undefined') return 'home';
@@ -55,7 +56,8 @@ function resolveInitialPublicView(): PublicView {
   if (path.startsWith('/help')) return 'help';
   if (path.startsWith('/privacy-policy')) return 'privacy';
   if (path.startsWith('/terms-of-service')) return 'terms';
-  if (path.startsWith('/platform-admin')) return 'admin_login';
+  if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'admin_login';
+  if (path.startsWith('/thank-you')) return 'thank_you';
   if (path.startsWith('/register') || path.startsWith('/signup')) return 'register';
   if (path.startsWith('/login') || path.startsWith('/signin') || path.startsWith('/upgrade')) {
     return 'login';
@@ -116,6 +118,12 @@ const DspSmartShell: React.FC = () => {
 
   useEffect(() => {
     if (!user) {
+      const path = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
+      if (path === '/admin-dashboard') {
+        window.history.replaceState({}, '', '/platform-admin');
+        setPublicView('admin_login');
+        return;
+      }
       setPublicView(resolveInitialPublicView());
       return;
     }
@@ -145,6 +153,15 @@ const DspSmartShell: React.FC = () => {
         if (sectionAllowed(requestedModule)) setCurrentSection(requestedModule as any);
         return;
       }
+      if (path === '/admin-dashboard') {
+        if (user.isPlatformSuperAdmin || isPlatformAdmin) {
+          setPublicView('home');
+          if (currentSection !== 'platform_admin') setCurrentSection('platform_admin');
+        } else {
+          window.history.replaceState({}, '', dashboardPath);
+        }
+        return;
+      }
       if (path === '/') { setPublicView('home'); return; }
       if (loginOrCallbackPath || path === '/platform-admin') {
         const targetPath = currentSection === 'upgrade'
@@ -155,7 +172,7 @@ const DspSmartShell: React.FC = () => {
         if (path !== targetPath) window.history.replaceState({}, '', targetPath);
       }
     }
-  }, [user, currentSection]);
+  }, [user, currentSection, isPlatformAdmin]);
 
   useEffect(() => {
     if (
@@ -206,6 +223,7 @@ const DspSmartShell: React.FC = () => {
     return <StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />;
   }
 
+  if (publicView === 'thank_you') return <SalesThankYouPage />;
   if (publicView === 'help') return <HelpCenter />;
   if (publicView === 'privacy') return <LegalPage kind="privacy" onBack={() => navigatePublic('home', '/')} />;
   if (publicView === 'terms') return <LegalPage kind="terms" onBack={() => navigatePublic('home', '/')} />;
@@ -222,7 +240,7 @@ const DspSmartShell: React.FC = () => {
 
   if (user && typeof window !== 'undefined' && window.location.pathname === '/' && !new URLSearchParams(window.location.search).has('module')) {
     return (
-      <PublicHomepage
+      <PublicSalesPage
         onLogin={() => setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard')}
         onStartTrial={() => setCurrentSection('dashboard')}
         isAuthenticated
