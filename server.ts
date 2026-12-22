@@ -750,6 +750,46 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   app.use(express.json({ limit: '35mb' }));
 
+  // Public demo enquiries: intentionally isolated from tenant CRM data.
+  const publicDemoRequestLimiter = createRateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 8,
+    message: 'Too many demo requests from this connection. Please try again later.',
+  });
+  app.post('/api/public/demo-requests', publicDemoRequestLimiter, async (req, res) => {
+    try {
+      const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim().replace(/\\s+/g, ' ') : '';
+      const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      if (fullName.length < 2 || fullName.length > 120) {
+        return res.status(400).json({ error: 'Enter your full name.' });
+      }
+      if (phone.length < 7 || phone.length > 32 || !/^[+0-9()\\s.-]+$/.test(phone)) {
+        return res.status(400).json({ error: 'Enter a valid phone number.' });
+      }
+      if (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Enter a valid email address.' });
+      }
+      const db = createVaultServiceRoleClient();
+      if (!db) return res.status(503).json({ error: 'Demo requests are temporarily unavailable. Please contact our sales team.' });
+      const { error } = await db.from('public_demo_requests').insert({
+        full_name: fullName,
+        phone,
+        email,
+        source: 'website',
+        status: 'new',
+      });
+      if (error) {
+        console.error('[public-demo-request] save failed:', error.message);
+        return res.status(503).json({ error: 'We could not save your request right now. Please try again shortly.' });
+      }
+      return res.status(201).json({ success: true });
+    } catch (error: any) {
+      console.error('[public-demo-request] unexpected failure:', error?.message || error);
+      return res.status(500).json({ error: 'We could not submit your request. Please try again.' });
+    }
+  });
+
   // ---------------------------------------------------------------------------
   // PUBLIC HEALTH & AUTH STATUS
   // ---------------------------------------------------------------------------
