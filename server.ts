@@ -673,7 +673,7 @@ export interface CreateApiAppOptions {
   okr?: Partial<OkrRoutesOptions>;
   automation?: Partial<AutomationRoutesOptions>;
   r2Diagnostics?: {
-    runner?: (opts: { requestId: string }) => Promise<any>;
+    runner?: (opts: { requestId: string; forcePathStylePrimary?: boolean }) => Promise<any>;
     routeTimeoutMs?: number;
   };
 }
@@ -3938,7 +3938,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   );
   const r2DiagRunner =
     options.r2Diagnostics?.runner ??
-    ((opts: { requestId: string }) => runR2Diagnostics({ requestId: opts.requestId }));
+    ((opts: { requestId: string; forcePathStylePrimary?: boolean }) =>
+      runR2Diagnostics({
+        requestId: opts.requestId,
+        ...(typeof opts.forcePathStylePrimary === 'boolean'
+          ? { forcePathStylePrimary: opts.forcePathStylePrimary }
+          : {}),
+      }));
 
   const r2DiagWatchdog = (req: AuthedRequest, res: Response, next: NextFunction) => {
     const requestId = crypto.randomUUID();
@@ -4006,7 +4012,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     const startedAt = req.r2DiagStartMs || Date.now();
     req.r2DiagPhase = 'r2_diagnostics';
     try {
-      const report = await r2DiagRunner({ requestId });
+      const requestedForcePathStyle =
+        typeof req.body?.forcePathStylePrimary === 'boolean'
+          ? req.body.forcePathStylePrimary
+          : undefined;
+      const report = await r2DiagRunner({
+        requestId,
+        ...(requestedForcePathStyle !== undefined
+          ? { forcePathStylePrimary: requestedForcePathStyle }
+          : {}),
+      });
       if (res.headersSent || req.r2DiagTimedOut) return;
       req.r2DiagPhase = 'complete';
       res.status(200).json(report);

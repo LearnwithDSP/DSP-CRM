@@ -672,7 +672,15 @@ export async function storeBrandAssetDb(
 
   // New writes go to private Cloudflare R2. Supabase Storage remains read-compatible
   // for historical assets, but is not used as a silent fallback for new uploads.
-  if (!isR2Configured()) throw new Error('Cloudflare R2 is not configured; media upload is temporarily unavailable.');
+  if (!isR2Configured()) {
+    const err: any = new Error('Cloudflare R2 media storage is not configured; media upload is temporarily unavailable. Your post draft is safe.');
+    err.status = 503;
+    err.code = 'R2_NOT_CONFIGURED';
+    err.errorCategory = 'storage';
+    err.stage = 'r2_upload';
+    err.retryable = true;
+    throw err;
+  }
   await putR2Object(storagePath, validated.buffer, validated.mimeType);
   console.info('[brand-assets.store] R2 upload succeeded', JSON.stringify({
     storageProvider: 'cloudflare-r2',
@@ -722,13 +730,20 @@ export async function storeBrandAssetDb(
     )
     .single();
   if (error || !data) {
+    // Best-effort rollback in R2 so failed DB inserts never leave orphaned objects.
+    await deleteR2Object(storagePath).catch(() => {});
     console.error('[brand-assets.store] Supabase asset-record insert failed', JSON.stringify({
       operation: 'insert_brand_creative_assets',
       errorCode: String(error?.code || '').slice(0, 80) || null,
       errorMessage: String(error?.message || 'No asset row returned').slice(0, 300),
       httpStatus: Number.isFinite(Number((error as any)?.status)) ? Number((error as any).status) : null,
     }));
-    throw new Error(error?.message || 'Unable to store brand asset record.');
+    const dbErr: any = new Error(error?.message || 'Unable to store brand asset record.');
+    dbErr.status = 500;
+    dbErr.stage = 'asset_record_insert';
+    dbErr.errorCategory = 'server';
+    dbErr.retryable = true;
+    throw dbErr;
   }
 
   await incrementUsageCounterLive(db, input.organizationId, { storageMb: sizeMb });

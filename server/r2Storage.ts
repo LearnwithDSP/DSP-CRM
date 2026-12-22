@@ -36,6 +36,27 @@ export const DEFAULT_R2_DIAG_CLEANUP_TIMEOUT_MS = 2500;
 const testObjects = new Map<string, { body: Buffer; contentType: string }>();
 const useInMemoryTestStorage = process.env.NODE_ENV === 'test';
 
+export interface R2TestHooks {
+  onPutObject?: (key: string, body: Buffer, contentType: string) => Promise<void> | void;
+  onGetObject?: (key: string) => Promise<Buffer> | Buffer;
+  onDeleteObject?: (key: string) => Promise<void> | void;
+  isConfiguredOverride?: boolean;
+}
+
+let activeTestHooks: R2TestHooks | null = null;
+
+export function setR2TestHooks(hooks: R2TestHooks | null): void {
+  if (!useInMemoryTestStorage) {
+    throw new Error('R2 test hooks are only permitted in test environment.');
+  }
+  activeTestHooks = hooks;
+}
+
+export function clearR2TestObjects(): void {
+  if (!useInMemoryTestStorage) return;
+  testObjects.clear();
+}
+
 export interface R2SafeResponseHeaders {
   requestId: string | null;
   extendedRequestId: string | null;
@@ -95,6 +116,14 @@ export interface R2DiagnosticOperationResult {
   responseHeaders: R2SafeResponseHeaders | null;
 }
 
+export interface R2DiagnosticsSummary {
+  healthy: boolean;
+  primaryAddressingSucceeded: boolean;
+  recommendedForcePathStyle: boolean;
+  likelyCause: string;
+  recommendation: string;
+}
+
 export interface R2DiagnosticsReport {
   requestId?: string;
   configured: boolean;
@@ -108,12 +137,16 @@ export interface R2DiagnosticsReport {
   endpointInfo: Omit<R2EndpointInfo, 'endpoint'>;
   bucketConfigured: boolean;
   forcePathStylePrimary: boolean;
+  forcePathStyleEnv: 'true' | 'false' | 'unset';
   env: Record<(typeof diagEnvKeys)[number], R2EnvFieldInspection>;
   results: R2DiagnosticOperationResult[];
   alternateAddressingProbe?: {
     forcePathStyle: boolean;
     operation: 'PutObject';
     ok: boolean;
+    listOk?: boolean | null;
+    cleanupAttempted?: boolean;
+    cleanupSucceeded?: boolean | null;
     timedOut?: boolean;
     durationMs?: number;
     httpStatusCode: number | null;
@@ -123,6 +156,61 @@ export interface R2DiagnosticsReport {
     providerRequestId: string | null;
     cloudflareRay: string | null;
   };
+  summary?: R2DiagnosticsSummary;
+}
+
+export type R2ErrorCode =
+  | 'R2_NOT_CONFIGURED'
+  | 'R2_ACCESS_DENIED'
+  | 'R2_SIGNATURE_MISMATCH'
+  | 'R2_BUCKET_NOT_FOUND'
+  | 'R2_TIMEOUT'
+  | 'R2_NETWORK_ERROR'
+  | 'R2_STORAGE_ERROR';
+
+export class R2StorageError extends Error {
+  status: number;
+  code: R2ErrorCode;
+  errorCategory = 'storage' as const;
+  stage = 'r2_upload' as const;
+  retryable: boolean;
+  httpStatusCode: number | null;
+  providerCode: string | null;
+  providerMessage: string | null;
+  providerRequestId: string | null;
+  cloudflareRay: string | null;
+  forcePathStyle: boolean | null;
+  endpointHost: string | null;
+  usesEuJurisdiction: boolean | null;
+
+  constructor(options: {
+    message: string;
+    status: number;
+    code: R2ErrorCode;
+    retryable: boolean;
+    httpStatusCode?: number | null;
+    providerCode?: string | null;
+    providerMessage?: string | null;
+    providerRequestId?: string | null;
+    cloudflareRay?: string | null;
+    forcePathStyle?: boolean | null;
+    endpointHost?: string | null;
+    usesEuJurisdiction?: boolean | null;
+  }) {
+    super(options.message);
+    this.name = 'R2StorageError';
+    this.status = options.status;
+    this.code = options.code;
+    this.retryable = options.retryable;
+    this.httpStatusCode = options.httpStatusCode ?? null;
+    this.providerCode = options.providerCode ?? null;
+    this.providerMessage = options.providerMessage ?? null;
+    this.providerRequestId = options.providerRequestId ?? null;
+    this.cloudflareRay = options.cloudflareRay ?? null;
+    this.forcePathStyle = options.forcePathStyle ?? null;
+    this.endpointHost = options.endpointHost ?? null;
+    this.usesEuJurisdiction = options.usesEuJurisdiction ?? null;
+  }
 }
 
 function clean(value: unknown): string {
@@ -231,8 +319,31 @@ export function resolveR2EndpointInfo(endpointOverride?: string): R2EndpointInfo
   }
 }
 
+function readForcePathStyleEnv(): 'true' | 'false' | 'unset' {
+  const raw = clean(process.env.R2_FORCE_PATH_STYLE).toLowerCase();
+  if (raw === 'true' || raw === '1' || raw === 'yes') return 'true';
+  if (raw === 'false' || raw === '0' || raw === 'no') return 'false';
+  return 'unset';
+}
+
+/**
+ * Cloudflare R2 (especially with EU jurisdiction endpoints and bucket-scoped tokens)
+ * requires path-style addressing (`https://<account>.eu.r2.cloudflarestorage.com/<bucket>/<key>`).
+ * Defaults to `true` unless explicitly overridden via options or R2_FORCE_PATH_STYLE=false.
+ */
+export function resolveR2ForcePathStyle(explicit?: boolean): boolean {
+  if (typeof explicit === 'boolean') return explicit;
+  const envSetting = readForcePathStyleEnv();
+  if (envSetting === 'false') return false;
+  return true;
+}
+
 export function isR2Configured(): boolean {
-  if (useInMemoryTestStorage) return true;
+  if (useInMemoryTestStorage) {
+    return typeof activeTestHooks?.isConfiguredOverride === 'boolean'
+      ? activeTestHooks.isConfiguredOverride
+      : true;
+  }
   return (
     required.every((key) => Boolean(clean(process.env[key]))) &&
     resolveR2EndpointInfo().isValid
@@ -481,7 +592,7 @@ export function createR2Client(options: CreateR2ClientOptions = {}): S3Client {
     throw new Error('Cloudflare R2 storage is not configured.');
   }
 
-  const forcePathStyle = Boolean(options.forcePathStyle);
+  const forcePathStyle = resolveR2ForcePathStyle(options.forcePathStyle);
   const s3 = new S3Client({
     region: 'auto',
     endpoint: endpointInfo.endpoint,
@@ -546,17 +657,150 @@ function mergeErrorDetails(
   };
 }
 
+export function classifyR2Error(
+  err: any,
+  context: {
+    snapshot?: R2SafeErrorSnapshot | null;
+    forcePathStyle?: boolean | null;
+    endpointHost?: string | null;
+    usesEuJurisdiction?: boolean | null;
+    alternateAddressingSucceeded?: boolean;
+  } = {}
+): R2StorageError {
+  if (err instanceof R2StorageError) return err;
+  const metadata = err?.$metadata || {};
+  const snapshot = context.snapshot ?? null;
+  const safeHeaders = snapshot?.responseHeaders || extractSafeHeaders(err?.$response?.headers);
+  const httpStatusCode =
+    snapshot?.httpStatusCode ??
+    (Number.isFinite(Number(metadata.httpStatusCode)) ? Number(metadata.httpStatusCode) : null);
+  const providerCode =
+    snapshot?.providerCode ||
+    String(err?.Code || err?.code || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 100) ||
+    null;
+  const providerMessage = snapshot?.providerMessage
+    ? snapshot.providerMessage.slice(0, 300)
+    : null;
+  const providerRequestId =
+    snapshot?.providerRequestId ||
+    String(metadata.requestId || metadata.extendedRequestId || '').slice(0, 120) ||
+    null;
+  const cloudflareRay = safeHeaders.cloudflareRay || null;
+  const rawName = String(err?.name || '');
+  const rawMessage = String(err?.message || '');
+
+  const baseMeta = {
+    httpStatusCode,
+    providerCode,
+    providerMessage,
+    providerRequestId,
+    cloudflareRay,
+    forcePathStyle: context.forcePathStyle ?? null,
+    endpointHost: context.endpointHost ?? null,
+    usesEuJurisdiction: context.usesEuJurisdiction ?? null,
+  };
+
+  if (isTimeoutError(err)) {
+    return new R2StorageError({
+      ...baseMeta,
+      status: 503,
+      code: 'R2_TIMEOUT',
+      retryable: true,
+      message: 'Cloudflare R2 media storage timed out while saving the file. Your post draft is safe — please retry shortly.',
+    });
+  }
+
+  if (providerCode === 'NoSuchBucket') {
+    return new R2StorageError({
+      ...baseMeta,
+      status: 502,
+      code: 'R2_BUCKET_NOT_FOUND',
+      retryable: false,
+      message: 'Media storage bucket could not be found. Check R2 bucket name and jurisdiction endpoint configuration. Your post draft is safe.',
+    });
+  }
+
+  if (
+    providerCode === 'SignatureDoesNotMatch' ||
+    providerCode === 'InvalidAccessKeyId' ||
+    providerCode === 'RequestTimeTooSkewed'
+  ) {
+    return new R2StorageError({
+      ...baseMeta,
+      status: 502,
+      code: 'R2_SIGNATURE_MISMATCH',
+      retryable: false,
+      message: `Media storage rejected the signed upload request (${providerCode}). Ask a platform administrator to run R2 diagnostics. Your post draft is safe.`,
+    });
+  }
+
+  if (
+    providerCode === 'AccessDenied' ||
+    rawName === 'AccessDenied' ||
+    httpStatusCode === 403
+  ) {
+    const addressingHint = context.alternateAddressingSucceeded
+      ? ' Alternate S3 addressing succeeded during diagnostics — update R2_FORCE_PATH_STYLE accordingly.'
+      : ' Ask a platform administrator to run POST /api/platform-admin/r2-diagnostics to inspect addressing and jurisdiction routing.';
+    return new R2StorageError({
+      ...baseMeta,
+      status: 502,
+      code: 'R2_ACCESS_DENIED',
+      retryable: true,
+      message: `Media storage (Cloudflare R2) denied the upload request (${providerCode || 'HTTP 403'}). This is a storage access error, not your workspace permission.${addressingHint} Your post draft is safe.`,
+    });
+  }
+
+  if (
+    /ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|UND_ERR_|certificate|TLS/i.test(
+      `${rawName} ${rawMessage}`
+    )
+  ) {
+    return new R2StorageError({
+      ...baseMeta,
+      status: 503,
+      code: 'R2_NETWORK_ERROR',
+      retryable: true,
+      message: 'Unable to reach Cloudflare R2 media storage. Verify the endpoint host and try again. Your post draft is safe.',
+    });
+  }
+
+  return new R2StorageError({
+    ...baseMeta,
+    status: 502,
+    code: 'R2_STORAGE_ERROR',
+    retryable: true,
+    message: `Media storage failed to save the generated file${providerCode ? ` (${providerCode})` : ''}. Your post draft is safe — please retry or upload manually.`,
+  });
+}
+
 export async function putR2Object(key: string, body: Buffer, contentType: string) {
   if (useInMemoryTestStorage) {
+    if (activeTestHooks?.onPutObject) {
+      try {
+        await activeTestHooks.onPutObject(key, body, contentType);
+        return;
+      } catch (err: any) {
+        throw classifyR2Error(err, {
+          forcePathStyle: resolveR2ForcePathStyle(),
+          endpointHost: resolveR2EndpointInfo().endpointHost,
+          usesEuJurisdiction: resolveR2EndpointInfo().usesEuJurisdiction,
+        });
+      }
+    }
     testObjects.set(key, { body: Buffer.from(body), contentType });
     return;
   }
   const endpointInfo = resolveR2EndpointInfo();
   const configuredBucket = bucket();
+  const forcePathStyle = resolveR2ForcePathStyle();
   let putSnapshot: R2SafeErrorSnapshot | null = null;
   try {
-    await client((snap) => {
-      putSnapshot = snap;
+    await createR2Client({
+      forcePathStyle,
+      onErrorSnapshot: (snap) => {
+        putSnapshot = snap;
+      },
     }).send(
       new PutObjectCommand({
         Bucket: configuredBucket,
@@ -577,6 +821,7 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
     try {
       await raceWithTimeout(
         createR2Client({
+          forcePathStyle,
           maxAttempts: 1,
           onErrorSnapshot: (snap) => {
             listSnapshot = snap;
@@ -618,7 +863,7 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
         endpointHost: endpointInfo.endpointHost,
         endpointHadPath: endpointInfo.endpointHadPath,
         usesEuJurisdiction: endpointInfo.usesEuJurisdiction,
-        forcePathStyle: false,
+        forcePathStyle,
         bucket: configuredBucket,
         region: 'auto',
         listAccess,
@@ -648,7 +893,12 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
         extendedRequestId: String(metadata.extendedRequestId || '').slice(0, 120) || null,
       })
     );
-    throw err;
+    throw classifyR2Error(err, {
+      snapshot: capturedPut,
+      forcePathStyle,
+      endpointHost: endpointInfo.endpointHost,
+      usesEuJurisdiction: endpointInfo.usesEuJurisdiction,
+    });
   }
 }
 
@@ -707,7 +957,8 @@ export async function runR2Diagnostics(
 
   const endpointInfo = resolveR2EndpointInfo(options.endpointOverride);
   const env = inspectR2Env();
-  const forcePathStylePrimary = Boolean(options.forcePathStylePrimary);
+  const forcePathStyleEnv = readForcePathStyleEnv();
+  const forcePathStylePrimary = resolveR2ForcePathStyle(options.forcePathStylePrimary);
   const hasCreds = options.credentialsOverride
     ? Boolean(
         clean(options.credentialsOverride.accessKeyId) &&
@@ -732,6 +983,7 @@ export async function runR2Diagnostics(
     endpointHadPath: safeEndpointInfo.endpointHadPath,
     usesEuJurisdiction: safeEndpointInfo.usesEuJurisdiction,
     forcePathStylePrimary,
+    forcePathStyleEnv,
     operationTimeoutMs,
     totalTimeoutMs,
   });
@@ -757,8 +1009,16 @@ export async function runR2Diagnostics(
       endpointInfo: safeEndpointInfo,
       bucketConfigured: Boolean(resolvedBucket),
       forcePathStylePrimary,
+      forcePathStyleEnv,
       env,
       results: [],
+      summary: {
+        healthy: false,
+        primaryAddressingSucceeded: false,
+        recommendedForcePathStyle: forcePathStylePrimary,
+        likelyCause: 'One or more required R2 environment variables or a valid endpoint URL are missing.',
+        recommendation: 'Set R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_ENDPOINT (origin only, no bucket path), R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY.',
+      },
     };
   }
 
@@ -982,7 +1242,14 @@ export async function runR2Diagnostics(
 
   let alternateAddressingProbe: R2DiagnosticsReport['alternateAddressingProbe'];
   const primaryPut = results.find((r) => r.operation === 'PutObject');
-  if (!putSucceeded && primaryPut?.httpStatusCode === 403 && remainingBudgetMs() > 250) {
+  const primaryGet = results.find((r) => r.operation === 'GetObject');
+  const primaryList = results.find((r) => r.operation === 'ListObjectsV2');
+  const shouldProbeAlternate =
+    remainingBudgetMs() > 250 &&
+    ((!putSucceeded && !primaryPut?.timedOut) ||
+      (putSucceeded && primaryList?.httpStatusCode === 403 && !primaryList?.timedOut));
+
+  if (shouldProbeAlternate) {
     const altForcePathStyle = !forcePathStylePrimary;
     const altKey = `${DIAGNOSTIC_PREFIX}probe-alt-${crypto.randomUUID()}.txt`;
     const altPut = await runWithCapture(
@@ -1002,11 +1269,33 @@ export async function runR2Diagnostics(
         );
       }
     );
+    let altListOk: boolean | null = null;
+    let altCleanupAttempted = false;
+    let altCleanupSucceeded: boolean | null = null;
     if (altPut.result.ok) {
-      await runWithCapture(
+      if (remainingBudgetMs() > 200) {
+        const altList = await runWithCapture(
+          'ListObjectsV2',
+          altForcePathStyle,
+          remainingBudgetMs(),
+          async (s3, signal) => {
+            await s3.send(
+              new ListObjectsV2Command({
+                Bucket: resolvedBucket,
+                Prefix: DIAGNOSTIC_PREFIX,
+                MaxKeys: 5,
+              }),
+              { abortSignal: signal }
+            );
+          }
+        );
+        altListOk = altList.result.ok;
+      }
+      altCleanupAttempted = true;
+      const altDelete = await runWithCapture(
         'DeleteObject',
         altForcePathStyle,
-        cleanupTimeoutMs,
+        Math.min(cleanupTimeoutMs, Math.max(cleanupTimeoutMs, remainingBudgetMs())),
         async (s3, signal) => {
           await s3.send(
             new DeleteObjectCommand({ Bucket: resolvedBucket, Key: altKey }),
@@ -1014,11 +1303,15 @@ export async function runR2Diagnostics(
           );
         }
       );
+      altCleanupSucceeded = altDelete.result.ok;
     }
     alternateAddressingProbe = {
       forcePathStyle: altForcePathStyle,
       operation: 'PutObject',
       ok: altPut.result.ok,
+      listOk: altListOk,
+      cleanupAttempted: altCleanupAttempted,
+      cleanupSucceeded: altCleanupSucceeded,
       timedOut: Boolean(altPut.result.timedOut),
       durationMs: altPut.result.durationMs,
       httpStatusCode: altPut.result.httpStatusCode,
@@ -1030,6 +1323,38 @@ export async function runR2Diagnostics(
     };
   }
 
+  const primaryDelete = results.find((r) => r.operation === 'DeleteObject');
+  const primaryAddressingSucceeded = Boolean(
+    primaryPut?.ok && primaryGet?.ok && primaryList?.ok && primaryDelete?.ok
+  );
+  let recommendedForcePathStyle = forcePathStylePrimary;
+  let likelyCause = 'All R2 diagnostic operations succeeded.';
+  let recommendation = 'No configuration change required.';
+
+  if (!primaryAddressingSucceeded) {
+    if (alternateAddressingProbe?.ok) {
+      recommendedForcePathStyle = alternateAddressingProbe.forcePathStyle;
+      likelyCause = `Addressing mode mismatch: ${forcePathStylePrimary ? 'path-style' : 'virtual-hosted'} failed, while ${alternateAddressingProbe.forcePathStyle ? 'path-style' : 'virtual-hosted'} succeeded.`;
+      recommendation = `Set R2_FORCE_PATH_STYLE=${String(alternateAddressingProbe.forcePathStyle)} in production environment variables and redeploy.`;
+    } else if (anyTimedOut) {
+      likelyCause = 'One or more R2 requests timed out before receiving a complete response.';
+      recommendation = 'Verify outbound connectivity to the R2 endpoint host and check Cloudflare status/cf-ray diagnostics.';
+    } else if (
+      primaryPut?.providerCode === 'SignatureDoesNotMatch' ||
+      primaryPut?.providerCode === 'InvalidAccessKeyId'
+    ) {
+      likelyCause = `Cloudflare R2 rejected request signing (${primaryPut.providerCode}).`;
+      recommendation = 'Verify no extra quotes/whitespace exist in R2_ACCESS_KEY_ID or R2_SECRET_ACCESS_KEY and check container clock skew.';
+    } else if (primaryPut?.httpStatusCode === 403 || primaryList?.httpStatusCode === 403) {
+      likelyCause = `Cloudflare R2 returned HTTP 403 (${primaryPut?.providerCode || primaryList?.providerCode || 'AccessDenied'}) for both addressing modes.`;
+      recommendation =
+        'Inspect providerMessage, providerRegion, and cloudflareRay in results. On EU jurisdiction buckets, compare a temporary account-level R2 token vs bucket-scoped token to isolate Cloudflare jurisdictional scoping behavior.';
+    } else {
+      likelyCause = `R2 diagnostic failed (${primaryPut?.providerCode || primaryGet?.providerCode || primaryList?.providerCode || primaryDelete?.providerCode || primaryPut?.errorName || 'unknown error'}).`;
+      recommendation = 'Review the failed operation details and endpointInfo (origin-only URL, no trailing bucket path).';
+    }
+  }
+
   const totalDurationMs = Date.now() - startedAt;
   emitLog({
     event: 'diagnostics.complete',
@@ -1038,10 +1363,12 @@ export async function runR2Diagnostics(
     timedOut: anyTimedOut,
     cleanupAttempted,
     cleanupSucceeded,
-    putOk: results.find((r) => r.operation === 'PutObject')?.ok ?? false,
-    getOk: results.find((r) => r.operation === 'GetObject')?.ok ?? false,
-    listOk: results.find((r) => r.operation === 'ListObjectsV2')?.ok ?? false,
-    deleteOk: results.find((r) => r.operation === 'DeleteObject')?.ok ?? false,
+    putOk: primaryPut?.ok ?? false,
+    getOk: primaryGet?.ok ?? false,
+    listOk: primaryList?.ok ?? false,
+    deleteOk: primaryDelete?.ok ?? false,
+    recommendedForcePathStyle,
+    alternateSucceeded: Boolean(alternateAddressingProbe?.ok),
   });
 
   return {
@@ -1057,14 +1384,25 @@ export async function runR2Diagnostics(
     endpointInfo: safeEndpointInfo,
     bucketConfigured: true,
     forcePathStylePrimary,
+    forcePathStyleEnv,
     env,
     results,
     ...(alternateAddressingProbe ? { alternateAddressingProbe } : {}),
+    summary: {
+      healthy: primaryAddressingSucceeded,
+      primaryAddressingSucceeded,
+      recommendedForcePathStyle,
+      likelyCause,
+      recommendation,
+    },
   };
 }
 
 export async function getR2Object(key: string): Promise<Buffer> {
   if (useInMemoryTestStorage) {
+    if (activeTestHooks?.onGetObject) {
+      return Buffer.from(await activeTestHooks.onGetObject(key));
+    }
     const stored = testObjects.get(key);
     if (!stored) throw new Error('Stored media is unavailable.');
     return Buffer.from(stored.body);
@@ -1075,6 +1413,10 @@ export async function getR2Object(key: string): Promise<Buffer> {
 }
 export async function deleteR2Object(key: string): Promise<void> {
   if (useInMemoryTestStorage) {
+    if (activeTestHooks?.onDeleteObject) {
+      await activeTestHooks.onDeleteObject(key);
+      return;
+    }
     testObjects.delete(key);
     return;
   }

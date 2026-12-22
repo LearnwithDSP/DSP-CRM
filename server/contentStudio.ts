@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { abortR2MultipartUpload, completeR2MultipartUpload, createR2MultipartUpload, headR2Object, isR2Configured, R2_STORAGE_BUCKET, signR2DownloadUrl, signR2UploadPart, putR2Object, deleteR2Object } from './r2Storage.ts';
+import { abortR2MultipartUpload, completeR2MultipartUpload, createR2MultipartUpload, headR2Object, isR2Configured, R2_STORAGE_BUCKET, R2StorageError, signR2DownloadUrl, signR2UploadPart, putR2Object, deleteR2Object } from './r2Storage.ts';
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -346,16 +346,77 @@ function getDb(req: any, fallbackServiceDb: SupabaseClient | null): SupabaseClie
   return fallbackServiceDb || req.dbClient || null;
 }
 
-function handleError(res: Response, err: any, fallbackMessage: string) {
-  const status = Number(err?.status) || 500;
+type ContentErrorCategory =
+  | 'storage'
+  | 'ai_provider'
+  | 'quota'
+  | 'permission'
+  | 'validation'
+  | 'server';
+
+function handleError(
+  res: Response,
+  err: any,
+  fallbackMessage: string,
+  meta: { diagnosticId?: string; stage?: string } = {}
+) {
+  let status = Number(err?.status) || 0;
+  let errorCategory: ContentErrorCategory = 'server';
+  let retryable = Boolean(err?.retryable);
+  let code = typeof err?.code === 'string' && err.code ? err.code : undefined;
+  let stage = typeof err?.stage === 'string' && err.stage ? err.stage : meta.stage;
+  let message = String(err?.message || fallbackMessage);
+
+  if (err instanceof R2StorageError || err?.errorCategory === 'storage' || String(code || '').startsWith('R2_')) {
+    errorCategory = 'storage';
+    status = status >= 400 && status < 600 ? status : 502;
+    stage = meta.stage || stage || 'r2_upload';
+    retryable = err?.retryable !== false;
+  } else if (err?.upgradeRequired || status === 402 || status === 429) {
+    errorCategory = 'quota';
+    status = status >= 400 && status < 600 ? status : 402;
+    retryable = status === 429;
+  } else if (status === 401 || status === 403) {
+    errorCategory = 'permission';
+    retryable = false;
+  } else if (meta.stage === 'openai_image_generation') {
+    errorCategory = 'ai_provider';
+    if (status === 400 || status === 422) {
+      errorCategory = 'validation';
+      retryable = false;
+    } else {
+      status = status >= 500 && status < 600 ? status : 502;
+      retryable = true;
+      if (!/openai|ai|image|model/i.test(message)) {
+        message = `AI image generation service failed: ${message}`;
+      }
+    }
+  } else if (status === 400 || status === 413 || status === 415 || status === 422) {
+    errorCategory = 'validation';
+    retryable = false;
+  } else if (meta.stage === 'r2_upload_and_asset_record' && err?.stage !== 'asset_record_insert') {
+    errorCategory = 'storage';
+    status = status >= 400 && status < 600 ? status : 502;
+    retryable = true;
+  }
+
+  const finalStatus = status >= 400 && status < 600 ? status : 500;
   const payload: Record<string, any> = {
-    error: err?.message || fallbackMessage,
+    error: message,
+    errorCategory,
+    retryable,
   };
+  if (code) payload.code = code;
+  if (stage) payload.stage = stage;
+  if (meta.diagnosticId) payload.diagnosticId = meta.diagnosticId;
+  if (err?.providerCode) payload.providerCode = String(err.providerCode).slice(0, 100);
+  if (Number.isFinite(Number(err?.httpStatusCode))) payload.providerHttpStatus = Number(err.httpStatusCode);
+  if (err?.cloudflareRay) payload.cloudflareRay = String(err.cloudflareRay).slice(0, 120);
   if (err?.upgradeRequired) {
     payload.upgradeRequired = true;
     payload.upgradePrompt = err.upgradePrompt;
   }
-  return res.status(status >= 400 && status < 600 ? status : 500).json(payload);
+  return res.status(finalStatus).json(payload);
 }
 
 async function fetchConnectedMetaSocialChannels(
@@ -2412,7 +2473,12 @@ STRICT RULES:
           .single();
 
         if (patchErr || !patchedRow) {
-          return res.status(400).json({ error: patchErr?.message || 'Uploaded media, but failed to attach to post.' });
+          await cleanupOrphanContentMediaAsset(db, orgId, stored.id, null, actor);
+          return res.status(400).json({
+            error: patchErr?.message || 'Uploaded media, but failed to attach to post.',
+            errorCategory: 'server',
+            stage: 'content_post_update',
+          });
         }
 
         await cleanupOrphanContentMediaAsset(db, orgId, previousAssetId, stored.id, actor);
@@ -2432,7 +2498,9 @@ STRICT RULES:
         platformWarnings,
       });
     } catch (err: any) {
-      if (!err?.status && err?.message) err.status = 400;
+      if (!(err instanceof R2StorageError) && err?.errorCategory !== 'storage' && !err?.status && err?.message) {
+        err.status = 400;
+      }
       return handleError(res, err, 'Media upload failed.');
     }
   });
@@ -2605,7 +2673,15 @@ STRICT RULES:
         .single();
 
       if (updErr || !updated) {
-        return res.status(400).json({ error: updErr?.message || 'Generated creative, but could not link to post.' });
+        // Keep media assets and post records consistent if linking fails.
+        await cleanupOrphanContentMediaAsset(db, orgId, stored.id, null, actor);
+        return res.status(400).json({
+          error: updErr?.message || 'Generated creative, but could not link to post. Your existing post draft is unchanged.',
+          errorCategory: 'server',
+          stage: 'content_post_update',
+          diagnosticId,
+          retryable: true,
+        });
       }
 
       diagnosticStage = 'post_generation_cleanup_and_usage';
@@ -2620,18 +2696,28 @@ STRICT RULES:
       });
     } catch (err: any) {
       const awsMeta = err?.$metadata || {};
-      // Never log credentials, request headers, prompts, image bytes, or user data.
+      // Never log credentials, request headers, prompts, image bytes, object keys, or user data.
       console.error('[content-studio.generate-creative] diagnostic failure', JSON.stringify({
         diagnosticId,
         stage: diagnosticStage,
         errorName: String(err?.name || 'Error').slice(0, 100),
         errorMessage: String(err?.message || 'Unknown error').slice(0, 500),
+        errorCategory: String(err?.errorCategory || '').slice(0, 40) || null,
         status: Number.isFinite(Number(err?.status)) ? Number(err.status) : null,
-        providerCode: String(err?.Code || err?.code || err?.codeName || '').slice(0, 120) || null,
-        httpStatusCode: Number.isFinite(Number(awsMeta?.httpStatusCode)) ? Number(awsMeta.httpStatusCode) : null,
-        providerRequestId: String(awsMeta?.requestId || awsMeta?.extendedRequestId || '').slice(0, 160) || null,
+        providerCode: String(err?.providerCode || err?.Code || err?.code || err?.codeName || '').slice(0, 120) || null,
+        httpStatusCode: Number.isFinite(Number(err?.httpStatusCode ?? awsMeta?.httpStatusCode))
+          ? Number(err?.httpStatusCode ?? awsMeta?.httpStatusCode)
+          : null,
+        providerRequestId: String(err?.providerRequestId || awsMeta?.requestId || awsMeta?.extendedRequestId || '').slice(0, 160) || null,
+        cloudflareRay: String(err?.cloudflareRay || '').slice(0, 120) || null,
+        forcePathStyle: typeof err?.forcePathStyle === 'boolean' ? err.forcePathStyle : null,
+        endpointHost: err?.endpointHost ? String(err.endpointHost).slice(0, 160) : null,
+        usesEuJurisdiction: typeof err?.usesEuJurisdiction === 'boolean' ? err.usesEuJurisdiction : null,
       }));
-      return handleError(res, err, 'Optional Paddy AI creative generation failed.');
+      return handleError(res, err, 'Optional Paddy AI creative generation failed.', {
+        diagnosticId,
+        stage: diagnosticStage,
+      });
     }
   });
 

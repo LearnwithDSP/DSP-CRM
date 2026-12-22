@@ -28,6 +28,7 @@ import { apiRequest } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
 import { ContentMediaPreview } from './ContentMediaPreview';
+import { formatContentStudioError, type FormattedContentError } from './contentErrorHelper';
 import type {
   AiExecutionLog,
   BrandCreativeAsset,
@@ -249,6 +250,7 @@ export const ContentStudioModule: React.FC = () => {
   const [brainstormResult, setBrainstormResult] = useState<ContentBrainstormResult | null>(null);
   const [clarifyingAnswers, setClarifyingAnswers] = useState<Record<string, string>>({});
   const [plannerError, setPlannerError] = useState<string | null>(null);
+  const [plannerErrorDetail, setPlannerErrorDetail] = useState<FormattedContentError | null>(null);
 
   // Post Editor & Individual Scheduler Modal State
   const [editorOpen, setEditorOpen] = useState(false);
@@ -294,6 +296,28 @@ export const ContentStudioModule: React.FC = () => {
   const [savingPost, setSavingPost] = useState(false);
   const [schedulingPost, setSchedulingPost] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [modalErrorDetail, setModalErrorDetail] = useState<FormattedContentError | null>(null);
+  const [imageRetryMode, setImageRetryMode] = useState<'single' | 'carousel' | null>(null);
+
+  const clearModalError = () => {
+    setModalError(null);
+    setModalErrorDetail(null);
+    setImageRetryMode(null);
+  };
+
+  const showModalApiError = (
+    err: any,
+    context: 'image' | 'carousel' | 'text' | 'upload' | 'general'
+  ) => {
+    const formatted = formatContentStudioError(err, context);
+    setModalError(formatted.message);
+    setModalErrorDetail(formatted);
+    if ((context === 'image' || context === 'carousel') && formatted.retryable) {
+      setImageRetryMode(context === 'carousel' ? 'carousel' : 'single');
+    } else {
+      setImageRetryMode(null);
+    }
+  };
 
   const loadContext = useCallback(async () => {
     if (!effectiveOrgId || effectiveOrgId === 'all') {
@@ -389,7 +413,7 @@ export const ContentStudioModule: React.FC = () => {
     setSchedTime('09:00');
     setSchedTz(displayTimezone);
     setSchedChannelIds([]);
-    setModalError(null);
+    clearModalError();
     setEditorOpen(true);
   };
 
@@ -435,7 +459,7 @@ export const ContentStudioModule: React.FC = () => {
     setSchedTime(localParts.time || post.suggestedTime || '09:00');
     setSchedTz(post.timezone || displayTimezone);
     setSchedChannelIds(post.targetAccountId ? [post.targetAccountId] : []);
-    setModalError(null);
+    clearModalError();
     setEditorOpen(true);
   };
 
@@ -547,7 +571,7 @@ export const ContentStudioModule: React.FC = () => {
   const handleDraftCaptionAi = async () => {
     if (!effectiveOrgId || effectiveOrgId === 'all') return;
     setDraftingCopy(true);
-    setModalError(null);
+    clearModalError();
     try {
       const res = await apiRequest<AiExecutionLog>('/api/ai/orchestrate', {
         method: 'POST',
@@ -563,7 +587,7 @@ export const ContentStudioModule: React.FC = () => {
       setEditCaption(res.responseText);
       showToast('Paddy AI caption draft ready.');
     } catch (err: any) {
-      setModalError(err?.message || 'Unable to generate caption draft right now.');
+      showModalApiError(err, 'text');
     } finally {
       setDraftingCopy(false);
     }
@@ -586,7 +610,7 @@ export const ContentStudioModule: React.FC = () => {
       }
     }
     setUploadingMedia(true);
-    setModalError(null);
+    clearModalError();
     try {
       const targetPostId = await ensureSavedPostId();
       if (!targetPostId) return;
@@ -663,7 +687,7 @@ export const ContentStudioModule: React.FC = () => {
         showToast('Creative uploaded and attached.');
       }
     } catch (err: any) {
-      setModalError(err?.message || 'Creative upload failed.');
+      showModalApiError(err, 'upload');
     } finally {
       setUploadingMedia(false);
     }
@@ -783,7 +807,7 @@ export const ContentStudioModule: React.FC = () => {
   const handleGenerateOptionalAiCreative = async () => {
     if (!effectiveOrgId) return;
     setGeneratingAiCreative(true);
-    setModalError(null);
+    clearModalError();
     try {
       const targetPostId = await ensureSavedPostId();
       if (!targetPostId) return;
@@ -807,7 +831,58 @@ export const ContentStudioModule: React.FC = () => {
       setLibraryAssets((prev) => [res.asset, ...prev]);
       showToast(`Paddy AI generated image (${res.modelUsed}).`);
     } catch (err: any) {
-      setModalError(err?.message || 'AI image generation failed.');
+      showModalApiError(err, 'image');
+    } finally {
+      setGeneratingAiCreative(false);
+    }
+  };
+
+  const handleGenerateCarouselCreatives = async () => {
+    if (!effectiveOrgId) return;
+    setGeneratingAiCreative(true);
+    clearModalError();
+    let completedCount = 0;
+    try {
+      const postId = await ensureSavedPostId();
+      if (!postId) return;
+      const ids: string[] = [];
+      for (let i = 0; i < carouselSlideCount; i++) {
+        const out = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost; modelUsed: string }>(
+          `/api/content/posts/${postId}/generate-creative`,
+          {
+            method: 'POST',
+            headers: { 'X-Organization-Id': effectiveOrgId },
+            body: JSON.stringify({
+              prompt:
+                carouselSlidePrompts[i] ||
+                `Create slide ${i + 1} of ${carouselSlideCount} in a consistent branded carousel.`,
+              aspectRatio: aiCreativeRatio,
+              qualityMode: aiCreativeQuality,
+            }),
+          }
+        );
+        completedCount += 1;
+        ids.push(out.asset.id);
+        setLibraryAssets((p) => [out.asset, ...p.filter((a) => a.id !== out.asset.id)]);
+      }
+      await apiRequest(`/api/content/posts/${postId}`, {
+        method: 'PATCH',
+        headers: { 'X-Organization-Id': effectiveOrgId },
+        body: JSON.stringify({ mediaAssetIds: ids, mediaAssetId: ids[0], creativeSource: 'ai_generated' }),
+      });
+      setEditMediaAssetIds(ids);
+      setEditMediaAssetId(ids[0]);
+      setEditCreativeSource('ai_generated');
+      showToast(`Created ${ids.length} carousel graphics.`);
+    } catch (err: any) {
+      const formatted = formatContentStudioError(err, 'carousel');
+      const message =
+        completedCount > 0
+          ? `Slide ${completedCount + 1} failed (${completedCount} slide(s) saved to your library): ${formatted.message}`
+          : formatted.message;
+      setModalError(message);
+      setModalErrorDetail({ ...formatted, message });
+      setImageRetryMode(formatted.retryable ? 'carousel' : null);
     } finally {
       setGeneratingAiCreative(false);
     }
@@ -1029,6 +1104,7 @@ export const ContentStudioModule: React.FC = () => {
     if (!effectiveOrgId) return;
     setBrainstorming(true);
     setPlannerError(null);
+    setPlannerErrorDetail(null);
     try {
       const result = await apiRequest<ContentBrainstormResult>('/api/content/brainstorm', {
         method: 'POST',
@@ -1053,7 +1129,9 @@ export const ContentStudioModule: React.FC = () => {
       setBrainstormResult(result);
       showToast('Paddy AI brainstorm ready — review pillars and questions below.');
     } catch (err: any) {
-      setPlannerError(err?.message || 'Brainstorming failed.');
+      const formatted = formatContentStudioError(err, 'text');
+      setPlannerError(formatted.message);
+      setPlannerErrorDetail(formatted);
     } finally {
       setBrainstorming(false);
     }
@@ -1064,6 +1142,7 @@ export const ContentStudioModule: React.FC = () => {
     if (!effectiveOrgId) return;
     setGeneratingPlan(true);
     setPlannerError(null);
+    setPlannerErrorDetail(null);
     try {
       const res = await apiRequest<{
         plan: ContentPlan | null;
@@ -1104,7 +1183,9 @@ export const ContentStudioModule: React.FC = () => {
       );
       refreshWorkspace();
     } catch (err: any) {
-      setPlannerError(err?.message || 'Unable to generate multi-day plan.');
+      const formatted = formatContentStudioError(err, 'text');
+      setPlannerError(formatted.message);
+      setPlannerErrorDetail(formatted);
     } finally {
       setGeneratingPlan(false);
     }
@@ -1736,8 +1817,18 @@ export const ContentStudioModule: React.FC = () => {
             </div>
 
             {plannerError && (
-              <div role="alert" className="rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-3 text-xs text-[#a13636]">
-                {plannerError}
+              <div role="alert" className="rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-3 text-xs text-[#a13636] space-y-1">
+                {plannerErrorDetail?.title && (
+                  <div className="font-bold text-[#8a2828]">{plannerErrorDetail.title}</div>
+                )}
+                <div>{plannerError}</div>
+                {(plannerErrorDetail?.stage || plannerErrorDetail?.diagnosticId) && (
+                  <div className="text-[10px] text-[#8f5252]">
+                    {plannerErrorDetail.stage ? `Stage: ${plannerErrorDetail.stage}` : ''}
+                    {plannerErrorDetail.stage && plannerErrorDetail.diagnosticId ? ' · ' : ''}
+                    {plannerErrorDetail.diagnosticId ? `Ref: ${plannerErrorDetail.diagnosticId}` : ''}
+                  </div>
+                )}
               </div>
             )}
 
@@ -2102,8 +2193,34 @@ export const ContentStudioModule: React.FC = () => {
       >
         <div className="space-y-5">
           {modalError && (
-            <div role="alert" className="rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-3 text-xs text-[#a13636]">
-              {modalError}
+            <div role="alert" className="rounded-lg border border-[#f2c9c9] bg-[#fff5f5] p-3 text-xs text-[#a13636] space-y-2">
+              <div className="space-y-1">
+                {modalErrorDetail?.title && (
+                  <div className="font-bold text-[#8a2828]">{modalErrorDetail.title}</div>
+                )}
+                <div>{modalError}</div>
+                {(modalErrorDetail?.stage || modalErrorDetail?.diagnosticId) && (
+                  <div className="text-[10px] text-[#8f5252]">
+                    {modalErrorDetail.stage ? `Stage: ${modalErrorDetail.stage}` : ''}
+                    {modalErrorDetail.stage && modalErrorDetail.diagnosticId ? ' · ' : ''}
+                    {modalErrorDetail.diagnosticId ? `Ref: ${modalErrorDetail.diagnosticId}` : ''}
+                  </div>
+                )}
+              </div>
+              {imageRetryMode && !generatingAiCreative && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    imageRetryMode === 'carousel'
+                      ? handleGenerateCarouselCreatives()
+                      : handleGenerateOptionalAiCreative()
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#d99d9d] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#8a2828] hover:bg-[#fffafa] cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Retry {imageRetryMode === 'carousel' ? 'carousel generation' : 'image generation'}
+                </button>
+              )}
             </div>
           )}
 
@@ -2322,13 +2439,7 @@ export const ContentStudioModule: React.FC = () => {
                     </div>;
                   })}
                 </div>
-                {creativeChoice==='ai'&&<button type="button" disabled={generatingAiCreative} onClick={async()=>{
-                  if(!effectiveOrgId)return; setGeneratingAiCreative(true);setModalError(null);
-                  try{const postId=await ensureSavedPostId();if(!postId)return;const ids:string[]=[];
-                    for(let i=0;i<carouselSlideCount;i++){const out=await apiRequest<{asset:BrandCreativeAsset;post:ContentPost;modelUsed:string}>(`/api/content/posts/${postId}/generate-creative`,{method:'POST',headers:{'X-Organization-Id':effectiveOrgId},body:JSON.stringify({prompt:carouselSlidePrompts[i]||`Create slide ${i+1} of ${carouselSlideCount} in a consistent branded carousel.`,aspectRatio:aiCreativeRatio,qualityMode:aiCreativeQuality})});ids.push(out.asset.id);setLibraryAssets(p=>[out.asset,...p.filter(a=>a.id!==out.asset.id)]);}
-                    await apiRequest(`/api/content/posts/${postId}`,{method:'PATCH',headers:{'X-Organization-Id':effectiveOrgId},body:JSON.stringify({mediaAssetIds:ids,mediaAssetId:ids[0],creativeSource:'ai_generated'})});setEditMediaAssetIds(ids);setEditMediaAssetId(ids[0]);setEditCreativeSource('ai_generated');showToast(`Created ${ids.length} carousel graphics.`);
-                  }catch(err:any){setModalError(err?.message||'Carousel generation failed.');}finally{setGeneratingAiCreative(false);}
-                }} className="w-full rounded-lg bg-[#16834b] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{generatingAiCreative?'Creating graphics…':`Generate ${carouselSlideCount} graphics`}</button>}
+                {creativeChoice==='ai'&&<button type="button" disabled={generatingAiCreative} onClick={handleGenerateCarouselCreatives} className="w-full rounded-lg bg-[#16834b] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{generatingAiCreative?'Creating graphics…':`Generate ${carouselSlideCount} graphics`}</button>}
               </div>
             )}
             {canWrite && editStatus !== 'published' && editFormat !== 'carousel' && (

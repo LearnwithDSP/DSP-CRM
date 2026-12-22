@@ -4,12 +4,14 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApiApp } from '../server.ts';
 import {
+  classifyR2Error,
   createR2Client,
   resolveR2EndpointInfo,
+  resolveR2ForcePathStyle,
   runR2Diagnostics,
   type R2SafeErrorSnapshot,
 } from '../server/r2Storage.ts';
-import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
 
 const TEST_ACCESS_KEY = 'R2_TEST_ACCESS_KEY_NEVER_LOG_ME';
 const TEST_SECRET_KEY = 'R2_TEST_SECRET_KEY_NEVER_LOG_ME_12345';
@@ -416,4 +418,273 @@ test('POST /api/platform-admin/r2-diagnostics handles timeout (504), unexpected 
   assert.equal(ok.body.configured, true);
   assert.ok(ok.body.requestId);
 });
+
+test('resolveR2ForcePathStyle defaults to true for R2 and honors R2_FORCE_PATH_STYLE env override', () => {
+  const prev = process.env.R2_FORCE_PATH_STYLE;
+  try {
+    delete process.env.R2_FORCE_PATH_STYLE;
+    assert.equal(resolveR2ForcePathStyle(), true);
+
+    process.env.R2_FORCE_PATH_STYLE = 'false';
+    assert.equal(resolveR2ForcePathStyle(), false);
+    assert.equal(resolveR2ForcePathStyle(true), true);
+
+    process.env.R2_FORCE_PATH_STYLE = 'true';
+    assert.equal(resolveR2ForcePathStyle(), true);
+    assert.equal(resolveR2ForcePathStyle(false), false);
+  } finally {
+    if (prev === undefined) delete process.env.R2_FORCE_PATH_STYLE;
+    else process.env.R2_FORCE_PATH_STYLE = prev;
+  }
+});
+
+test('R2 client performs full Put/Get/List/Delete round-trip using path-style addressing', async () => {
+  const objects = new Map<string, Buffer>();
+  const requests: Array<{ method: string; path: string; host: string }> = [];
+
+  const server = http.createServer((req, res) => {
+    const url = req.url || '/';
+    const cleanPath = url.split('?')[0];
+    requests.push({ method: req.method || '', path: cleanPath, host: String(req.headers.host || '') });
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      if (req.method === 'PUT') {
+        objects.set(cleanPath, Buffer.concat(chunks));
+        res.writeHead(200, { ETag: '"roundtrip-etag"' });
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && url.includes('list-type=2')) {
+        res.writeHead(200, { 'Content-Type': 'application/xml' });
+        res.end(
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>dsp-smart-media</Name><KeyCount>${objects.size}</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>`
+        );
+        return;
+      }
+      if (req.method === 'GET') {
+        const data = objects.get(cleanPath);
+        if (!data) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'image/webp', 'Content-Length': String(data.length) });
+        res.end(data);
+        return;
+      }
+      if (req.method === 'DELETE') {
+        objects.delete(cleanPath);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  const endpoint = `http://127.0.0.1:${port}`;
+
+  try {
+    const s3 = createR2Client({
+      endpointOverride: endpoint,
+      credentialsOverride: { accessKeyId: TEST_ACCESS_KEY, secretAccessKey: TEST_SECRET_KEY },
+    });
+    const key = 'org-1/ai_generated/sample.webp';
+    const payload = Buffer.from('webp-bytes-test');
+
+    await s3.send(new PutObjectCommand({ Bucket: 'dsp-smart-media', Key: key, Body: payload, ContentType: 'image/webp', ContentLength: payload.length }));
+    const fetched = await s3.send(new GetObjectCommand({ Bucket: 'dsp-smart-media', Key: key }));
+    assert.deepEqual(Buffer.from(await fetched.Body!.transformToByteArray()), payload);
+
+    const listed = await s3.send(new ListObjectsV2Command({ Bucket: 'dsp-smart-media', Prefix: 'org-1/' }));
+    assert.equal(listed.KeyCount, 1);
+
+    await s3.send(new DeleteObjectCommand({ Bucket: 'dsp-smart-media', Key: key }));
+    assert.equal(objects.size, 0);
+
+    // Every single request must use path-style (/dsp-smart-media/...) on the configured host (no bucket subdomain).
+    for (const r of requests) {
+      assert.equal(r.host, `127.0.0.1:${port}`);
+      assert.ok(r.path.startsWith('/dsp-smart-media'), `Expected path-style URL, got ${r.path}`);
+    }
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test('runR2Diagnostics probes alternate addressing on AccessDenied and recommends the working mode', async () => {
+  const objects = new Map<string, Buffer>();
+  let putCount = 0;
+  const server = http.createServer((req, res) => {
+    const url = req.url || '/';
+    const cleanPath = url.split('?')[0];
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      if (req.method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1) {
+          // Simulate primary addressing failing with 403 AccessDenied
+          res.writeHead(403, { 'Content-Type': 'application/xml', 'cf-ray': 'ray-vh-403' });
+          res.end(
+            '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>vh-req-1</RequestId></Error>'
+          );
+          return;
+        }
+        objects.set(cleanPath, Buffer.concat(chunks));
+        res.writeHead(200, { ETag: '"alt-ok"' });
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && url.includes('list-type=2')) {
+        res.writeHead(200, { 'Content-Type': 'application/xml' });
+        res.end(
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>dsp-smart-media</Name><KeyCount>${objects.size}</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>`
+        );
+        return;
+      }
+      if (req.method === 'DELETE') {
+        objects.delete(cleanPath);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    const diag = await runR2Diagnostics({
+      endpointOverride: endpoint,
+      bucketOverride: 'dsp-smart-media',
+      credentialsOverride: { accessKeyId: TEST_ACCESS_KEY, secretAccessKey: TEST_SECRET_KEY },
+      forcePathStylePrimary: false,
+      onLog: () => {},
+    });
+
+    assert.equal(diag.forcePathStylePrimary, false);
+    assert.equal(diag.results.find((r) => r.operation === 'PutObject')?.ok, false);
+    assert.equal(diag.alternateAddressingProbe?.forcePathStyle, true);
+    assert.equal(diag.alternateAddressingProbe?.ok, true);
+    assert.equal(diag.alternateAddressingProbe?.listOk, true);
+    assert.equal(diag.alternateAddressingProbe?.cleanupSucceeded, true);
+    assert.equal(diag.summary?.recommendedForcePathStyle, true);
+    assert.match(diag.summary?.recommendation || '', /R2_FORCE_PATH_STYLE=true/);
+    assert.equal(objects.size, 0, 'Alternate diagnostic object must be deleted');
+
+    const serialized = JSON.stringify(diag);
+    assert.equal(serialized.includes(TEST_ACCESS_KEY), false);
+    assert.equal(serialized.includes(TEST_SECRET_KEY), false);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test('createR2Client builds path-style EU jurisdiction URLs by default vs virtual-hosted when disabled', async () => {
+  const captureRequestTarget = async (forcePathStyle?: boolean) => {
+    const s3 = createR2Client({
+      endpointOverride: 'https://549837b9308b67baf1931d6a3b7fcb1a.eu.r2.cloudflarestorage.com',
+      ...(forcePathStyle !== undefined ? { forcePathStyle } : {}),
+      credentialsOverride: { accessKeyId: TEST_ACCESS_KEY, secretAccessKey: TEST_SECRET_KEY },
+    });
+    let captured: { hostname: string; path: string } | null = null;
+    s3.middlewareStack.add(
+      () => async (args: any) => {
+        captured = { hostname: args.request.hostname, path: args.request.path };
+        throw new Error('STOP_BEFORE_NETWORK');
+      },
+      { step: 'finalizeRequest', priority: 'low', name: 'captureTarget' }
+    );
+    await assert.rejects(
+      () =>
+        s3.send(
+          new PutObjectCommand({
+            Bucket: 'dsp-smart-media',
+            Key: 'org-1/ai_generated/visual.webp',
+            Body: Buffer.from('x'),
+            ContentType: 'image/webp',
+            ContentLength: 1,
+          })
+        ),
+      /STOP_BEFORE_NETWORK/
+    );
+    return captured!;
+  };
+
+  const defaultTarget = await captureRequestTarget();
+  assert.equal(defaultTarget.hostname, '549837b9308b67baf1931d6a3b7fcb1a.eu.r2.cloudflarestorage.com');
+  assert.equal(defaultTarget.path, '/dsp-smart-media/org-1/ai_generated/visual.webp');
+
+  const virtualTarget = await captureRequestTarget(false);
+  assert.equal(virtualTarget.hostname, 'dsp-smart-media.549837b9308b67baf1931d6a3b7fcb1a.eu.r2.cloudflarestorage.com');
+  assert.equal(virtualTarget.path, '/org-1/ai_generated/visual.webp');
+});
+
+test('classifyR2Error maps provider failures to safe non-500 R2StorageError metadata', () => {
+  const denied = classifyR2Error(
+    {
+      name: 'AccessDenied',
+      message: 'Access Denied',
+      $metadata: { httpStatusCode: 403, requestId: 'req-403' },
+    },
+    {
+      forcePathStyle: true,
+      endpointHost: 'acct.eu.r2.cloudflarestorage.com',
+      usesEuJurisdiction: true,
+      snapshot: {
+        operation: 'PutObject',
+        endpointHost: 'acct.eu.r2.cloudflarestorage.com',
+        forcePathStyle: true,
+        httpStatusCode: 403,
+        errorName: null,
+        errorMessage: null,
+        providerCode: 'AccessDenied',
+        providerMessage: 'Access Denied',
+        providerRegion: 'WEUR',
+        providerRequestId: 'xml-403',
+        providerHostId: null,
+        responseHeaders: {
+          requestId: 'req-403',
+          extendedRequestId: null,
+          cloudflareRay: 'ray-eu-123',
+          bucketRegion: 'WEUR',
+          server: 'cloudflare',
+          contentType: 'application/xml',
+          date: null,
+        },
+        requestId: 'req-403',
+        extendedRequestId: null,
+      },
+    }
+  );
+  assert.equal(denied.status, 502);
+  assert.equal(denied.code, 'R2_ACCESS_DENIED');
+  assert.equal(denied.errorCategory, 'storage');
+  assert.equal(denied.cloudflareRay, 'ray-eu-123');
+  assert.equal(denied.providerRequestId, 'xml-403');
+  assert.match(denied.message, /storage access error/i);
+
+  const sig = classifyR2Error({
+    name: 'SignatureDoesNotMatch',
+    Code: 'SignatureDoesNotMatch',
+    $metadata: { httpStatusCode: 403 },
+  });
+  assert.equal(sig.status, 502);
+  assert.equal(sig.code, 'R2_SIGNATURE_MISMATCH');
+  assert.equal(sig.retryable, false);
+
+  const timeout = classifyR2Error({ name: 'TimeoutError', message: 'timed out' });
+  assert.equal(timeout.status, 503);
+  assert.equal(timeout.code, 'R2_TIMEOUT');
+  assert.equal(timeout.retryable, true);
+});
+
 

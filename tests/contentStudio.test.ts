@@ -12,6 +12,8 @@ import {
 } from '../server/contentStudio.ts';
 import type { OpenAiTextClient } from '../server/paddyArchitect.ts';
 import type { OpenAiImageGenerator } from '../server/paddyCreativeStudio.ts';
+import { setR2TestHooks } from '../server/r2Storage.ts';
+import { formatContentStudioError } from '../src/modules/content/contentErrorHelper.ts';
 import type { UserProfile } from '../src/types/dspSmart.ts';
 import {
   ORG_OTHER,
@@ -1025,3 +1027,233 @@ test('Due-post scheduler executes honestly: marks disconnected channels as manua
     await harness.stop();
   }
 });
+
+test('generate-creative returns structured 502 storage error on R2 AccessDenied without creating orphan records or altering post draft', async () => {
+  const harness = makeContentTestHarness();
+  const baseUrl = await harness.start();
+  try {
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer test-user-${USER_MARKETER}`,
+      'X-Organization-Id': ORG_VISION,
+    };
+
+    const createRes = await fetch(`${baseUrl}/api/content/posts`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        platform: 'instagram',
+        format: 'static',
+        title: 'Eye Screening Week',
+        caption: 'Original draft caption must stay intact.',
+        targetDate: '2026-12-20',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createdPost = await createRes.json();
+
+    const assetsBefore = harness.serviceDb.__state.tables.brand_creative_assets.length;
+    const usageBefore = harness.serviceDb.__state.tables.organization_usage_counters[0]?.ai_requests_used || 0;
+
+    setR2TestHooks({
+      onPutObject: () => {
+        const err: any = new Error('Access Denied');
+        err.name = 'AccessDenied';
+        err.Code = 'AccessDenied';
+        err.$metadata = { httpStatusCode: 403, requestId: 'r2-test-req-403' };
+        throw err;
+      },
+    });
+
+    const genRes = await fetch(`${baseUrl}/api/content/posts/${createdPost.id}/generate-creative`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt: 'Modern clinic consultation visual', aspectRatio: '1:1' }),
+    });
+    assert.equal(genRes.status, 502, 'Storage AccessDenied must return structured 502 instead of generic 500');
+    const errBody = await genRes.json();
+    assert.equal(errBody.errorCategory, 'storage');
+    assert.equal(errBody.code, 'R2_ACCESS_DENIED');
+    assert.equal(errBody.stage, 'r2_upload_and_asset_record');
+    assert.equal(errBody.retryable, true);
+    assert.ok(errBody.diagnosticId);
+    assert.match(errBody.error, /Cloudflare R2/i);
+    assert.match(errBody.error, /draft is safe/i);
+    assert.equal(JSON.stringify(errBody).includes(SECRET_VAULT_TOKEN), false);
+
+    // No orphan asset record created and post draft untouched
+    assert.equal(harness.serviceDb.__state.tables.brand_creative_assets.length, assetsBefore);
+    const postAfter = harness.serviceDb.__state.tables.content_posts.find((p: any) => p.id === createdPost.id);
+    assert.equal(postAfter.caption, 'Original draft caption must stay intact.');
+    assert.equal(postAfter.media_asset_id, null);
+    assert.equal(postAfter.creative_source, 'none');
+
+    // AI usage counter not bumped when storage failed before linking
+    const usageAfter = harness.serviceDb.__state.tables.organization_usage_counters[0]?.ai_requests_used || 0;
+    assert.equal(usageAfter, usageBefore);
+
+    // Cross-org / viewer auth remains strictly enforced
+    const viewerRes = await fetch(`${baseUrl}/api/content/posts/${createdPost.id}/generate-creative`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer test-user-${USER_VIEWER}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+      body: JSON.stringify({ prompt: 'Should be forbidden' }),
+    });
+    assert.equal(viewerRes.status, 403);
+
+    const otherOrgRes = await fetch(`${baseUrl}/api/content/posts/${createdPost.id}/generate-creative`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer test-user-${USER_OTHER_ORG}`,
+        'X-Organization-Id': ORG_OTHER,
+      },
+      body: JSON.stringify({ prompt: 'Cross tenant denied' }),
+    });
+    assert.equal(otherOrgRes.status, 404);
+  } finally {
+    setR2TestHooks(null);
+    await harness.stop();
+  }
+});
+
+test('Paddy AI text generation (context, brainstorm, plan) succeeds independently when R2 is unavailable or failing', async () => {
+  const harness = makeContentTestHarness();
+  const baseUrl = await harness.start();
+  try {
+    setR2TestHooks({
+      isConfiguredOverride: false,
+      onPutObject: () => {
+        const err: any = new Error('Access Denied');
+        err.Code = 'AccessDenied';
+        err.$metadata = { httpStatusCode: 403 };
+        throw err;
+      },
+    });
+
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer test-user-${USER_MARKETER}`,
+      'X-Organization-Id': ORG_VISION,
+    };
+
+    const ctxRes = await fetch(`${baseUrl}/api/content/context`, { headers });
+    assert.equal(ctxRes.status, 200);
+
+    const brainstormRes = await fetch(`${baseUrl}/api/content/brainstorm`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ campaignTheme: 'Healthy Vision Awareness' }),
+    });
+    assert.equal(brainstormRes.status, 200);
+    const brainstorm = await brainstormRes.json();
+    assert.ok(brainstorm.summary);
+
+    const planRes = await fetch(`${baseUrl}/api/content/plans/generate`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        title: 'No-R2 Plan Test',
+        campaignTheme: 'Healthy Vision Awareness',
+        startDate: '2026-12-07',
+        endDate: '2026-12-11',
+        daysOfWeek: ['Mon', 'Wed'],
+        platforms: ['instagram'],
+        formats: ['static'],
+      }),
+    });
+    assert.equal(planRes.status, 201);
+    const planJson = await planRes.json();
+    assert.ok(planJson.posts.length >= 1);
+  } finally {
+    setR2TestHooks(null);
+    await harness.stop();
+  }
+});
+
+test('storeBrandAssetDb rolls back R2 object when DB asset record insert fails', async () => {
+  const harness = makeContentTestHarness();
+  const baseUrl = await harness.start();
+  const deletedKeys: string[] = [];
+  const uploadedKeys: string[] = [];
+  try {
+    setR2TestHooks({
+      onPutObject: (key) => { uploadedKeys.push(key); },
+      onDeleteObject: (key) => { deletedKeys.push(key); },
+    });
+
+    const origFrom = harness.serviceDb.from.bind(harness.serviceDb);
+    harness.serviceDb.from = (table: string) => {
+      const qb = origFrom(table);
+      if (table === 'brand_creative_assets') {
+        qb.insert = () => ({
+          select: () => ({
+            single: async () => ({ data: null, error: { code: '23505', message: 'Simulated DB insert failure' } }),
+          }),
+        });
+      }
+      return qb;
+    };
+
+    const res = await fetch(`${baseUrl}/api/content/media/upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer test-user-${USER_MARKETER}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+      body: JSON.stringify({
+        fileName: 'rollback.png',
+        mimeType: 'image/png',
+        dataBase64: `data:image/png;base64,${SAMPLE_PNG_BASE64}`,
+      }),
+    });
+    assert.equal(res.status, 500);
+    assert.equal(uploadedKeys.length, 1);
+    assert.deepEqual(deletedKeys, uploadedKeys, 'Uploaded R2 object must be deleted when DB insert fails');
+  } finally {
+    setR2TestHooks(null);
+    await harness.stop();
+  }
+});
+
+test('formatContentStudioError categorizes storage, permission, quota, and AI provider errors cleanly', () => {
+  const storageErr = formatContentStudioError(
+    {
+      status: 502,
+      message: 'Media storage (Cloudflare R2) denied the upload request.',
+      payload: {
+        errorCategory: 'storage',
+        stage: 'r2_upload_and_asset_record',
+        code: 'R2_ACCESS_DENIED',
+        diagnosticId: 'diag-1',
+        retryable: true,
+      },
+    },
+    'image'
+  );
+  assert.equal(storageErr.category, 'storage');
+  assert.equal(storageErr.title, 'Media storage error');
+  assert.equal(storageErr.retryable, true);
+  assert.equal(storageErr.diagnosticId, 'diag-1');
+
+  const permErr = formatContentStudioError({ status: 403, message: 'Missing content.write role.' }, 'image');
+  assert.equal(permErr.category, 'permission');
+  assert.equal(permErr.retryable, false);
+
+  const quotaErr = formatContentStudioError({ status: 402, upgradeRequired: true, message: 'Monthly AI limit reached.' }, 'image');
+  assert.equal(quotaErr.category, 'quota');
+  assert.equal(quotaErr.retryable, false);
+
+  const aiErr = formatContentStudioError(
+    { status: 502, message: 'Content cannot be generated.', payload: { errorCategory: 'ai_provider', stage: 'openai_image_generation' } },
+    'image'
+  );
+  assert.equal(aiErr.category, 'ai_provider');
+  assert.notEqual(aiErr.message, 'Content cannot be generated.');
+  assert.equal(aiErr.retryable, true);
+});
+
