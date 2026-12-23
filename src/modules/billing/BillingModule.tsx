@@ -213,7 +213,7 @@ export const BillingModule: React.FC = () => {
   const isUpgradeFocus = currentSection === 'upgrade';
   const publicPlans = plans.filter((p) => p.isActive && p.isPublic);
   const canManageBilling = Boolean(user?.isPlatformSuperAdmin || hasPermission('billing.read') || hasPermission('org.manage'));
-  const canUseAiCredits = hasPermission('ai.use');
+  const canUseAiCredits = hasPermission('ai.use') || hasPermission('content.write');
 
   if (!canManageBilling && canUseAiCredits) {
     return (
