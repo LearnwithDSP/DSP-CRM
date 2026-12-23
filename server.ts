@@ -2499,6 +2499,18 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         return res.status(gate.statusCode).json({ error: gate.reason, upgradeRequired: true, upgradePrompt: gate.upgradePrompt });
       }
 
+      const billingSummary = db ? await buildOrgBillingSummaryLive(db, targetOrgId) : null;
+      const tokenMeter = billingSummary?.meters.find((meter) => meter.metric === 'ai_tokens');
+      const remainingAiTokens = tokenMeter ? Math.max(0, tokenMeter.limit - tokenMeter.used) : 12000;
+      if (remainingAiTokens < 256) {
+        return res.status(402).json({
+          error: 'Your included and purchased AI token balance is exhausted. Buy an additional AI credit pack or wait for the next monthly allowance.',
+          upgradeRequired: true,
+          code: 'AI_TOKEN_LIMIT_REACHED',
+          quota: tokenMeter,
+        });
+      }
+
       const accessibleOrgs = db
         ? await getAccessibleOrganizationsDb(db, req.user!, Boolean(req.isPlatformAdmin))
         : [];
@@ -2513,6 +2525,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         agentKey: String(agentKey || 'orchestrator'),
         prompt: prompt.trim(),
         conversationId: typeof conversationId === 'string' ? conversationId : null,
+        maxTokens: remainingAiTokens,
       });
 
       await incrementUsageCounterLive(db || null, targetOrgId, {
