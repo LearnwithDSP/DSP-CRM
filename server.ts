@@ -653,6 +653,7 @@ async function assertOrgAccess(
     : [];
 
   if (db) {
+    const billingDb = createVaultServiceRoleClient() || db;
     const allowed = await canUserAccessOrganizationDb(db, user, orgId, Boolean(req.isPlatformAdmin));
     if (!allowed) {
       res.status(403).json({ error: 'Access denied: you are not an active member or assigned agency staff for this workspace.' });
@@ -679,19 +680,19 @@ async function assertOrgAccess(
     const modulesToCheck = permissionModules.length ? permissionModules : (pathModule ? [pathModule] : []);
     if (modulesToCheck.length) {
       const [{ data: orgRow }, { data: subRow }] = await Promise.all([
-        db.from('organizations').select('organization_type,commercial_model,settings').eq('id', orgId).maybeSingle(),
-        db.from('organization_subscriptions').select('plan_id,plan_snapshot,status')
+        billingDb.from('organizations').select('organization_type,commercial_model,settings').eq('id', orgId).maybeSingle(),
+        billingDb.from('organization_subscriptions').select('plan_id,plan_snapshot,status')
           .eq('organization_id', orgId).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
       ]);
       let entitledModules: string[] | null = Array.isArray(subRow?.plan_snapshot?.entitled_modules)
         ? subRow.plan_snapshot.entitled_modules.map(String)
         : null;
       if (!entitledModules && subRow?.plan_id) {
-        const { data: planRow } = await db.from('subscription_plans').select('entitled_modules').eq('id', subRow.plan_id).maybeSingle();
+        const { data: planRow } = await billingDb.from('subscription_plans').select('entitled_modules').eq('id', subRow.plan_id).maybeSingle();
         entitledModules = Array.isArray(planRow?.entitled_modules) ? planRow.entitled_modules.map(String) : null;
       }
       if (!entitledModules && !subRow) {
-        const { data: addon } = await db.from('additional_workspace_subscriptions')
+        const { data: addon } = await billingDb.from('additional_workspace_subscriptions')
           .select('billing_organization_id')
           .eq('workspace_organization_id', orgId)
           .eq('status', 'active')
@@ -699,7 +700,7 @@ async function assertOrgAccess(
           .limit(1)
           .maybeSingle();
         if (addon?.billing_organization_id) {
-          const { data: parentSub } = await db.from('organization_subscriptions')
+          const { data: parentSub } = await billingDb.from('organization_subscriptions')
             .select('plan_id,plan_snapshot')
             .eq('organization_id', addon.billing_organization_id)
             .in('status', ['active','trial','past_due'])
@@ -709,7 +710,7 @@ async function assertOrgAccess(
           if (Array.isArray(parentSub?.plan_snapshot?.entitled_modules)) {
             entitledModules = parentSub.plan_snapshot.entitled_modules.map(String);
           } else if (parentSub?.plan_id) {
-            const { data: parentPlan } = await db.from('subscription_plans')
+            const { data: parentPlan } = await billingDb.from('subscription_plans')
               .select('entitled_modules').eq('id', parentSub.plan_id).maybeSingle();
             entitledModules = Array.isArray(parentPlan?.entitled_modules) ? parentPlan.entitled_modules.map(String) : null;
           }
@@ -741,7 +742,7 @@ async function assertOrgAccess(
       || pathname.startsWith('/api/webhooks/')
       || pathname.startsWith('/api/public/');
     if (!isLifecycleExemptRoute && !['GET','HEAD','OPTIONS'].includes(String(req.method || 'GET').toUpperCase())) {
-      const lifecycleGate = await checkMutationAllowedAndQuotaLive(db, orgId);
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(billingDb, orgId);
       if (!lifecycleGate.allowed) {
         res.status(lifecycleGate.statusCode).json({
           error: lifecycleGate.reason || 'This workspace is currently read-only.',
@@ -3940,7 +3941,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const packKey = String(req.body?.packKey || '').trim();
       if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a valid workspace.' });
       if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
-      const billing = await buildOrgBillingSummaryLive(userDb, orgId);
+      const billing = await buildOrgBillingSummaryLive(adminDb, orgId);
       if (!billing.subscription || billing.isReadOnly) {
         return res.status(402).json({
           error: 'An active DSP SMART subscription or trial is required before purchasing additional AI credits. Renew or activate your package first.',
