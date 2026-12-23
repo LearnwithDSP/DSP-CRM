@@ -2,7 +2,7 @@ import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createOpenAiTextClient, loadTenantStrategyContextDb, type OpenAiTextClient } from './paddyArchitect.ts';
 import { resolveTrustedActiveWorkspaceOrgId, UUID_REGEX } from './paddyBrandRepo.ts';
-import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
+import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive, resolveAvailableAiCompletionTokensLive } from './trialEngine.ts';
 
 type Auth=(req:any,res:Response,next:NextFunction)=>any;
 type Authorize=(req:any,res:Response,orgId:string,permission?:string|string[])=>Promise<boolean>;
@@ -87,7 +87,8 @@ STRATEGY RULES:
    const prompt=JSON.stringify({organization:ctx.organization,brandProfile:ctx.brandProfile,knowledgeDocuments:ctx.knowledgeDocs,crmOutcomeSummary:ctx.crmOutcomeSummary,opportunities:ctx.opportunitiesSummary,brief:{
     businessChallenge:clean(body.businessChallenge),businessDescription:clean(body.businessDescription),audience:clean(body.audience),productsServices:clean(body.productsServices),primaryOffer:clean(body.primaryOffer),salesGoal:clean(body.salesGoal),emailChallenges:clean(body.emailChallenges),pastEmailPerformance:clean(body.pastEmailPerformance),customerObjections:clean(body.customerObjections),competitorsAlternatives:clean(body.competitorsAlternatives),brandVoice:clean(body.brandVoice),proofAssets:clean(body.proofAssets),topicsToAvoid:clean(body.topicsToAvoid),additionalContext:clean(body.additionalContext),clarifyingAnswers:body.clarifyingAnswers||{}
    },requiredOutput:{strategicDiagnosis:'A candid commercial diagnosis, not generic advice.',positioningOpportunity:'The strongest email positioning opportunity.',audienceSegments:[{name:'segment',pain:'pain',desire:'desired outcome',objections:['objection'],buyingTriggers:['trigger']}],emailPillars:[{name:'pillar',purpose:'business job',audienceTension:'specific tension',strategicAngle:'angle',exampleTopics:['specific topic 1','specific topic 2','specific topic 3'],recommendedEmailType:'educational|sales|nurture|authority|storytelling|objection_handling|onboarding|retention|reactivation|referral'}],discoveryQuestions:[{id:'q1',question:'specific question',whyItMatters:'impact'}],recommendedCadence:{emailsPerWeek:3,days:['Tue','Thu','Sat'],reason:'reason'},firstCampaignAngle:'strong first campaign idea'}},null,2);
-   const ai=await client.generateJson({systemInstruction,prompt}),raw=ai.data||{};
+   const maxCompletionTokens=await resolveAvailableAiCompletionTokensLive(db,orgId,systemInstruction,prompt,4096);
+   const ai=await client.generateJson({systemInstruction,prompt,maxCompletionTokens}),raw=ai.data||{};
    await incrementUsageCounterLive(db,orgId,{aiRequests:1,aiTokens:ai.totalTokens||1200});
    return res.json({...raw,modelUsed:ai.modelUsed});
   }catch(error:any){return res.status(error?.status||502).json({error:error?.message||'Paddy could not complete the email strategy brainstorm.'});}
@@ -106,7 +107,8 @@ Use the brand/business facts supplied. Do not invent claims, offers, prices, cas
    const prompt=JSON.stringify({organization:ctx.organization,brandProfile:ctx.brandProfile,knowledgeDocuments:ctx.knowledgeDocs,crmOutcomeSummary:ctx.crmOutcomeSummary,brief:{
     businessChallenge:clean(body.businessChallenge),businessDescription:clean(body.businessDescription),audience:clean(body.audience),productsServices:clean(body.productsServices),primaryOffer:clean(body.primaryOffer),salesGoal:clean(body.salesGoal),emailChallenges:clean(body.emailChallenges),customerObjections:clean(body.customerObjections),brandVoice:clean(body.brandVoice),topicsToAvoid:clean(body.topicsToAvoid),cadence:body.cadence,sendDays:body.sendDays,timezone:clean(body.timezone,80)||'Africa/Lagos',targetDates:dates,pillars
    },requiredOutput:{planName:'short strategic name',strategySummary:'sequence logic',topics:dates.map((date,i)=>({sendDate:date,pillar:'one supplied pillar',topic:'specific email idea',purpose:'business purpose',emailType:'educational|sales|nurture|authority|storytelling|objection_handling|onboarding|retention|reactivation|referral',audienceStage:'cold|aware|considering|ready_to_buy|customer|inactive',angle:'distinct persuasive angle',subjectLine:'strong subject line',previewText:'preview text',primaryCta:'one action',proofNeeded:'what must be verified or empty'}))}},null,2);
-   const ai=await client.generateJson({systemInstruction,prompt}),raw=ai.data||{};
+   const maxCompletionTokens=await resolveAvailableAiCompletionTokensLive(db,orgId,systemInstruction,prompt,8192);
+   const ai=await client.generateJson({systemInstruction,prompt,maxCompletionTokens}),raw=ai.data||{};
    const generated=Array.isArray(raw.topics)?raw.topics.slice(0,dates.length):[];
    const byDate=new Map(generated.map((t:any)=>[clean(t.sendDate,10),t]));
    if(generated.length!==dates.length||dates.some(date=>!byDate.has(date))||byDate.size!==dates.length)throw new Error('Paddy did not return exactly one topic for every planned send date. Please regenerate.');
@@ -148,7 +150,8 @@ DEPTH AND LENGTH:
 - If proof, pricing, deadline or offer detail is missing, do not invent it; flag it in proofNeeded and write around the gap responsibly.
 Return strict JSON only.`;
    const prompt=JSON.stringify({organization:ctx.organization,brandProfile:ctx.brandProfile,knowledgeDocuments:ctx.knowledgeDocs,topic:{pillar:topic.pillar,topic:topic.topic,purpose:topic.purpose,emailType:topic.email_type,audienceStage:topic.audience_stage,angle:topic.angle,subjectLine:topic.subject_line,previewText:topic.preview_text,primaryCta:topic.primary_cta,proofNeeded:topic.proof_needed},userDirection:clean(body.direction),tone:clean(body.tone,100)||topic.email_type,requiredOutput:{subjectLine:'subject line',subjectAlternatives:['two alternative subject lines'],previewText:'preheader',openingHook:'opening hook',bodyText:'complete polished email body with paragraph breaks',ctaText:'one primary CTA',ctaUrl:'only a URL explicitly supplied in context, otherwise empty',personalizationNotes:['safe personalization opportunities'],proofNeeded:['facts that require human verification'],salesRationale:'why this email should move this audience toward the intended action',recommendedFollowUp:'next logical email or follow-up action'}},null,2);
-   const ai=await client.generateJson({systemInstruction,prompt}),raw=ai.data||{};
+   const maxCompletionTokens=await resolveAvailableAiCompletionTokensLive(db,orgId,systemInstruction,prompt,4096);
+   const ai=await client.generateJson({systemInstruction,prompt,maxCompletionTokens}),raw=ai.data||{};
    const bodyText=clean(raw.bodyText,30000);if(!bodyText)throw new Error('Paddy returned an empty email draft.');
    const subjectLine=clean(raw.subjectLine,180)||topic.subject_line;
    const {data:updated,error:updateError}=await db.from('email_marketing_topics').update({subject_line:subjectLine,subject_alternatives:Array.isArray(raw.subjectAlternatives)?raw.subjectAlternatives.slice(0,4).map((v:any)=>clean(v,180)):[],preview_text:clean(raw.previewText,250),opening_hook:clean(raw.openingHook,1000),body_text:bodyText,body_html:plainToHtml(bodyText),primary_cta:clean(raw.ctaText,180)||topic.primary_cta,cta_url:clean(raw.ctaUrl,1000),personalization_notes:Array.isArray(raw.personalizationNotes)?raw.personalizationNotes.slice(0,8):[],proof_needed:Array.isArray(raw.proofNeeded)?raw.proofNeeded.slice(0,8).map((v:any)=>clean(v,1000)):[],sales_rationale:clean(raw.salesRationale,2000),recommended_follow_up:clean(raw.recommendedFollowUp,1000),copy_status:'draft',updated_at:new Date().toISOString()}).eq('id',id).eq('organization_id',orgId).select('*').single();
