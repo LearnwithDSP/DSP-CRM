@@ -6,6 +6,10 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    // Vite must expose only explicitly public VITE_* variables to browser code.
+    envPrefix: 'VITE_',
+    // Production browser bundles must not publish source maps.
+    build: { sourcemap: false },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

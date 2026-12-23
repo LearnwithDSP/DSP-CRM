@@ -22,8 +22,9 @@ async function validateRunwayKey(fetchImpl: typeof fetch, key: string): Promise<
   });
   if (response.status === 401 || response.status === 403) throw new Error('Runway rejected this API key. Check that it was copied from the Developer Portal project API Keys page.');
   if (response.status === 404 || response.ok) return;
-  const detail = await response.text().catch(() => '');
-  throw new Error(`Runway API key validation failed (${response.status}). ${detail.slice(0, 300)}`);
+  // Do not return or log raw provider response bodies; they may contain identifiers
+  // or request details that should stay on the server.
+  throw new Error(`Runway API key validation failed (${response.status}). Check the key and project permissions in the Runway Developer Portal.`);
 }
 
 async function runwayRequest(fetchImpl: typeof fetch, path: string, key: string, init: RequestInit = {}) {

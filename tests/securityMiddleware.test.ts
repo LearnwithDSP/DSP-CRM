@@ -34,6 +34,8 @@ test('baseline headers prevent MIME sniffing and framing', () => {
   applyBaselineSecurityHeaders({ path: '/api/auth/me' } as any, res as any, () => { called = true; });
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(res.headers.get('x-frame-options'), 'DENY');
+  assert.match(res.headers.get('content-security-policy') || '', /script-src 'self'/);
+  assert.match(res.headers.get('content-security-policy') || '', /object-src 'none'/);
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.equal(called, true);
 });
