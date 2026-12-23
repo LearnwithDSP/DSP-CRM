@@ -421,6 +421,7 @@ function makeTestHarness(overrides: {
   serviceDb?: any;
   fetchImpl?: typeof fetch;
   rateLimit?: MetaOAuthOptions['rateLimit'];
+  checkMutationAllowed?: MetaOAuthOptions['checkMutationAllowed'];
 } = {}) {
   const fallbackDb = createFakeServiceDb();
   const serviceDb = overrides.serviceDb !== undefined ? overrides.serviceDb : fallbackDb;
@@ -483,6 +484,7 @@ function makeTestHarness(overrides: {
       canUserAccessOrg,
       getUserPermissionsForOrg,
       recordAuditLog,
+      checkMutationAllowed: overrides.checkMutationAllowed ?? (async () => ({ allowed: true, statusCode: 200 })),
       fetchImpl: overrides.fetchImpl,
       rateLimit: overrides.rateLimit ?? { windowMs: 60_000, startMax: 50, callbackMax: 50 },
     },
@@ -1424,6 +1426,33 @@ test('Meta disconnect enforces auth/workspace isolation, revokes best-effort, de
     assert.ok(
       harness.serviceDb.__state.auditLogs.some((l: any) => l.action === 'META_ADS_DISCONNECTED')
     );
+  } finally {
+    await harness.stop();
+  }
+});
+
+
+test('Meta OAuth start is blocked when the workspace subscription is read-only', async () => {
+  setValidMetaEnv();
+  const harness = makeTestHarness({
+    checkMutationAllowed: async () => ({
+      allowed: false,
+      statusCode: 402,
+      reason: 'Subscription expired; workspace is read-only.',
+    }),
+  });
+  const baseUrl = await harness.start();
+  try {
+    const response = await fetch(`${baseUrl}/api/integrations/meta/oauth/start?organizationId=${ORG_A}`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_ADMIN}`,
+        'X-Organization-Id': ORG_A,
+      },
+    });
+    assert.equal(response.status, 402);
+    const payload = await response.json() as { error: string };
+    assert.equal(payload.error, 'Subscription expired; workspace is read-only.');
+    assert.equal(harness.serviceDb.__state.oauthStates.length, 0);
   } finally {
     await harness.stop();
   }
