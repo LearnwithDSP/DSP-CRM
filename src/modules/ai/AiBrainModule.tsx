@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
-import { Sparkles, RefreshCw, Clock, Cpu, ArrowUpRight } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Sparkles, RefreshCw, Clock, Cpu, ArrowUpRight, CreditCard } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { apiRequest } from '../../services/apiClient';
+import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
 import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
-import type { AiExecutionLog } from '../../types/dspSmart';
+import type { AiCreditPack, AiCreditWallet, AiExecutionLog } from '../../types/dspSmart';
 
 export const AiBrainModule: React.FC = () => {
   const {
@@ -25,10 +25,40 @@ export const AiBrainModule: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [latestResult, setLatestResult] = useState<AiExecutionLog | null>(null);
+  const [creditPacks, setCreditPacks] = useState<AiCreditPack[]>([]);
+  const [creditWallet, setCreditWallet] = useState<AiCreditWallet | null>(null);
+  const [loadingCredits, setLoadingCredits] = useState(false);
+  const [buyingPackId, setBuyingPackId] = useState<string | null>(null);
 
   const executions = workspace?.aiExecutions || [];
   const canUseAi = hasPermission('ai.use');
   const pendingApprovalCount = executions.filter((e) => e.approvalStatus === 'pending').length;
+
+  useEffect(() => {
+    if (!canUseAi || !activeOrgId || activeOrgId === 'all' || activeOrgId === 'org-dsp') {
+      setCreditPacks([]);
+      setCreditWallet(null);
+      return;
+    }
+    let live = true;
+    setLoadingCredits(true);
+    apiRequest<{ packs: AiCreditPack[]; wallet: AiCreditWallet }>('/api/billing/ai-credits', {
+      headers: { 'X-Organization-Id': activeOrgId },
+    })
+      .then((result) => {
+        if (!live) return;
+        setCreditPacks(result.packs || []);
+        setCreditWallet(result.wallet || null);
+      })
+      .catch(() => {
+        if (live) {
+          setCreditPacks([]);
+          setCreditWallet(null);
+        }
+      })
+      .finally(() => { if (live) setLoadingCredits(false); });
+    return () => { live = false; };
+  }, [activeOrgId, canUseAi]);
 
   const handleRunOrchestrator = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,6 +99,24 @@ export const AiBrainModule: React.FC = () => {
     }
   };
 
+  const handleBuyAiCredits = async (pack: AiCreditPack) => {
+    if (!activeOrgId || activeOrgId === 'all' || activeOrgId === 'org-dsp') return;
+    setBuyingPackId(pack.id);
+    try {
+      const checkout = await apiRequest<{ authorizationUrl: string }>('/api/billing/ai-credits/initialize', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({ organizationId: activeOrgId, packId: pack.id }),
+      });
+      if (!checkout.authorizationUrl?.startsWith('https://')) throw new Error('Secure payment checkout is unavailable.');
+      showToast('Opening secure checkout for additional AI credits…');
+      window.location.assign(checkout.authorizationUrl);
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to start AI credit checkout.');
+      setBuyingPackId(null);
+    }
+  };
+
   const scopeLabel =
     activeOrgId === 'all' ? 'DSP ACADEMY AGENCY' : (activeOrganization?.name || 'WORKSPACE').toUpperCase();
 
@@ -99,6 +147,44 @@ export const AiBrainModule: React.FC = () => {
 
       <AiOptionalUsageNotice className="mb-4" />
       <InlineQuotaNotice metric="ai_requests" featureName="DSP AI Brain" />
+      {canUseAi && activeOrgId !== 'all' && activeOrgId !== 'org-dsp' && (
+        <section className="mb-4 rounded-2xl border border-[#dcebe1] bg-white p-4 md:p-5 shadow-[0_5px_22px_rgba(21,42,29,0.035)]">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+            <div>
+              <div className="text-[11px] uppercase tracking-[0.1em] font-extrabold text-[#16834b]">Extra AI capacity</div>
+              <h3 className="mt-1 text-base font-extrabold text-[#15221b]">Need more AI for an important task?</h3>
+              <p className="mt-1 text-xs leading-5 text-[#718078]">Purchase a prepaid top-up for this workspace. It adds to the package allowance and carries forward until used.</p>
+            </div>
+            <div className="rounded-xl bg-[#f5faf6] border border-[#e3eee6] px-3 py-2 text-right">
+              <div className="text-[10px] font-bold text-[#758279]">EXTRA REQUESTS</div>
+              <div className="text-lg font-extrabold font-mono-num text-[#17683c]">{(creditWallet?.aiRequestsRemaining || 0).toLocaleString()}</div>
+            </div>
+          </div>
+          {loadingCredits ? (
+            <div className="text-xs text-[#718078] py-3">Loading AI credit packs…</div>
+          ) : creditPacks.length ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+              {creditPacks.map((pack) => (
+                <article key={pack.id} className="rounded-xl border border-[#e6ece8] bg-[#fbfdfb] p-3 flex flex-col justify-between gap-2 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#b7d8c3] hover:shadow-md">
+                  <div>
+                    <strong className="text-xs text-[#15221b]">{pack.name}</strong>
+                    <div className="mt-1 text-[11px] text-[#718078]">{pack.aiRequests.toLocaleString()} requests · {pack.aiTokens.toLocaleString()} tokens</div>
+                    <div className="mt-2 text-base font-extrabold font-mono-num text-[#16834b]">{formatMoneyMinor(pack.priceMinor, pack.currency)}</div>
+                  </div>
+                  <button type="button" onClick={() => void handleBuyAiCredits(pack)} disabled={buyingPackId !== null}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16834b] hover:bg-[#116d3e] px-3 py-2 text-[11px] font-bold text-white disabled:opacity-50">
+                    <CreditCard className="h-3.5 w-3.5"/>
+                    {buyingPackId === pack.id ? 'Opening…' : 'Buy top-up'}
+                  </button>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="m-0 py-2 text-xs text-[#718078]">Additional AI packs are not available for this workspace.</p>
+          )}
+          <p className="mt-3 mb-0 text-[10px] leading-5 text-[#829087]">Use extra AI credits for important work only. Manual entry, uploads, editing and regular workspace operations do not consume AI credits.</p>
+        </section>
+      )}
 
       {/* Hero AI Prompt Card */}
       <div
