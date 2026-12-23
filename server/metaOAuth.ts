@@ -10,7 +10,7 @@ import {
 import { isValidSupabaseKey, normalizeEnvValue } from './dataStore.ts';
 import { mapMetaGraphOAuthError } from './metaOAuthConfig.ts';
 import { resolvePlatformAdminAuthorization } from './platformAdminAuth.ts';
-import { checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
+import { buildOrgBillingSummaryLive, checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import {
   canUserAccessOrganizationDb,
   getUserPermissionsForOrgDb,
@@ -42,6 +42,7 @@ export interface MetaOAuthOptions {
   getUserPermissionsForOrg?: typeof getUserPermissionsForOrgDb;
   recordAuditLog?: typeof recordAuditLogDb;
   checkMutationAllowed?: typeof checkMutationAllowedAndQuotaLive;
+  getBillingSummary?: typeof buildOrgBillingSummaryLive;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -329,6 +330,7 @@ export function registerMetaOAuthRoutes(
     getUserPermissionsForOrg = getUserPermissionsForOrgDb,
     recordAuditLog = recordAuditLogDb,
     checkMutationAllowed = checkMutationAllowedAndQuotaLive,
+    getBillingSummary = buildOrgBillingSummaryLive,
   }: MetaOAuthOptions
 ): void {
   const windowMs = rateLimit?.windowMs ?? 60_000;
@@ -820,7 +822,7 @@ export function registerMetaOAuthRoutes(
         return res.status(409).json({ error: 'Connect a Meta account first.' });
       }
       if (!connection.external_account_id) {
-        const summary = await buildOrgBillingSummaryLive(serviceDb, orgId);
+        const summary = await getBillingSummary(serviceDb, orgId);
         const adMeter = summary.meters.find((meter) => meter.metric === 'ad_accounts');
         const { count: selectedAccounts, error: countError } = await serviceDb.from('integration_connections')
           .select('id', { count: 'exact', head: true }).eq('organization_id', orgId)
