@@ -1,11 +1,13 @@
 import React from 'react';
-import { Info } from 'lucide-react';
+import { Info, Coins } from 'lucide-react';
+import { useApp } from '../../contexts/AppContext';
 
 interface AiOptionalUsageNoticeProps {
   title?: string;
   description?: string;
   compact?: boolean;
   className?: string;
+  showTopUp?: boolean;
 }
 
 /**
@@ -17,7 +19,11 @@ export const AiOptionalUsageNotice: React.FC<AiOptionalUsageNoticeProps> = ({
   description = "You can enter, upload, edit, organise and manage your work manually. Use AI only when it adds meaningful value—such as important research, planning, analysis or drafting. AI actions use your plan's AI allowance, so save it for tasks where assistance matters.",
   compact = false,
   className = '',
-}) => (
+  showTopUp = true,
+}) => {
+  const { activeOrgId, hasPermission, setCurrentSection } = useApp();
+  const canTopUp = showTopUp && Boolean(activeOrgId && activeOrgId !== 'all' && hasPermission('ai.use'));
+  return (
   <aside
     aria-label="Guidance about optional AI usage"
     className={
@@ -30,6 +36,8 @@ export const AiOptionalUsageNotice: React.FC<AiOptionalUsageNoticeProps> = ({
     <div className="min-w-0">
       <p className={'m-0 font-bold text-[#17683c] ' + (compact ? 'text-[11px]' : 'text-xs')}>{title}</p>
       <p className={'m-0 mt-1 leading-relaxed text-[#52635a] ' + (compact ? 'text-[10px]' : 'text-[11px]')}>{description}</p>
+      {canTopUp && <button type="button" onClick={() => setCurrentSection('billing')} className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold text-[#17683c] hover:underline"><Coins className="h-3.5 w-3.5" /> Get additional AI credits</button>}
     </div>
   </aside>
-);
+  );
+};
