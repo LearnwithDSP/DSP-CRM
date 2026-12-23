@@ -3915,6 +3915,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const packKey = String(req.body?.packKey || '').trim();
       if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a valid workspace.' });
       if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
+      const billing = await buildOrgBillingSummaryLive(userDb, orgId);
+      if (!billing.subscription || billing.isReadOnly) {
+        return res.status(402).json({
+          error: 'An active DSP SMART subscription or trial is required before purchasing additional AI credits. Renew or activate your package first.',
+          upgradeRequired: true,
+        });
+      }
       const [{ data: pack, error: packError }, { data: org }] = await Promise.all([
         adminDb.from('ai_credit_packs').select('*').eq('pack_key', packKey).eq('is_active', true).maybeSingle(),
         adminDb.from('organizations').select('id,name').eq('id', orgId).maybeSingle(),
