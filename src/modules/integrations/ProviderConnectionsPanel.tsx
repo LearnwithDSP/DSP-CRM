@@ -17,7 +17,7 @@ import { apiRequest } from '../../services/apiClient';
 import { useApp } from '../../contexts/AppContext';
 
 type Connection = {
-  id: string;
+  id?: string;
   provider_key: string;
   category: string;
   status: string;
