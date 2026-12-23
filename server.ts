@@ -134,7 +134,7 @@ async function finalizeVerifiedPaystackTransaction(transaction: any): Promise<an
   if (transaction.status !== 'success') throw new Error('Paystack has not confirmed a successful payment.');
   const { data: payment, error: paymentError } = await adminDb
     .from('payment_transactions')
-    .select('id, provider_reference, organization_id, amount_minor, currency, status')
+    .select('id, provider_reference, organization_id, amount_minor, currency, status, raw_metadata')
     .eq('id', paymentRecordId)
     .eq('provider', 'paystack')
     .eq('provider_reference', reference)
@@ -143,6 +143,23 @@ async function finalizeVerifiedPaystackTransaction(transaction: any): Promise<an
   if (Number(transaction.amount) !== Number(payment.amount_minor) ||
       String(transaction.currency || '').toUpperCase() !== String(payment.currency || '').toUpperCase()) {
     throw new Error('Paystack amount or currency does not match the pending CRM payment.');
+  }
+  if (
+    metadata?.purchaseType === 'ai_credit_topup' ||
+    payment.raw_metadata?.purchaseType === 'ai_credit_topup'
+  ) {
+    if (metadata?.purchaseType !== 'ai_credit_topup' || metadata?.organizationId !== payment.organization_id) {
+      throw new Error('Paystack AI credit metadata does not match the original workspace purchase.');
+    }
+    const topup = await adminDb.rpc('grant_ai_credit_purchase', {
+      p_payment_record_id: payment.id,
+      p_reference: reference,
+      p_verified_amount: Number(transaction.amount),
+      p_verified_currency: String(transaction.currency || ''),
+      p_provider_transaction_id: String(transaction.id || ''),
+    });
+    if (topup.error) throw new Error(topup.error.message || 'Unable to grant purchased AI credits.');
+    return topup.data;
   }
   const result = await adminDb.rpc('finalize_paystack_subscription_payment', {
     p_reference: reference,
