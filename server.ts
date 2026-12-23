@@ -3868,6 +3868,119 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // PREPAID AI CREDIT WALLET — top-ups are separate from subscription allowances.
+  // ---------------------------------------------------------------------------
+  app.get('/api/billing/ai-credits', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      const adminDb = createVaultServiceRoleClient();
+      if (!db || !adminDb) return res.status(503).json({ error: 'Secure billing access is required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.read', 'org.manage']))) return;
+
+      const [packsRes, walletRes] = await Promise.all([
+        adminDb.from('ai_credit_packs')
+          .select('id,pack_key,name,description,ai_requests,ai_tokens,price_minor,currency,sort_order')
+          .eq('is_active', true).order('sort_order', { ascending: true }),
+        adminDb.from('organization_ai_credit_wallets')
+          .select('ai_requests_remaining,ai_tokens_remaining,total_ai_requests_purchased,total_ai_tokens_purchased')
+          .eq('organization_id', orgId).maybeSingle(),
+      ]);
+      if (packsRes.error) return res.status(503).json({ error: 'AI credit packs are temporarily unavailable.' });
+      res.json({
+        packs: (packsRes.data || []).map((p: any) => ({
+          id: p.id, packKey: p.pack_key, name: p.name, description: p.description,
+          aiRequests: Number(p.ai_requests || 0), aiTokens: Number(p.ai_tokens || 0),
+          priceMinor: Number(p.price_minor || 0), currency: p.currency || 'NGN',
+        })),
+        wallet: {
+          aiRequestsRemaining: Number(walletRes.data?.ai_requests_remaining || 0),
+          aiTokensRemaining: Number(walletRes.data?.ai_tokens_remaining || 0),
+          totalAiRequestsPurchased: Number(walletRes.data?.total_ai_requests_purchased || 0),
+          totalAiTokensPurchased: Number(walletRes.data?.total_ai_tokens_purchased || 0),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/ai-credits/initialize', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      const adminDb = createVaultServiceRoleClient();
+      if (!db || !adminDb) return res.status(503).json({ error: 'Secure billing access is required.' });
+      if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured on the server.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      const packId = String(req.body?.packId || '');
+      if (!isUuid(orgId) || !isUuid(packId)) return res.status(400).json({ error: 'Select a workspace and AI credit pack.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.read', 'org.manage']))) return;
+
+      const billing = await buildOrgBillingSummaryLive(db, orgId);
+      if (!billing.subscription || !billing.plan || billing.isReadOnly) {
+        return res.status(402).json({ error: 'Activate or renew a DSP SMART subscription before purchasing AI credit top-ups.' });
+      }
+      const { data: pack, error: packError } = await adminDb.from('ai_credit_packs')
+        .select('id,pack_key,name,description,ai_requests,ai_tokens,price_minor,currency')
+        .eq('id', packId).eq('is_active', true).maybeSingle();
+      if (packError || !pack) return res.status(404).json({ error: 'This AI credit pack is no longer available.' });
+
+      const amount = Number(pack.price_minor || 0);
+      if (!Number.isSafeInteger(amount) || amount <= 0) return res.status(400).json({ error: 'The selected AI credit pack has no valid price.' });
+      const reference = `DSP-AI-${crypto.randomUUID().replace(/-/g, '')}`;
+      const baseUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://dsp-crm-theta.vercel.app').replace(/\/$/, '');
+      const callbackUrl = `${baseUrl}/billing?payment=paystack`;
+      const rawMetadata = {
+        purchaseType: 'ai_credit_topup',
+        packId: pack.id,
+        packKey: pack.pack_key,
+        packName: pack.name,
+        aiRequests: Number(pack.ai_requests),
+        aiTokens: Number(pack.ai_tokens),
+        initiatedBy: req.user!.id,
+      };
+      const { data: pending, error: pendingError } = await adminDb.from('payment_transactions').insert({
+        organization_id: orgId,
+        provider: 'paystack',
+        provider_reference: reference,
+        payment_method: 'Paystack · AI credit top-up',
+        currency: pack.currency || 'NGN',
+        amount_minor: amount,
+        status: 'pending',
+        raw_metadata: rawMetadata,
+      }).select('id').single();
+      if (pendingError || !pending) return res.status(500).json({ error: 'Unable to create the AI credit payment record.' });
+
+      try {
+        const checkout = await initializePaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, {
+          email: req.user!.email,
+          amount,
+          currency: pack.currency || 'NGN',
+          reference,
+          callback_url: callbackUrl,
+          metadata: {
+            organizationId: orgId,
+            organizationName: billing.organizationName,
+            paymentRecordId: pending.id,
+            purchaseType: 'ai_credit_topup',
+            packKey: pack.pack_key,
+          },
+        });
+        return res.status(201).json({ authorizationUrl: checkout.authorization_url, reference, packName: pack.name });
+      } catch (error) {
+        await adminDb.from('payment_transactions')
+          .update({ status: 'failed', failure_reason: 'Paystack AI credit checkout initialization failed.' })
+          .eq('id', pending.id);
+        throw error;
+      }
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.post('/api/billing/paystack/initialize', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
