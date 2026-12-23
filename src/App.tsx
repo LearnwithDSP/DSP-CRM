@@ -197,10 +197,15 @@ const DspSmartShell: React.FC = () => {
   }, [user, currentSection, hasPermission, setCurrentSection]);
 
   useEffect(() => {
-    if (user && currentSection !== 'staff_portal' && !sectionAllowed(currentSection)) {
+    // Auth identity arrives before the workspace bootstrap request finishes.
+    // Until permissions are hydrated, hasPermission() is intentionally false;
+    // do not redirect a legitimate deep-linked module (e.g. Content Studio)
+    // to the staff portal during that brief startup window.
+    if (!user || !workspace) return;
+    if (currentSection !== 'staff_portal' && !sectionAllowed(currentSection)) {
       setCurrentSection('staff_portal');
     }
-  }, [user, isPlatformAdmin, currentSection, workspace?.permissions.join('|')]);
+  }, [user, isPlatformAdmin, currentSection, workspace, workspace?.permissions.join('|')]);
 
   const navigatePublic = (view: PublicView, targetPath: string) => {
     window.scrollTo({ top: 0 });
