@@ -622,7 +622,8 @@ export async function checkMutationAllowedAndQuotaLive(
     };
   }
 
-  if (metric && summary.subscription) {
+  const shouldEnforcePlanLimits = Boolean(summary.subscription) || summary.lifecycleState === 'no_subscription';
+  if (metric && shouldEnforcePlanLimits) {
     if (metric === 'ai_requests') {
       const tokenMeter = summary.meters.find((m) => m.metric === 'ai_tokens');
       if (tokenMeter && tokenMeter.used >= tokenMeter.limit) {
