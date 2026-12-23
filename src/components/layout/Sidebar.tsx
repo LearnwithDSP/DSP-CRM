@@ -99,13 +99,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     activeOrganization?.organizationType === 'internal'
   );
 
-  const isEntitled = (moduleKey: string) => {
-    if (user?.isPlatformSuperAdmin || isPlatformAdmin) return true;
-    if (activeOrgId === 'all') return true;
-    if (!activeOrganization) return true;
-    return activeOrganization.entitledModules.includes(moduleKey);
-  };
-
   const sectionHelp: Partial<Record<NavSectionKey, string>> = {
     dashboard: 'Your high-level workspace overview, priorities and recent activity.',
     clients: 'Manage client workspaces and their account-level information.',
@@ -190,26 +183,26 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Growth engine',
       items: [
-        { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: canOpen(['crm.read','crm.write']) && isEntitled('crm') },
-        { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: canOpen(['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write']) && isEntitled('crm') },
-        { key: 'email_marketing', label: 'Email Marketing Studio', icon: <Mail className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
-        { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
-        { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: canOpen(['content.read','content.write']) && isEntitled('content') },
-        { key: 'ai_video', label: 'AI Video Generation', icon: <Clapperboard className="w-4 h-4" />, visible: canOpen(['ai.use','content.read','content.write']) && isEntitled('content') },
-        { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: canOpen(['ads.read','ads.write']) && isEntitled('ads') },
+        { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: canOpen(['crm.read','crm.write']) },
+        { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: canOpen(['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write']) },
+        { key: 'email_marketing', label: 'Email Marketing Studio', icon: <Mail className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) },
+        { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) },
+        { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: canOpen(['content.read','content.write']) },
+        { key: 'ai_video', label: 'AI Video Generation', icon: <Clapperboard className="w-4 h-4" />, visible: canOpen(['ai.use','content.read','content.write']) },
+        { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: canOpen(['ads.read','ads.write']) },
         {
           key: 'inbox',
           label: 'Unified inbox',
           icon: <Mail className="w-4 h-4" />,
           badge: openInboxCount > 0 ? openInboxCount : undefined,
-          visible: canOpen(['inbox.read','inbox.write','inbox.reply']) && isEntitled('inbox'),
+          visible: canOpen(['inbox.read','inbox.write','inbox.reply']),
         },
       ],
     },
     {
       title: 'Programmatic advertising',
       items: [
-        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming soon', visible: canOpen(['programmatic.read','programmatic.write']) && isEntitled('programmatic') },
+        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming soon', visible: canOpen(['programmatic.read','programmatic.write']) },
         { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('publishers')) },
         { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('inventory')) },
         { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('supply')) },
@@ -218,10 +211,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Intelligence & operations',
       items: [
-        { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: canOpen(['ai.use']) && isEntitled('ai') },
-        { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: canOpen(['automation.read','automation.write']) && isEntitled('automation') },
-        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff && isEntitled('students') },
-        { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: canOpen(['integrations.read','integrations.write']) && isEntitled('integrations') },
+        { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: canOpen(['ai.use']) },
+        { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: canOpen(['automation.read','automation.write']) },
+        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff },
+        { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: canOpen(['integrations.read','integrations.write']) },
         { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('imports')) },
         {
           key: 'team',
@@ -253,11 +246,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                   billingSummary.lifecycleState === 'grace_period')
             ),
         },
-        { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: canOpen(['contracts.read','contracts.write','finance.read','billing.read']) && !isPureStaff && isEntitled('finance') },
+        { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: canOpen(['contracts.read','contracts.write','finance.read','billing.read']) && !isPureStaff },
         { key: 'billing', label: 'Plans & billing', icon: <CreditCard className="w-4 h-4" />, visible: canOpen(['billing.read','org.manage']) && !isPureStaff },
-        { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: canOpen(['finance.read','finance.write']) && !isPureStaff && isEntitled('finance') },
-        { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: canOpen(['reports.read','okr.read','okr.review']) && isEntitled('reports') },
-        { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: canOpen(['reports.read']) && isEntitled('reports') },
+        { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: canOpen(['finance.read','finance.write']) && !isPureStaff },
+        { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: canOpen(['reports.read','okr.read','okr.review']) },
+        { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: canOpen(['reports.read']) },
         { key: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" />, visible: canOpen(['org.manage','settings.manage']) && !isPureStaff },
       ],
     },
