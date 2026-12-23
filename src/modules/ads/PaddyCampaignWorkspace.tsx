@@ -23,6 +23,7 @@ import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { StatusLabel, EmptyState, ModalShell } from '../../components/ui/DataPrimitives';
 import { AuthenticatedAssetImage } from './AuthenticatedAssetImage';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import { CreativeCompositorModal } from './CreativeCompositorModal';
 import type {
   AndromedaReadinessReport,
