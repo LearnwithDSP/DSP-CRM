@@ -32,14 +32,13 @@ const faqs = [
 ];
 const reveal = { hidden:{opacity:0,y:20}, visible:{opacity:1,y:0,transition:{duration:.5,ease:'easeOut' as const}} };
 
-export const PublicSalesPage: React.FC<Props> = () => {
+export const PublicSalesPage: React.FC<Props> = ({onLogin}) => {
  const [name,setName]=useState(''); const [phone,setPhone]=useState(''); const [email,setEmail]=useState('');
  const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [overview,setOverview]=useState(false);
  const go=(id:string)=>document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'});
  const submit=async(e:React.FormEvent)=>{e.preventDefault();setError('');setBusy(true);try{const r=await fetch('/api/public/demo-requests',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fullName:name.trim(),phone:phone.trim(),email:email.trim().toLowerCase()})});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'Unable to submit your request. Please try again.');window.location.assign('/thank-you');}catch(err:any){setError(err.message||'Unable to submit your request.');setBusy(false);}};
  return <div className="min-h-screen overflow-x-clip bg-white text-[#15221b]">
   <section className="relative overflow-hidden bg-gradient-to-br from-[#06160d] via-[#102d1d] to-[#06140c] text-white"><div className="pointer-events-none absolute -right-32 -top-40 h-[560px] w-[560px] rounded-full bg-[#16834b]/25 blur-3xl"/><div className="pointer-events-none absolute -bottom-48 left-1/4 h-[420px] w-[620px] rounded-full bg-[#a4f53b]/10 blur-3xl"/>
-   <HomepageHeader onNavigateSection={go} onLogin={onLogin} onStartTrial={onStartTrial} isAuthenticated={isAuthenticated} onDashboard={onDashboard}/>
    <div className="relative z-10 mx-auto grid max-w-[1320px] items-center gap-12 px-5 pb-24 pt-12 sm:px-8 lg:grid-cols-[.95fr_1.05fr] lg:pt-16">
     <motion.div initial="hidden" animate="visible" variants={reveal} className="max-w-[650px]"><div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#4b7959] bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#d7efe0]"><Sparkles className="h-4 w-4 text-[#a4f53b]"/> One connected platform for the way business actually works</div>
      <h1 className="mb-6 text-[42px] font-extrabold leading-[1.04] tracking-[-.05em] sm:text-[58px] lg:text-[68px]">Stop managing your business through <span className="text-[#a4f53b]">a dozen disconnected tools.</span></h1>
