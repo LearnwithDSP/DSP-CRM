@@ -422,6 +422,7 @@ function makeTestHarness(overrides: {
   fetchImpl?: typeof fetch;
   rateLimit?: MetaOAuthOptions['rateLimit'];
   checkMutationAllowed?: MetaOAuthOptions['checkMutationAllowed'];
+  getBillingSummary?: MetaOAuthOptions['getBillingSummary'];
 } = {}) {
   const fallbackDb = createFakeServiceDb();
   const serviceDb = overrides.serviceDb !== undefined ? overrides.serviceDb : fallbackDb;
@@ -485,6 +486,7 @@ function makeTestHarness(overrides: {
       getUserPermissionsForOrg,
       recordAuditLog,
       checkMutationAllowed: overrides.checkMutationAllowed ?? (async () => ({ allowed: true, statusCode: 200 })),
+      getBillingSummary: overrides.getBillingSummary ?? (async () => ({ meters: [{ metric: 'ad_accounts', limit: 10 }] } as any)),
       fetchImpl: overrides.fetchImpl,
       rateLimit: overrides.rateLimit ?? { windowMs: 60_000, startMax: 50, callbackMax: 50 },
     },
