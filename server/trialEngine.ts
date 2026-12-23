@@ -482,22 +482,26 @@ export async function buildOrgBillingSummaryLive(
 
   const emergencyPackRes = await supabase
     .from('organization_ai_credit_packs')
-    .select('credits_granted')
+    .select('credits_granted, tokens_granted')
     .eq('organization_id', orgId)
     .eq('period_start', usage.periodStart.slice(0, 10))
     .maybeSingle();
   const meters = computeUsageMetersFromValues(usage, plan, sub, settings);
-  const aiRequestMeter = meters.find((m) => m.metric === 'ai_requests');
-  if (aiRequestMeter && !emergencyPackRes.error && emergencyPackRes.data) {
-    const bonusCredits = Math.max(0, Number(emergencyPackRes.data.credits_granted || 0));
-    aiRequestMeter.bonusLimit = bonusCredits;
-    aiRequestMeter.limit = Number(aiRequestMeter.baseLimit || aiRequestMeter.limit) + bonusCredits;
-    aiRequestMeter.percent = aiRequestMeter.limit > 0
-      ? Math.min(100, Math.round((aiRequestMeter.used / aiRequestMeter.limit) * 100))
-      : aiRequestMeter.used > 0 ? 100 : 0;
-    aiRequestMeter.warningTier = aiRequestMeter.percent >= 100 ? 100
-      : aiRequestMeter.percent >= 80 ? 80
-      : aiRequestMeter.percent >= 50 ? 50 : 0;
+  const applyBonusAllowance = (metric: UsageMetricKey, bonus: number) => {
+    const meter = meters.find((item) => item.metric === metric);
+    if (!meter || !Number.isFinite(bonus) || bonus <= 0) return;
+    meter.bonusLimit = bonus;
+    meter.limit = Number(meter.baseLimit ?? meter.limit) + bonus;
+    meter.percent = meter.limit > 0
+      ? Math.min(100, Math.round((meter.used / meter.limit) * 100))
+      : meter.used > 0 ? 100 : 0;
+    meter.warningTier = meter.percent >= 100 ? 100
+      : meter.percent >= 80 ? 80
+      : meter.percent >= 50 ? 50 : 0;
+  };
+  if (!emergencyPackRes.error && emergencyPackRes.data) {
+    applyBonusAllowance('ai_requests', Number(emergencyPackRes.data.credits_granted || 0));
+    applyBonusAllowance('ai_tokens', Number(emergencyPackRes.data.tokens_granted || 0));
   }
   const activeWarnings = meters.filter((m) => m.warningTier >= 50);
   const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
