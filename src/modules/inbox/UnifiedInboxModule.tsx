@@ -4,6 +4,7 @@ import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel, EmptyState } from '../../components/ui/DataPrimitives';
 import type { AiExecutionLog, InboxMessage } from '../../types/dspSmart';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 
 export const UnifiedInboxModule: React.FC = () => {
   const { workspace, hasPermission, refreshWorkspace, showToast } = useApp();
@@ -107,6 +108,8 @@ export const UnifiedInboxModule: React.FC = () => {
         title="Unified inbox"
         subtitle="Coordinate authorized WhatsApp, email, and social conversations from one workspace."
       />
+
+      <AiOptionalUsageNotice compact className="mb-4" />
 
       {hasPermission('inbox.read') && (
         <div className="flex justify-end mb-3">

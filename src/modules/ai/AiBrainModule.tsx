@@ -4,6 +4,7 @@ import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import type { AiExecutionLog } from '../../types/dspSmart';
 
 export const AiBrainModule: React.FC = () => {
@@ -96,6 +97,7 @@ export const AiBrainModule: React.FC = () => {
         }
       />
 
+      <AiOptionalUsageNotice className="mb-4" />
       <InlineQuotaNotice metric="ai_requests" featureName="DSP AI Brain" />
 
       {/* Hero AI Prompt Card */}

@@ -14,6 +14,7 @@ import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import type { SubscriptionPlan } from '../../types/dspSmart';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 
 export const BillingModule: React.FC = () => {
   const {
@@ -229,6 +230,8 @@ export const BillingModule: React.FC = () => {
           </div>
         }
       />
+
+      <AiOptionalUsageNotice compact />
 
       {/* Current Subscription & Trial Lifecycle Overview */}
       {bs && (

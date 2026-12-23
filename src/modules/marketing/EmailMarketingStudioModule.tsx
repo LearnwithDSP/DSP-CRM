@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {useApp} from '../../contexts/AppContext';
 import {apiRequest} from '../../services/apiClient';
 import {PageHeader,StatCard} from '../../components/ui/DataPrimitives';
+import {AiOptionalUsageNotice} from '../../components/ai/AiOptionalUsageNotice';
 import {EmailCampaignPlanner} from '../crm/EmailCampaignPlanner';
 import {Bold,Italic,Underline,Link as LinkIcon,Image as ImageIcon,List, ListOrdered,AlignLeft,Heading2,Minus} from 'lucide-react';
 
@@ -96,7 +97,8 @@ export const EmailMarketingStudioModule:React.FC=()=>{
  if(!canRead)return <div className="p-6 text-sm text-[#718078]">You do not have permission to view Email Marketing Studio.</div>;
  if(!activeOrgId||activeOrgId==='all')return <div className="p-6"><PageHeader eyebrow="Email strategy" title="Email Marketing Studio" subtitle="Select one workspace to build an email revenue strategy."/>{organizations.map(o=><button key={o.id} onClick={()=>switchOrganization(o.id)} className="mr-2 border rounded-lg px-3 py-2 text-xs">{o.name}</button>)}</div>;
  return <div className="space-y-5">
-  <PageHeader eyebrow="Paddy AI · Email revenue & conversion" title="Email Marketing Studio" subtitle="Diagnose the business challenge, build strategic pillars, plan the calendar, develop persuasive copy and connect approved emails to campaigns."/>
+  <PageHeader eyebrow="Paddy AI · Email revenue & conversion" title="Email Marketing Studio" subtitle="Plan and write email campaigns manually, or use Paddy AI for optional strategy and copy assistance. Review, approve and connect campaigns to delivery."/>
+  <AiOptionalUsageNotice />
   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
    <StatCard label="Strategy plans" value={plans.length} detail="Saved workspace strategies"/>
    <StatCard label="Planned emails" value={topics.length} detail="Topics across your calendars"/>

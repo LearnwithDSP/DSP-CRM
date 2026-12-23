@@ -20,6 +20,7 @@ import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { EmptyState, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { InlineQuotaNotice } from '../../components/billing/ContextualUpgradeBanner';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import {
   AutomationWorkflowBuilder,
   type AutomationCatalogPayload,
@@ -439,6 +440,7 @@ export const AutomationModule: React.FC = () => {
         }
       />
 
+      <AiOptionalUsageNotice compact />
       <InlineQuotaNotice metric="workflows" featureName="automation workflows" />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

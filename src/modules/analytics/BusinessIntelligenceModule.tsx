@@ -27,6 +27,7 @@ import type {
 } from '../../types/dspSmart';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { HelpTip } from '../../components/ui/HelpTip';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import { OkrPlannerTab } from './OkrPlannerTab';
 import { StaffManagementTab } from './StaffManagementTab';
 import { ManagementPerformanceTab } from './ManagementPerformanceTab';
@@ -364,7 +365,7 @@ export const BusinessIntelligenceModule: React.FC = () => {
           activeOrgId === 'all' ? 'Agency overview' : activeOrganization?.name || 'Project'
         }`}
         title="Business intelligence"
-        subtitle="Connect business goals to AI-structured OKRs, weighted staff deliverables, daily reporting, management reviews, and performance appraisals."
+        subtitle="Record business goals, OKRs, staff deliverables and performance manually. Paddy AI is optional for deeper analysis and recommendations."
         actions={
           <>
             <button
@@ -391,6 +392,8 @@ export const BusinessIntelligenceModule: React.FC = () => {
           </>
         }
       />
+
+      <AiOptionalUsageNotice compact className="mb-4" />
 
       {/* Unified BI Execution Tabs */}
       {singleOrgSelected && (

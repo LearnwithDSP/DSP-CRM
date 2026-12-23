@@ -23,6 +23,7 @@ import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { StatusLabel, EmptyState, ModalShell } from '../../components/ui/DataPrimitives';
 import { AuthenticatedAssetImage } from './AuthenticatedAssetImage';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import { CreativeCompositorModal } from './CreativeCompositorModal';
 import type {
   AndromedaReadinessReport,
@@ -627,6 +628,8 @@ export const PaddyCampaignWorkspace: React.FC = () => {
           )}
         </div>
       </div>
+
+      <AiOptionalUsageNotice compact description="Paddy AI can help shape campaign strategy and creative concepts, but it is not required for routine campaign setup. Enter campaign details, upload your own creatives and edit every recommendation yourself. Use AI when the added analysis or drafting is worth the allowance." />
 
       {errMsg && (
         <div className="p-3 rounded-lg bg-[#fff0f0] border border-[#f5c2c2] text-[#b34848] text-xs flex items-center gap-2">
