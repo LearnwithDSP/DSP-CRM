@@ -67,7 +67,7 @@ export const AiCreditStorePanel: React.FC<{ compact?: boolean; refreshKey?: numb
   useEffect(() => { void load(); }, [load, refreshKey]);
 
   const purchase = async (pack: AiCreditPack) => {
-    if (!hasPermission('ai.use')) {
+    if (!hasPermission('ai.use') && !hasPermission('content.write')) {
       setError('Your workspace role does not allow AI credit purchases.');
       return;
     }
