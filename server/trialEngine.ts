@@ -120,6 +120,8 @@ export function computeUsageMetersFromValues(
       percent: pct,
       warningTier,
       unit: item.unit,
+      baseLimit: item.limit,
+      bonusLimit: 0,
     };
   });
 }
@@ -240,7 +242,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .from('organization_usage_counters')
         .select('*')
         .eq('organization_id', orgId)
-        .order('period_start', { ascending: false })
+        .eq('period_start', periodStart)
         .limit(1)
         .maybeSingle(),
       supabase.from('contacts').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
@@ -333,7 +335,7 @@ export async function incrementUsageCounterLive(
     .from('organization_usage_counters')
     .select('*')
     .eq('organization_id', orgId)
-    .order('period_start', { ascending: false })
+    .eq('period_start', periodStart)
     .limit(1)
     .maybeSingle();
 
@@ -464,7 +466,25 @@ export async function buildOrgBillingSummaryLive(
       .eq('id', sub.id);
   }
 
+  const emergencyPackRes = await supabase
+    .from('organization_ai_credit_packs')
+    .select('credits_granted')
+    .eq('organization_id', orgId)
+    .eq('period_start', usage.periodStart.slice(0, 10))
+    .maybeSingle();
   const meters = computeUsageMetersFromValues(usage, plan, sub, settings);
+  const aiRequestMeter = meters.find((m) => m.metric === 'ai_requests');
+  if (aiRequestMeter && !emergencyPackRes.error && emergencyPackRes.data) {
+    const bonusCredits = Math.max(0, Number(emergencyPackRes.data.credits_granted || 0));
+    aiRequestMeter.bonusLimit = bonusCredits;
+    aiRequestMeter.limit = Number(aiRequestMeter.baseLimit || aiRequestMeter.limit) + bonusCredits;
+    aiRequestMeter.percent = aiRequestMeter.limit > 0
+      ? Math.min(100, Math.round((aiRequestMeter.used / aiRequestMeter.limit) * 100))
+      : aiRequestMeter.used > 0 ? 100 : 0;
+    aiRequestMeter.warningTier = aiRequestMeter.percent >= 100 ? 100
+      : aiRequestMeter.percent >= 80 ? 80
+      : aiRequestMeter.percent >= 50 ? 50 : 0;
+  }
   const activeWarnings = meters.filter((m) => m.warningTier >= 50);
   const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
     (max, m) => (m.warningTier > max ? m.warningTier : max),
@@ -585,6 +605,23 @@ export async function checkMutationAllowedAndQuotaLive(
   }
 
   if (metric && summary.subscription) {
+    if (metric === 'ai_requests') {
+      const tokenMeter = summary.meters.find((m) => m.metric === 'ai_tokens');
+      if (tokenMeter && tokenMeter.used >= tokenMeter.limit) {
+        return {
+          allowed: false,
+          statusCode: 402,
+          reason: `Your AI token allowance is exhausted (${tokenMeter.used.toLocaleString()}/${tokenMeter.limit.toLocaleString()}). Request a plan upgrade to continue.`,
+          upgradePrompt: {
+            trigger: 'ai_tokens_limit_reached',
+            currentUsed: tokenMeter.used,
+            limit: tokenMeter.limit,
+            warningTier: 100,
+            lifecycleState: summary.lifecycleState,
+          },
+        };
+      }
+    }
     const targetMeter = summary.meters.find((m) => m.metric === metric);
     if (targetMeter && targetMeter.used + increment > targetMeter.limit) {
       return {
