@@ -217,6 +217,8 @@ function createStaffVisibilityHarness(options?: { failStaffQuery?: boolean }) {
       { id: 'plan-growth', plan_key: 'growth', name: 'Growth', is_active: true, limits: { users: 50 } },
     ],
     organization_usage_counters: [],
+    organization_invitations: [],
+    organization_ai_credit_packs: [],
     audit_logs: [],
   };
 
