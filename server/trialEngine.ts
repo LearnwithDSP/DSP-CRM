@@ -333,6 +333,43 @@ export async function incrementUsageCounterLive(
   const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
+  // Consume purchased credits only for usage above the subscription's included
+  // monthly allowances. A wallet balance rolls forward until it is used.
+  if ((delta.aiRequests || 0) > 0 || (delta.aiTokens || 0) > 0) {
+    const [beforeUsage, billingSummary, orgRes] = await Promise.all([
+      fetchLiveUsageCounter(supabase, orgId),
+      buildOrgBillingSummaryLive(supabase, orgId),
+      supabase.from('organizations').select('organization_type,commercial_model').eq('id', orgId).maybeSingle(),
+    ]);
+    if (orgRes.data?.organization_type !== 'internal' && billingSummary.plan) {
+      const baseRequests = Math.max(0, Number(billingSummary.plan.limits.aiRequests || 0));
+      const baseTokens = Math.max(0, Number(billingSummary.plan.limits.aiTokens || 0));
+      const nextRequests = beforeUsage.aiRequestsUsed + Number(delta.aiRequests || 0);
+      const nextTokens = beforeUsage.aiTokensUsed + Number(delta.aiTokens || 0);
+      const requestOverage = Math.max(0, nextRequests - baseRequests) - Math.max(0, beforeUsage.aiRequestsUsed - baseRequests);
+      const tokenOverage = Math.max(0, nextTokens - baseTokens) - Math.max(0, beforeUsage.aiTokensUsed - baseTokens);
+      if (requestOverage > 0 || tokenOverage > 0) {
+        const { data: consumed, error: consumeError } = await supabase.rpc('consume_ai_credit_overage', {
+          p_organization_id: orgId,
+          p_ai_requests: requestOverage,
+          p_ai_tokens: tokenOverage,
+          p_event_key: `ai-usage:${orgId}:${periodStart}:${randomUUID()}`,
+          p_description: 'AI usage above the included monthly subscription allowance',
+        });
+        if (consumeError || consumed?.ok !== true) {
+          // The pre-flight quota check blocks normal over-consumption. This branch
+          // primarily handles two requests racing for the last purchased credits.
+          console.error('[billing.ai-credits] Unable to settle AI overage credits', {
+            organizationId: orgId,
+            requestOverage,
+            tokenOverage,
+            error: consumeError?.message || consumed?.reason || 'Insufficient purchased AI credits',
+          });
+        }
+      }
+    }
+  }
+
   const { data: existing } = await supabase
     .from('organization_usage_counters')
     .select('*')
@@ -380,7 +417,7 @@ export async function buildOrgBillingSummaryLive(
     return buildOrgBillingSummary(orgId);
   }
 
-  const [orgRes, subRes, plans, settings, usage, eventsRes, invoicesRes] = await Promise.all([
+  const [orgRes, subRes, plans, settings, usage, eventsRes, invoicesRes, walletRes] = await Promise.all([
     supabase.from('organizations').select('id, name, organization_type, commercial_model, status, owner_user_id, billing_email').eq('id', orgId).maybeSingle(),
     supabase
       .from('organization_subscriptions')
@@ -404,6 +441,9 @@ export async function buildOrgBillingSummaryLive(
       .eq('organization_id', orgId)
       .order('issued_at', { ascending: false })
       .limit(10),
+    supabase.from('organization_ai_credit_wallets')
+      .select('ai_requests_remaining,ai_tokens_remaining,total_ai_requests_purchased,total_ai_tokens_purchased')
+      .eq('organization_id', orgId).maybeSingle(),
   ]);
 
   const org = orgRes.data;
@@ -481,7 +521,21 @@ export async function buildOrgBillingSummaryLive(
       .eq('id', sub.id);
   }
 
+  const walletRow = walletRes.data;
+  const aiCreditWallet = {
+    aiRequestsRemaining: Number(walletRow?.ai_requests_remaining || 0),
+    aiTokensRemaining: Number(walletRow?.ai_tokens_remaining || 0),
+    totalAiRequestsPurchased: Number(walletRow?.total_ai_requests_purchased || 0),
+    totalAiTokensPurchased: Number(walletRow?.total_ai_tokens_purchased || 0),
+  };
   const meters = computeUsageMetersFromValues(usage, plan, sub, settings);
+  // Purchased credits extend (but never replace) each package's included AI allowance.
+  for (const meter of meters) {
+    if (meter.metric === 'ai_requests') meter.limit += aiCreditWallet.aiRequestsRemaining;
+    if (meter.metric === 'ai_tokens') meter.limit += aiCreditWallet.aiTokensRemaining;
+    meter.percent = meter.limit > 0 ? Math.min(100, Math.round((meter.used / meter.limit) * 100)) : meter.used > 0 ? 100 : 0;
+    meter.warningTier = meter.percent >= 100 ? 100 : meter.percent >= 80 ? 80 : meter.percent >= 50 ? 50 : 0;
+  }
   const activeWarnings = meters.filter((m) => m.warningTier >= 50);
   const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
     (max, m) => (m.warningTier > max ? m.warningTier : max),
@@ -542,6 +596,7 @@ export async function buildOrgBillingSummaryLive(
     organizationName: org?.name || 'Workspace',
     subscription: sub,
     plan,
+    aiCreditWallet,
     lifecycleState: lifecycle.lifecycleState,
     isReadOnly: lifecycle.isReadOnly,
     dataPreserved: true,
