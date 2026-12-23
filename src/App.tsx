@@ -271,7 +271,7 @@ const DspSmartShell: React.FC = () => {
   if (!user) {
     if (publicView === 'home') {
       return (
-        <PublicHomepage
+        <PublicSalesPage
           onLogin={() => navigatePublic('login', '/login')}
           onStartTrial={() => navigatePublic('register', '/register')}
         />
