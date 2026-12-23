@@ -401,7 +401,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
           const isResend = item.key === 'resend';
           const connection = isResend
             ? emailConfig.platform?.configured
-              ? ({ account_label: 'DSP CRM shared email service' } as Connection)
+              ? ({ account_label: 'DSP CRM shared email service', status: 'connected' } as Connection)
               : undefined
             : connectionFor(item.key);
           const configured = isResend
@@ -410,7 +410,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
             : configuration.whatsapp);
           const providerSlug = item.key === 'meta_social' ? 'social' : item.key === 'tiktok_social' ? 'tiktok' : 'whatsapp';
           const isConnecting = connectingProvider === providerSlug;
-          const isConnected = connection?.status === 'connected';
+          const isConnected = isResend ? Boolean(emailConfig.platform?.configured) : connection?.status === 'connected';
           const needsSetup = connection?.status === 'needs_setup';
           const connectionLabel = isConnected ? 'Connected' : needsSetup ? 'Setup required' : connection ? 'Reconnect required' : 'Not connected';
 
