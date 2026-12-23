@@ -100,7 +100,7 @@ const DspSmartShell: React.FC = () => {
     automation: ['automation.read','automation.write'], students: ['students.read','students.write'],
     finance: ['finance.read','finance.write'], contracts: ['contracts.read','contracts.write'],
     integrations: ['integrations.read','integrations.write'], imports: ['imports.write','crm.write'],
-    team: ['team.manage','staff.manage','approvals.review'], billing: ['billing.read','org.manage'],
+    team: ['team.manage','staff.manage','approvals.review'], billing: ['billing.read','org.manage','ai.use'],
     reports: ['reports.read'], settings: ['org.manage','settings.manage'],
   };
   const sectionAllowed = (section: string) =>
