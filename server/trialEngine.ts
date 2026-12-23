@@ -299,10 +299,10 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
     activeCampaigns,
     activeWorkflows: workflowsCount.count || 0,
     crmContactsCount: contactsCount.count || 0,
-    storageUsedMb: Math.max(
-      Number(row?.storage_used_mb || 0),
-      (storageAssetsRes.data || []).reduce((sum: number, asset: any) => sum + Number(asset.file_size_bytes || 0), 0) / (1024 * 1024)
-    ),
+    storageUsedMb: (storageAssetsRes.data || []).reduce(
+      (sum: number, asset: any) => sum + Number(asset.file_size_bytes || 0),
+      0
+    ) / (1024 * 1024),
     updatedAt: row?.updated_at || now.toISOString(),
   };
 }
