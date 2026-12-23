@@ -690,6 +690,31 @@ async function assertOrgAccess(
         const { data: planRow } = await db.from('subscription_plans').select('entitled_modules').eq('id', subRow.plan_id).maybeSingle();
         entitledModules = Array.isArray(planRow?.entitled_modules) ? planRow.entitled_modules.map(String) : null;
       }
+      if (!entitledModules && !subRow) {
+        const { data: addon } = await db.from('additional_workspace_subscriptions')
+          .select('billing_organization_id')
+          .eq('workspace_organization_id', orgId)
+          .eq('status', 'active')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (addon?.billing_organization_id) {
+          const { data: parentSub } = await db.from('organization_subscriptions')
+            .select('plan_id,plan_snapshot')
+            .eq('organization_id', addon.billing_organization_id)
+            .in('status', ['active','trial','past_due'])
+            .order('updated_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (Array.isArray(parentSub?.plan_snapshot?.entitled_modules)) {
+            entitledModules = parentSub.plan_snapshot.entitled_modules.map(String);
+          } else if (parentSub?.plan_id) {
+            const { data: parentPlan } = await db.from('subscription_plans')
+              .select('entitled_modules').eq('id', parentSub.plan_id).maybeSingle();
+            entitledModules = Array.isArray(parentPlan?.entitled_modules) ? parentPlan.entitled_modules.map(String) : null;
+          }
+        }
+      }
       if (!entitledModules) {
         const settingsModules = orgRow?.settings?.entitledModules;
         entitledModules = Array.isArray(settingsModules) ? settingsModules.map(String) : [];
