@@ -873,7 +873,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         }
         contact = insertedContact;
         createdContact = true;
-        await incrementUsageCounterLive(db, org.id, { crmContacts: 1 });
+        try {
+          await incrementUsageCounterLive(db, org.id, { crmContacts: 1 });
+        } catch (usageError: any) {
+          console.warn('[public-demo-request] CRM usage counter update skipped:', usageError?.message || usageError);
+        }
       } else {
         const patch: Record<string, any> = {};
         if (!contact.phone && phone) patch.phone = phone;
@@ -931,7 +935,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (opportunityError || !opportunity) {
         if (createdContact) {
           await db.from('contacts').delete().eq('id', contact.id).eq('organization_id', org.id);
-          await incrementUsageCounterLive(db, org.id, { crmContacts: -1 });
+          try {
+            await incrementUsageCounterLive(db, org.id, { crmContacts: -1 });
+          } catch (usageError: any) {
+            console.warn('[public-demo-request] CRM usage rollback skipped:', usageError?.message || usageError);
+          }
         }
         console.error('[public-demo-request] CRM opportunity save failed:', opportunityError?.message || 'no opportunity returned');
         return res.status(503).json({ error: 'We could not save your request right now. Please try again shortly.' });
