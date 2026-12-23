@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    // Production browser bundles must not publish source maps.
+    build: { sourcemap: false },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
