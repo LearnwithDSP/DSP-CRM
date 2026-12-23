@@ -38,6 +38,8 @@ export interface AiOrchestrationInput {
   agentKey: string;
   prompt: string;
   conversationId?: string | null;
+  /** Maximum total prompt + completion tokens available for this workspace operation. */
+  maxTokens?: number;
   apiKey?: string;
   fetchImpl?: typeof fetch;
 }
@@ -524,6 +526,21 @@ Keep recommendedActions empty unless the user explicitly asks for strategy. Retu
 
   for (let round = 0; round < 3; round++) {
     const isFinalRound = round === 2;
+    const tokenBudget = Math.max(0, Math.floor(Number(input.maxTokens ?? 12000)));
+    const promptTokenEstimate = Math.ceil(JSON.stringify(messages).length / 3.5);
+    const remainingTokenBudget = tokenBudget - totalTokens;
+    // Hold a safety margin for tokenizer differences and reserve a useful completion.
+    const availableCompletionTokens = Math.min(
+      2048,
+      Math.floor(remainingTokenBudget - promptTokenEstimate * 1.2)
+    );
+    if (availableCompletionTokens < 128) {
+      const budgetErr: any = new Error('This AI task would exceed the workspace token allowance. Buy an additional AI credit pack or wait for the monthly allowance to renew.');
+      budgetErr.status = 402;
+      budgetErr.code = 'AI_TOKEN_LIMIT_REACHED';
+      throw budgetErr;
+    }
+
     const callRes = await callOpenAiChatWithFallback({
       apiKey: openaiKey,
       modelCandidates: activeModelCandidates,
@@ -531,6 +548,7 @@ Keep recommendedActions empty unless the user explicitly asks for strategy. Retu
       tools: !isFinalRound ? tools : undefined,
       toolChoice: !isFinalRound ? 'auto' : undefined,
       responseFormat: isFinalRound ? { type: 'json_object' } : undefined,
+      maxCompletionTokens: availableCompletionTokens,
       temperature: 0.2,
       timeoutMs: 45_000,
       fetchImpl: input.fetchImpl,
