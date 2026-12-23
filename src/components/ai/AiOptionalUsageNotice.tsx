@@ -22,7 +22,7 @@ export const AiOptionalUsageNotice: React.FC<AiOptionalUsageNoticeProps> = ({
   showTopUp = true,
 }) => {
   const { activeOrgId, hasPermission, setCurrentSection } = useApp();
-  const canTopUp = showTopUp && Boolean(activeOrgId && activeOrgId !== 'all' && hasPermission('ai.use'));
+  const canTopUp = showTopUp && Boolean(activeOrgId && activeOrgId !== 'all' && (hasPermission('ai.use') || hasPermission('content.write')));
   return (
   <aside
     aria-label="Guidance about optional AI usage"
