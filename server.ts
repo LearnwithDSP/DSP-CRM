@@ -673,6 +673,10 @@ async function assertOrgAccess(
       }
     }
 
+    const grantedRequiredPermissions = permissions.includes('*')
+      ? requiredList
+      : requiredList.filter((permission) => permissions.includes(permission));
+
     const { data: organization } = await db.from('organizations')
       .select('organization_type,commercial_model,status')
       .eq('id', orgId).maybeSingle();
@@ -680,7 +684,7 @@ async function assertOrgAccess(
 
     if (!isInternalWorkspace) {
       const billingSummary = await buildOrgBillingSummaryLive(db, orgId);
-      const requiredModules = modulesForPermissions(requiredList);
+      const requiredModules = modulesForPermissions(grantedRequiredPermissions);
       if (
         billingSummary.plan &&
         requiredModules.length > 0 &&
@@ -2308,7 +2312,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
       if (!orgId || orgId === 'all' || !isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'ads.write'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, 'programmatic.write'))) return;
 
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'campaigns', 1);
       if (!gate.allowed) {
