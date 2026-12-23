@@ -11,7 +11,7 @@ import type {
 } from '../src/types/dspSmart.ts';
 import { incrementUsageCounterLive, checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import { recordAuditLogDb } from './supabaseRepo.ts';
-import { deleteR2Object, getR2Object, isR2Configured, putR2Object, R2_STORAGE_BUCKET } from './r2Storage.ts';
+import { deleteR2Object, getR2Object, isR2Configured, putR2Object, R2_STORAGE_BUCKET, R2StorageError } from './r2Storage.ts';
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PADDY_ASSET_BUCKET = 'paddy-brand-assets';
@@ -670,23 +670,71 @@ export async function storeBrandAssetDb(
   const safeName = sanitizeFileName(input.fileName || input.title || 'asset', validated.extension);
   const storagePath = `${input.organizationId}/${input.assetRole}/${assetId}_${safeName}`;
 
-  // New writes go to private Cloudflare R2. Supabase Storage remains read-compatible
-  // for historical assets, but is not used as a silent fallback for new uploads.
-  if (!isR2Configured()) {
-    const err: any = new Error('Cloudflare R2 media storage is not configured; media upload is temporarily unavailable. Your post draft is safe.');
-    err.status = 503;
-    err.code = 'R2_NOT_CONFIGURED';
-    err.errorCategory = 'storage';
-    err.stage = 'r2_upload';
-    err.retryable = true;
-    throw err;
+  // Prefer private Cloudflare R2. When R2 explicitly denies this write (403 /
+  // AccessDenied) or is not configured, use the existing private Supabase bucket
+  // as a recovery path so Content Studio uploads and AI creatives remain usable.
+  // Other R2 failures are surfaced instead of silently masking network/signing issues.
+  let storageBucket = R2_STORAGE_BUCKET;
+  let storageSaved = false;
+  if (isR2Configured()) {
+    try {
+      await putR2Object(storagePath, validated.buffer, validated.mimeType);
+      storageSaved = true;
+      console.info('[brand-assets.store] Media stored in Cloudflare R2', JSON.stringify({
+        storageProvider: 'cloudflare-r2',
+        mimeType: validated.mimeType,
+        sizeBytes: validated.buffer.length,
+      }));
+    } catch (r2Error: any) {
+      const accessDenied = r2Error instanceof R2StorageError &&
+        (r2Error.providerCode === 'AccessDenied' || r2Error.httpStatusCode === 403 || r2Error.status === 403);
+      if (!accessDenied) throw r2Error;
+      console.warn('[brand-assets.store] R2 denied an upload; retrying via private Supabase Storage.', JSON.stringify({
+        providerCode: r2Error.providerCode || null,
+        httpStatusCode: r2Error.httpStatusCode || r2Error.status || null,
+      }));
+      storageBucket = PADDY_ASSET_BUCKET;
+    }
+  } else {
+    storageBucket = PADDY_ASSET_BUCKET;
   }
-  await putR2Object(storagePath, validated.buffer, validated.mimeType);
-  console.info('[brand-assets.store] R2 upload succeeded', JSON.stringify({
-    storageProvider: 'cloudflare-r2',
-    mimeType: validated.mimeType,
-    sizeBytes: validated.buffer.length,
-  }));
+
+  if (!storageSaved) {
+    const storageApi = (db as any).storage;
+    if (!storageApi || typeof storageApi.from !== 'function') {
+      const err: any = new Error('Cloudflare R2 is unavailable and private Supabase Storage cannot be reached. Your post draft is safe.');
+      err.status = 503;
+      err.code = 'MEDIA_STORAGE_UNAVAILABLE';
+      err.errorCategory = 'storage';
+      err.stage = 'media_storage_fallback';
+      err.retryable = true;
+      throw err;
+    }
+    const { error: storageError } = await storageApi.from(PADDY_ASSET_BUCKET).upload(
+      storagePath,
+      validated.buffer,
+      { contentType: validated.mimeType, upsert: false, cacheControl: '3600' }
+    );
+    if (storageError) {
+      console.error('[brand-assets.store] Private Supabase Storage fallback failed', JSON.stringify({
+        errorName: String(storageError.name || 'StorageError').slice(0, 80),
+        errorStatus: Number(storageError.statusCode || storageError.status || 0) || null,
+        errorMessage: String(storageError.message || 'Storage upload failed').slice(0, 240),
+      }));
+      const err: any = new Error('Media upload could not be completed by the primary or recovery storage provider. Please retry or contact support.');
+      err.status = 503;
+      err.code = 'MEDIA_STORAGE_UNAVAILABLE';
+      err.errorCategory = 'storage';
+      err.stage = 'media_storage_fallback';
+      err.retryable = true;
+      throw err;
+    }
+    console.info('[brand-assets.store] Media stored in private Supabase Storage fallback', JSON.stringify({
+      storageProvider: 'supabase-private-storage',
+      mimeType: validated.mimeType,
+      sizeBytes: validated.buffer.length,
+    }));
+  }
 
   const insertPayload = {
     id: assetId,
@@ -706,7 +754,7 @@ export async function storeBrandAssetDb(
     width: validated.width,
     height: validated.height,
     aspect_ratio: validated.aspectRatio,
-    storage_bucket: R2_STORAGE_BUCKET,
+    storage_bucket: storageBucket,
     storage_path: storagePath,
     binary_data_base64: null,
     generation_prompt: input.generationPrompt || null,
@@ -730,8 +778,12 @@ export async function storeBrandAssetDb(
     )
     .single();
   if (error || !data) {
-    // Best-effort rollback in R2 so failed DB inserts never leave orphaned objects.
-    await deleteR2Object(storagePath).catch(() => {});
+    // Best-effort cleanup in whichever private storage provider accepted the upload.
+    if (storageBucket === R2_STORAGE_BUCKET) {
+      await deleteR2Object(storagePath).catch(() => {});
+    } else {
+      await (db as any).storage?.from(storageBucket).remove([storagePath]).catch(() => {});
+    }
     console.error('[brand-assets.store] Supabase asset-record insert failed', JSON.stringify({
       operation: 'insert_brand_creative_assets',
       errorCode: String(error?.code || '').slice(0, 80) || null,
