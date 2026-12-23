@@ -51,6 +51,30 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const orgId = text(req.headers['x-organization-id']);
       if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+
+      // TikTok Social must share the same package-wide social account ceiling
+      // as Meta Social. Re-authorizing an existing connected provider does not
+      // consume another slot.
+      const quotaMetric = provider === 'tiktok_social' ? 'social_accounts'
+        : provider === 'tiktok_ads' ? 'ad_accounts'
+        : null;
+      if (quotaMetric) {
+        const { data: existingConnection } = await serviceDb.from('integration_connections')
+          .select('id,status')
+          .eq('organization_id', orgId)
+          .eq('provider_key', provider)
+          .eq('status', 'connected')
+          .maybeSingle();
+        if (!existingConnection) {
+          const quota = await checkMutationAllowedAndQuotaLive(serviceDb, orgId, quotaMetric, 1);
+          if (!quota.allowed) return res.status(quota.statusCode).json({
+            error: quota.reason,
+            upgradeRequired: true,
+            upgradePrompt: quota.upgradePrompt,
+          });
+        }
+      }
+
       const config = credentials(provider);
       if (!config.clientId || !config.clientSecret) {
         return res.status(503).json({ error: `${PROVIDERS[provider].label} OAuth credentials are not configured on the server yet.` });
