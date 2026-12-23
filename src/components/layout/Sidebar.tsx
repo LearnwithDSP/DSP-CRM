@@ -290,7 +290,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
             <strong className="text-[16px] tracking-[0.5px] text-white block leading-tight">
               DSP SMART
             </strong>
-            <small className="block text-[#9eb5a5] text-[13px] tracking-[1.5px] mt-[1px] uppercase">
+            <small className="block text-[#9eb5a5] text-[11px] tracking-[1.5px] mt-[1px] uppercase">
               Growth Operating System
             </small>
           </div>
@@ -298,7 +298,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
 
         {/* Workspace Switcher */}
         <div className="my-[16px] mx-[3px] p-[11px] bg-[#1b3627] border border-[#31513c] rounded-[12px]">
-          <label className="block text-[13px] text-[#9fb6a5] uppercase tracking-[1px] mb-[7px] font-bold">
+          <label className="block text-[11px] text-[#9fb6a5] uppercase tracking-[1px] mb-[7px] font-bold">
             Active workspace
           </label>
           <select
@@ -327,7 +327,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
             if (visibleItems.length === 0) return null;
             return (
               <div key={grp.title} className="my-2">
-                <div className="px-[11px] py-[6px] text-[#829d8b] text-[13px] uppercase tracking-[1.3px] font-bold">
+                <div className="px-[11px] py-[6px] text-[#829d8b] text-[11px] uppercase tracking-[1.3px] font-bold">
                   {grp.title}
                 </div>
                 <div className="space-y-0.5">
@@ -353,7 +353,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                         {item.status && <span className="ml-auto shrink-0 rounded-full border border-[#d3b76b]/30 bg-[#8b6a25]/20 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#f2d58b]">{item.status}</span>}
                         {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
                         {item.badge !== undefined && (
-                          <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[13px] font-extrabold tabular-nums">
+                          <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[11px] font-extrabold tabular-nums">
                             {item.badge}
                           </span>
                         )}
@@ -367,8 +367,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         </nav>
 
         {/* Bottom User Profile & Sign Out */}
-        <div className="mt-4 border-t border-[#294033] pt-3 px-2 text-[#9fb5a5] text-[13px]">
-          <div className="text-[13px] text-[#829d8b] mb-2">DSP SMART v3.0 · Production Build</div>
+        <div className="mt-4 border-t border-[#294033] pt-3 px-2 text-[#9fb5a5] text-[12px]">
+          <div className="text-[11px] text-[#829d8b] mb-2">DSP SMART v3.0 · Production Build</div>
           <div className="flex items-center justify-between gap-2 text-white">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-[#d8f0e1] text-[#17633a] flex items-center justify-center font-extrabold text-xs shrink-0">
@@ -376,7 +376,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
               </div>
               <div className="min-w-0">
                 <strong className="text-[13px] block truncate">{user?.fullName}</strong>
-                <div className="text-[13px] text-[#9fb5a5] truncate">
+                <div className="text-[11px] text-[#9fb5a5] truncate">
                   {user?.isPlatformSuperAdmin ? 'Super administrator' : 'Workspace member'}
                 </div>
               </div>
