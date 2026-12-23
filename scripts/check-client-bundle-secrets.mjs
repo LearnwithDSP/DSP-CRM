@@ -17,7 +17,7 @@ async function listFiles(directory) {
 function isSensitiveEnvironmentName(name) {
   if (/^VITE_/i.test(name)) return false;
   if (/(^|_)(ANON|PUBLISHABLE|PUBLIC|CLIENT_ID|URL)(_|$)/i.test(name)) return false;
-  return /(SECRET|TOKEN|API_KEY|SERVICE_ROLE|PRIVATE_KEY|PASSWORD|ENCRYPTION_KEY|WEBHOOK_KEY)/i.test(name);
+  return /(SECRET|TOKEN|API_KEY|SERVICE_ROLE|ACCESS_KEY|PRIVATE_KEY|PASSWORD|ENCRYPTION_KEY|WEBHOOK_KEY)/i.test(name);
 }
 
 const environmentSecrets = Object.entries(process.env)
