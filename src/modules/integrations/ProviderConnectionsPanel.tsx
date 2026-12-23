@@ -441,7 +441,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
               {isConnected && (
                 <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-800">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{connection.account_label || 'Provider connected'}</span>
+                  <span className="truncate">{connection?.account_label || 'Provider connected'}</span>
                 </div>
               )}
               {needsSetup && (
