@@ -613,6 +613,33 @@ export async function buildOrgBillingSummaryLive(
   };
 }
 
+export async function resolveAvailableAiCompletionTokensLive(
+  supabase: SupabaseClient,
+  orgId: string,
+  systemInstruction: string,
+  prompt: string,
+  maximumCompletionTokens = 4096
+): Promise<number> {
+  const summary = await buildOrgBillingSummaryLive(supabase, orgId);
+  const meter = summary.meters.find((item) => item.metric === 'ai_tokens');
+  if (!meter) {
+    const err: any = new Error('The workspace AI token allowance could not be verified.');
+    err.status = 503;
+    throw err;
+  }
+  const remaining = Math.max(0, meter.limit - meter.used);
+  const promptEstimate = Math.ceil((systemInstruction.length + prompt.length) / 3.3 * 1.25);
+  const available = Math.min(maximumCompletionTokens, Math.floor(remaining - promptEstimate));
+  if (available < 128) {
+    const err: any = new Error('This AI task would exceed the remaining workspace token allowance. Buy an additional AI credit pack or wait for the next monthly allowance.');
+    err.status = 402;
+    err.code = 'AI_TOKEN_LIMIT_REACHED';
+    err.upgradeRequired = true;
+    throw err;
+  }
+  return available;
+}
+
 export async function checkMutationAllowedAndQuotaLive(
   supabase: SupabaseClient | null,
   orgId: string,
