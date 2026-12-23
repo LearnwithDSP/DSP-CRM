@@ -96,7 +96,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   };
 
   return (
-    <header className="h-[70px] bg-white border-b border-[#e6ece8] flex items-center justify-between px-4 md:px-[30px] sticky top-0 z-20 gap-4">
+    <header className="h-[72px] bg-white border-b border-[#e6ece8] flex items-center justify-between px-4 md:px-[30px] sticky top-0 z-20 gap-4">
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={onToggleMobileMenu}
@@ -147,7 +147,7 @@ export const Topbar: React.FC<TopbarProps> = ({
               value={globalSearch}
               onChange={(e) => onGlobalSearchChange(e.target.value)}
               placeholder="Search clients, leads, campaigns…"
-              className="w-[220px] border border-[#e6ece8] rounded-[9px] py-[8px] pl-8 pr-3 text-[12px] bg-[#fafcfb] outline-none focus:border-[#16834b]"
+              className="w-[250px] border border-[#e6ece8] rounded-[9px] py-[10px] pl-8 pr-3 text-[12px] bg-[#fafcfb] outline-none focus:border-[#16834b]"
             />
           </div>
         )}
