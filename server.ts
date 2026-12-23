@@ -909,6 +909,27 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
       if (recentLead) return res.status(201).json({ success: true, duplicate: true });
 
+      // The legacy DSP Academy CRM opportunities table predates user_profiles.
+      // Its assigned_to foreign key still references public.profiles(id), whereas
+      // contacts and tasks_and_approvals use public.user_profiles(id). Resolve the
+      // matching legacy profile by auth user ID and keep the human-readable name if
+      // no legacy profile exists; never send a user_profiles ID to this FK.
+      let legacyAssigneeId: string | null = null;
+      let legacyAssigneeName = ownerName;
+      if (ownerId) {
+        const { data: legacyAssignee, error: legacyAssigneeError } = await db
+          .from('profiles')
+          .select('id, full_name')
+          .eq('user_id', ownerId)
+          .maybeSingle();
+        if (legacyAssigneeError) {
+          console.warn('[public-demo-request] legacy CRM assignee lookup skipped:', legacyAssigneeError.message);
+        } else if (legacyAssignee) {
+          legacyAssigneeId = legacyAssignee.id;
+          legacyAssigneeName = legacyAssignee.full_name || ownerName;
+        }
+      }
+
       const nextFollowUp = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
       const note = 'Demo requested through /sale-pitch. Contact the prospect to arrange a DSP SMART walkthrough.';
       const { data: opportunity, error: opportunityError } = await db
@@ -921,7 +942,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           lead_source: 'DSP SMART Sales Page',
           qualification_status: 'pending',
           lead_score: 72,
-          assigned_to: ownerId,
+          assigned_to: legacyAssigneeId,
+          assigned_name: legacyAssigneeName,
           stage_name: 'New Lead',
           next_follow_up: nextFollowUp,
           next_action: 'Call to arrange the requested DSP SMART demo',
