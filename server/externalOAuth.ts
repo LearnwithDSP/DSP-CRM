@@ -96,6 +96,8 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const orgId = text(req.headers['x-organization-id']);
       if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      if (!lifecycleGate.allowed) return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
       const quotaError = await getExternalProviderQuotaError(serviceDb, orgId, provider);
       if (quotaError) return res.status(quotaError.status).json({
         error: quotaError.message,
@@ -167,6 +169,8 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const redirectUri = callbackUri(provider);
       if (session.redirect_uri !== redirectUri) return oauthError(res, 'The registered callback URL does not match this authorization.');
 
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, session.organization_id);
+      if (!lifecycleGate.allowed) return oauthError(res, lifecycleGate.reason || 'This workspace must renew its subscription before connecting providers.', lifecycleGate.statusCode);
       const quotaError = await getExternalProviderQuotaError(serviceDb, session.organization_id, provider);
       if (quotaError) return oauthError(res, quotaError.message, quotaError.status);
 
