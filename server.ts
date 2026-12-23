@@ -750,7 +750,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   app.use(express.json({ limit: '35mb' }));
 
-  // Public demo enquiries: intentionally isolated from tenant CRM data.
+  // Public demo enquiries are captured directly as CRM contacts and opportunities
+  // in the DSP Academy-owned internal agency workspace (never in a customer tenant).
   const publicDemoRequestLimiter = createRateLimit({
     windowMs: 15 * 60 * 1000,
     max: 8,
@@ -758,32 +759,258 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
   app.post('/api/public/demo-requests', publicDemoRequestLimiter, async (req, res) => {
     try {
-      const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim().replace(/\\s+/g, ' ') : '';
+      const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim().replace(/\s+/g, ' ') : '';
       const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
       if (fullName.length < 2 || fullName.length > 120) {
         return res.status(400).json({ error: 'Enter your full name.' });
       }
-      if (phone.length < 7 || phone.length > 32 || !/^[+0-9()\\s.-]+$/.test(phone)) {
+      if (phone.length < 7 || phone.length > 32 || !/^[+0-9()\s.-]+$/.test(phone)) {
         return res.status(400).json({ error: 'Enter a valid phone number.' });
       }
-      if (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ error: 'Enter a valid email address.' });
       }
+
       const db = createVaultServiceRoleClient();
-      if (!db) return res.status(503).json({ error: 'Demo requests are temporarily unavailable. Please contact our sales team.' });
-      const { error } = await db.from('public_demo_requests').insert({
-        full_name: fullName,
-        phone,
-        email,
-        source: 'website',
-        status: 'new',
-      });
-      if (error) {
-        console.error('[public-demo-request] save failed:', error.message);
+      if (!db) {
+        return res.status(503).json({ error: 'Demo requests are temporarily unavailable. Please contact our sales team.' });
+      }
+
+      const { data: org, error: orgError } = await db
+        .from('organizations')
+        .select('id, name, owner_user_id')
+        .eq('slug', 'dsp-crm-agency')
+        .eq('organization_type', 'internal')
+        .maybeSingle();
+      if (orgError || !org) {
+        console.error('[public-demo-request] internal CRM workspace unavailable:', orgError?.message || 'not found');
+        return res.status(503).json({ error: 'Our sales CRM is temporarily unavailable. Please contact our sales team directly.' });
+      }
+
+      let ownerId = org.owner_user_id as string | null;
+      let ownerName = 'DSP SMART Sales Team';
+      if (ownerId) {
+        const { data: owner } = await db.from('user_profiles')
+          .select('id, full_name')
+          .eq('id', ownerId)
+          .maybeSingle();
+        ownerName = owner?.full_name || ownerName;
+      } else {
+        const { data: owner } = await db.from('user_profiles')
+          .select('id, full_name')
+          .eq('is_platform_super_admin', true)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        ownerId = owner?.id || null;
+        ownerName = owner?.full_name || ownerName;
+      }
+      if (!ownerId) {
+        console.error('[public-demo-request] internal CRM workspace has no assigned platform owner.');
+        return res.status(503).json({ error: 'Our sales CRM is not fully configured yet. Please contact our sales team directly.' });
+      }
+
+      const nameParts = fullName.split(/\s+/);
+      const firstName = nameParts.shift() || fullName;
+      const lastName = nameParts.join(' ');
+      let contact: any = null;
+
+      const { data: emailMatch, error: emailLookupError } = await db
+        .from('contacts')
+        .select('id, first_name, last_name, email, phone')
+        .eq('organization_id', org.id)
+        .ilike('email', email)
+        .limit(1)
+        .maybeSingle();
+      if (emailLookupError) {
+        console.error('[public-demo-request] contact email lookup failed:', emailLookupError.message);
         return res.status(503).json({ error: 'We could not save your request right now. Please try again shortly.' });
       }
-      return res.status(201).json({ success: true });
+      contact = emailMatch;
+
+      if (!contact && phone) {
+        const { data: phoneMatch, error: phoneLookupError } = await db
+          .from('contacts')
+          .select('id, first_name, last_name, email, phone')
+          .eq('organization_id', org.id)
+          .eq('phone', phone)
+          .limit(1)
+          .maybeSingle();
+        if (phoneLookupError) {
+          console.error('[public-demo-request] contact phone lookup failed:', phoneLookupError.message);
+          return res.status(503).json({ error: 'We could not save your request right now. Please try again shortly.' });
+        }
+        contact = phoneMatch;
+      }
+
+      let createdContact = false;
+      if (!contact) {
+        const { data: insertedContact, error: contactError } = await db
+          .from('contacts')
+          .insert({
+            organization_id: org.id,
+            first_name: firstName,
+            last_name: lastName,
+            email,
+            phone,
+            company: null,
+            position: 'DSP SMART Demo Request',
+            country: 'Nigeria',
+            lead_source: 'DSP SMART Sales Page',
+            assigned_owner_id: ownerId,
+            consent_status: 'pending',
+            notes: 'Requested a DSP SMART product demo through /sale-pitch.',
+            source_system: 'dsp_smart_public_site',
+            source_table: 'demo_request',
+            source_record_id: crypto.randomUUID(),
+          })
+          .select('id, first_name, last_name, email, phone')
+          .single();
+        if (contactError || !insertedContact) {
+          console.error('[public-demo-request] CRM contact save failed:', contactError?.message || 'no contact returned');
+          return res.status(503).json({ error: 'We could not save your request right now. Please try again shortly.' });
+        }
+        contact = insertedContact;
+        createdContact = true;
+        try {
+          await incrementUsageCounterLive(db, org.id, { crmContacts: 1 });
+        } catch (usageError: any) {
+          console.warn('[public-demo-request] CRM usage counter update skipped:', usageError?.message || usageError);
+        }
+      } else {
+        const patch: Record<string, any> = {};
+        if (!contact.phone && phone) patch.phone = phone;
+        if (!contact.first_name && firstName) patch.first_name = firstName;
+        if (!contact.last_name && lastName) patch.last_name = lastName;
+        if (Object.keys(patch).length) {
+          const { error: contactUpdateError } = await db.from('contacts')
+            .update({ ...patch, updated_at: new Date().toISOString() })
+            .eq('id', contact.id)
+            .eq('organization_id', org.id);
+          if (contactUpdateError) console.warn('[public-demo-request] existing contact enrichment skipped:', contactUpdateError.message);
+        }
+      }
+
+      const recentCutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+      const { data: recentLead, error: recentLeadError } = await db
+        .from('opportunities')
+        .select('id')
+        .eq('organization_id', org.id)
+        .eq('contact_id', contact.id)
+        .eq('title', 'DSP SMART Demo Request')
+        .gte('created_at', recentCutoff)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (recentLeadError) {
+        console.error('[public-demo-request] duplicate check failed:', recentLeadError.message);
+        return res.status(503).json({ error: 'We could not save your request right now. Please try again shortly.' });
+      }
+      if (recentLead) return res.status(201).json({ success: true, duplicate: true });
+
+      const nextFollowUp = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const note = 'Demo requested through /sale-pitch. Contact the prospect to arrange a DSP SMART walkthrough.';
+      const { data: opportunity, error: opportunityError } = await db
+        .from('opportunities')
+        .insert({
+          organization_id: org.id,
+          contact_id: contact.id,
+          title: 'DSP SMART Demo Request',
+          interested_product: 'DSP SMART',
+          lead_source: 'DSP SMART Sales Page',
+          qualification_status: 'pending',
+          lead_score: 72,
+          assigned_to: ownerId,
+          stage_name: 'New Lead',
+          next_follow_up: nextFollowUp,
+          next_action: 'Call to arrange the requested DSP SMART demo',
+          estimated_value_minor: 0,
+          currency: 'NGN',
+          notes: note,
+        })
+        .select('id, contact_id, title, stage_name, created_at')
+        .single();
+
+      if (opportunityError || !opportunity) {
+        if (createdContact) {
+          await db.from('contacts').delete().eq('id', contact.id).eq('organization_id', org.id);
+          try {
+            await incrementUsageCounterLive(db, org.id, { crmContacts: -1 });
+          } catch (usageError: any) {
+            console.warn('[public-demo-request] CRM usage rollback skipped:', usageError?.message || usageError);
+          }
+        }
+        console.error('[public-demo-request] CRM opportunity save failed:', opportunityError?.message || 'no opportunity returned');
+        return res.status(503).json({ error: 'We could not save your request right now. Please try again shortly.' });
+      }
+
+      const { error: activityError } = await db.from('crm_activities').insert({
+        organization_id: org.id,
+        contact_id: contact.id,
+        opportunity_id: opportunity.id,
+        actor_id: ownerId,
+        activity_type: 'note',
+        title: 'Website demo request received',
+        details: fullName + ' submitted the DSP SMART demo form at /sale-pitch.',
+      });
+      if (activityError) console.warn('[public-demo-request] CRM activity log skipped:', activityError.message);
+
+      const { error: taskError } = await db.from('tasks_and_approvals').insert({
+        organization_id: org.id,
+        item_kind: 'task',
+        category: 'sales',
+        title: 'Contact demo lead: ' + fullName,
+        description: 'Call ' + phone + ' or email ' + email + ' to arrange the requested DSP SMART demo.',
+        assigned_to: ownerId,
+        related_entity_type: 'opportunities',
+        related_entity_id: opportunity.id,
+        due_at: nextFollowUp,
+        priority: 'high',
+        status: 'pending',
+      });
+      if (taskError) console.warn('[public-demo-request] sales follow-up task skipped:', taskError.message);
+
+      const eventPayload = {
+        contactId: contact.id,
+        opportunityId: opportunity.id,
+        firstName,
+        lastName,
+        contactName: fullName,
+        email,
+        phone,
+        company: '',
+        leadSource: 'DSP SMART Sales Page',
+        interestedProduct: 'DSP SMART',
+        title: opportunity.title,
+        stageName: opportunity.stage_name,
+        estimatedValueNaira: 0,
+        nextAction: 'Call to arrange the requested DSP SMART demo',
+        assignedTo: ownerId,
+      };
+      void Promise.all([
+        emitWorkflowEvent({
+          db,
+          orgId: org.id,
+          eventType: 'lead.created',
+          entityType: 'opportunities',
+          entityId: opportunity.id,
+          payload: eventPayload,
+        }),
+        emitWorkflowEvent({
+          db,
+          orgId: org.id,
+          eventType: 'opportunity.created',
+          entityType: 'opportunities',
+          entityId: opportunity.id,
+          payload: eventPayload,
+        }),
+      ]).catch((workflowError: any) => {
+        console.warn('[public-demo-request] lead automations skipped:', workflowError?.message || workflowError);
+      });
+
+      console.info('[public-demo-request] CRM lead created for ' + ownerName + '.');
+      return res.status(201).json({ success: true, contactId: contact.id, opportunityId: opportunity.id });
     } catch (error: any) {
       console.error('[public-demo-request] unexpected failure:', error?.message || error);
       return res.status(500).json({ error: 'We could not submit your request. Please try again.' });
@@ -4080,6 +4307,65 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         requestId,
         totalDurationMs,
       });
+    }
+  });
+
+  app.get('/api/platform-admin/sales-leads', requireAuth, requirePlatformAdmin, async (_req: AuthedRequest, res) => {
+    try {
+      const db = createVaultServiceRoleClient();
+      if (!db) return res.status(503).json({ error: 'Supabase service connection is unavailable.' });
+
+      const { data: org, error: orgError } = await db
+        .from('organizations')
+        .select('id, name')
+        .eq('slug', 'dsp-crm-agency')
+        .eq('organization_type', 'internal')
+        .maybeSingle();
+      if (orgError) return res.status(503).json({ error: orgError.message });
+      if (!org) return res.json({ organizationName: 'DSP CRM', total: 0, leads: [] });
+
+      const { data: opportunities, error: opportunitiesError } = await db
+        .from('opportunities')
+        .select('id, contact_id, title, lead_source, stage_name, qualification_status, next_follow_up, next_action, created_at, estimated_value_minor, currency')
+        .eq('organization_id', org.id)
+        .order('created_at', { ascending: false })
+        .limit(150);
+      if (opportunitiesError) return res.status(400).json({ error: opportunitiesError.message });
+
+      const contactIds = Array.from(new Set((opportunities || []).map((row: any) => row.contact_id).filter(Boolean)));
+      const { data: contacts, error: contactsError } = contactIds.length
+        ? await db.from('contacts')
+            .select('id, first_name, last_name, email, phone, company')
+            .eq('organization_id', org.id)
+            .in('id', contactIds)
+        : { data: [], error: null };
+      if (contactsError) return res.status(400).json({ error: contactsError.message });
+
+      const contactsById = new Map((contacts || []).map((row: any) => [row.id, row]));
+      const leads = (opportunities || []).map((row: any) => {
+        const contact: any = contactsById.get(row.contact_id);
+        return {
+          id: row.id,
+          contactId: row.contact_id,
+          name: [contact?.first_name, contact?.last_name].filter(Boolean).join(' ') || 'Unnamed lead',
+          email: contact?.email || '',
+          phone: contact?.phone || '',
+          company: contact?.company || '',
+          title: row.title,
+          source: row.lead_source || '',
+          stage: row.stage_name || 'New Lead',
+          qualificationStatus: row.qualification_status || 'pending',
+          nextFollowUp: row.next_follow_up,
+          nextAction: row.next_action || '',
+          createdAt: row.created_at,
+          estimatedValueMinor: Number(row.estimated_value_minor || 0),
+          currency: row.currency || 'NGN',
+        };
+      });
+      return res.json({ organizationName: org.name, total: leads.length, leads });
+    } catch (error: any) {
+      console.error('[platform-admin/sales-leads] load failed:', error?.message || error);
+      return res.status(500).json({ error: 'Unable to load the internal CRM sales leads.' });
     }
   });
 

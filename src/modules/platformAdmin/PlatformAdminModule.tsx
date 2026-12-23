@@ -24,12 +24,14 @@ import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/
 import { PlatformAdminBillingTab } from './PlatformAdminBillingTab';
 import { PlatformAdminWorkspacePricingTab } from './PlatformAdminWorkspacePricingTab';
 import { KnowledgeBaseAdminTab } from './KnowledgeBaseAdminTab';
+import { PlatformAdminSalesLeadsTab } from './PlatformAdminSalesLeadsTab';
 import type { AdminTabKey, PlatformAdminBootstrap } from './platformAdminTypes';
 import type { PlatformTeamRole } from '../../types/dspSmart';
 
 const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: 'Platform Overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
   { key: 'organizations', label: 'Organisations', icon: <Building2 className="w-3.5 h-3.5" /> },
+  { key: 'sales_leads', label: 'Sales Leads', icon: <UserCog className="w-3.5 h-3.5" /> },
   { key: 'subscriptions', label: 'Subscriptions', icon: <CreditCard className="w-3.5 h-3.5" /> },
   { key: 'billing_revenue', label: 'Billing & Revenue', icon: <Receipt className="w-3.5 h-3.5" /> },
   { key: 'workspace_pricing', label: 'Workspace Pricing', icon: <Layers3 className="w-3.5 h-3.5" /> },
@@ -290,7 +292,7 @@ export const PlatformAdminModule: React.FC = () => {
         {ADMIN_TABS.map((tab) => {
           const isCurrent = activeTab === tab.key;
           const adminOnlyTab =
-            tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions' || tab.key === 'workspace_pricing' || tab.key === 'knowledge_base';
+            tab.key === 'sales_leads' || tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions' || tab.key === 'workspace_pricing' || tab.key === 'knowledge_base';
           if (adminOnlyTab && !data.isPlatformAdmin) return null;
           return (
             <button
@@ -554,6 +556,10 @@ export const PlatformAdminModule: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {activeTab === 'sales_leads' && data.isPlatformAdmin && (
+        <PlatformAdminSalesLeadsTab />
       )}
 
       {/* 5. SUBSCRIPTIONS */}

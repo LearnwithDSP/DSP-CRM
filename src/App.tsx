@@ -6,6 +6,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
+import { PublicHomepage } from './modules/marketing/PublicHomepage';
 import { PublicSalesPage } from './modules/marketing/PublicSalesPage';
 import { SalesThankYouPage } from './modules/marketing/SalesThankYouPage';
 import { HelpCenter } from './modules/marketing/HelpCenter';
@@ -48,7 +49,7 @@ import {
 import { ModalShell } from './components/ui/DataPrimitives';
 import type { NavSectionKey } from './types/dspSmart';
 
-type PublicView = 'home' | 'login' | 'register' | 'admin_login' | 'thank_you' | 'help' | 'privacy' | 'terms';
+type PublicView = 'home' | 'sales_pitch' | 'login' | 'register' | 'admin_login' | 'thank_you' | 'help' | 'privacy' | 'terms';
 
 function resolveInitialPublicView(): PublicView {
   if (typeof window === 'undefined') return 'home';
@@ -56,6 +57,7 @@ function resolveInitialPublicView(): PublicView {
   if (path.startsWith('/help')) return 'help';
   if (path.startsWith('/privacy-policy')) return 'privacy';
   if (path.startsWith('/terms-of-service')) return 'terms';
+  if (path === '/sale-pitch' || path.startsWith('/sale-pitch/')) return 'sales_pitch';
   if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'admin_login';
   if (path.startsWith('/thank-you')) return 'thank_you';
   if (path.startsWith('/register') || path.startsWith('/signup')) return 'register';
@@ -211,6 +213,23 @@ const DspSmartShell: React.FC = () => {
     setPublicView(view);
   };
 
+  const goToDashboard = () => {
+    if (!user) return;
+    const target = user.isPlatformSuperAdmin || isPlatformAdmin
+      ? '/admin-dashboard'
+      : (workspace?.permissions.includes('*') || workspace?.permissions.some((p) => ['reports.read', 'org.manage', 'dashboard.read'].includes(p)))
+        ? 'dashboard' : 'staff_portal';
+    if (target === 'dashboard' || target === 'staff_portal') {
+      setCurrentSection(target);
+      const slug = (user.email || '').split('@')[0] || 'workspace';
+      const path = target === 'staff_portal' ? '/staff-portal' : `/${slug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
+      window.history.pushState({}, '', path);
+    } else {
+      setCurrentSection('platform_admin');
+      window.history.pushState({}, '', '/admin-dashboard');
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#031009] flex items-center justify-center">
@@ -228,6 +247,16 @@ const DspSmartShell: React.FC = () => {
     return <StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />;
   }
 
+  if (publicView === 'sales_pitch') {
+    return (
+      <PublicSalesPage
+        onLogin={() => user ? setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard') : navigatePublic('login', '/login')}
+        onStartTrial={() => user ? setCurrentSection('dashboard') : navigatePublic('register', '/register')}
+        isAuthenticated={Boolean(user)}
+        onDashboard={user ? goToDashboard : undefined}
+      />
+    );
+  }
   if (publicView === 'thank_you') return <SalesThankYouPage />;
   if (publicView === 'help') return <HelpCenter />;
   if (publicView === 'privacy') return <LegalPage kind="privacy" onBack={() => navigatePublic('home', '/')} />;
@@ -245,25 +274,11 @@ const DspSmartShell: React.FC = () => {
 
   if (user && typeof window !== 'undefined' && window.location.pathname === '/' && !new URLSearchParams(window.location.search).has('module')) {
     return (
-      <PublicSalesPage
+      <PublicHomepage
         onLogin={() => setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard')}
         onStartTrial={() => setCurrentSection('dashboard')}
         isAuthenticated
-        onDashboard={() => {
-          const target = user.isPlatformSuperAdmin || isPlatformAdmin
-            ? '/admin-dashboard'
-            : (workspace?.permissions.includes('*') || workspace?.permissions.some((p) => ['reports.read','org.manage','dashboard.read'].includes(p)))
-              ? 'dashboard' : 'staff_portal';
-          if (target === 'dashboard' || target === 'staff_portal') {
-            setCurrentSection(target);
-            const slug = (user.email || '').split('@')[0] || 'workspace';
-            const path = target === 'staff_portal' ? '/staff-portal' : `/${slug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,48) || 'workspace'}-dashboard`;
-            window.history.pushState({}, '', path);
-          } else {
-            setCurrentSection('platform_admin');
-            window.history.pushState({}, '', '/admin-dashboard');
-          }
-        }}
+        onDashboard={goToDashboard}
       />
     );
   }
@@ -271,7 +286,7 @@ const DspSmartShell: React.FC = () => {
   if (!user) {
     if (publicView === 'home') {
       return (
-        <PublicSalesPage
+        <PublicHomepage
           onLogin={() => navigatePublic('login', '/login')}
           onStartTrial={() => navigatePublic('register', '/register')}
         />

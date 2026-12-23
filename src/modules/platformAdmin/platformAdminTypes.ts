@@ -20,6 +20,7 @@ import type {
 export type AdminTabKey =
   | 'overview'
   | 'organizations'
+  | 'sales_leads'
   | 'subscriptions'
   | 'billing_revenue'
   | 'workspace_pricing'
