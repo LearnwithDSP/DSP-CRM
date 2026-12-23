@@ -73,7 +73,7 @@ export const PlatformAdminSalesLeadsTab: React.FC = () => {
             disabled={loading}
             className="px-3.5 py-2 rounded-lg bg-white border border-[#e6ece8] hover:bg-[#f5f8f6] text-[#33453a] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw className={\`w-3.5 h-3.5 \${loading ? 'animate-spin' : ''}\`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh leads
           </button>
         }
@@ -126,8 +126,8 @@ export const PlatformAdminSalesLeadsTab: React.FC = () => {
                       <span className="mt-1 block text-[11px] text-[#718078]">{lead.title}</span>
                     </td>
                     <td className="px-4 py-3">
-                      {lead.phone && <a href={\`tel:\${lead.phone}\`} className="mb-1 inline-flex items-center gap-1.5 text-[#16834b] hover:underline"><Phone className="h-3 w-3" />{lead.phone}</a>}
-                      {lead.email && <a href={\`mailto:\${lead.email}\`} className="flex items-center gap-1.5 text-[#52635a] hover:text-[#16834b]"><Mail className="h-3 w-3" />{lead.email}</a>}
+                      {lead.phone && <a href={`tel:${lead.phone}`} className="mb-1 inline-flex items-center gap-1.5 text-[#16834b] hover:underline"><Phone className="h-3 w-3" />{lead.phone}</a>}
+                      {lead.email && <a href={`mailto:${lead.email}`} className="flex items-center gap-1.5 text-[#52635a] hover:text-[#16834b]"><Mail className="h-3 w-3" />{lead.email}</a>}
                     </td>
                     <td className="px-4 py-3 text-[#52635a]">{lead.source || 'Website'}</td>
                     <td className="px-4 py-3"><StatusLabel label={lead.stage} tone={lead.stage === 'Won' ? 'success' : lead.stage === 'Lost' ? 'danger' : 'neutral'} /></td>
