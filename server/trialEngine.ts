@@ -45,6 +45,13 @@ export function isPlatformAdminUser(userId: string, isFlaggedSuperAdmin?: boolea
   }).isPlatformAdmin;
 }
 
+export function getAiCreditMeterLimit(includedLimit: number, used: number, walletRemaining: number): number {
+  const included = Math.max(0, Number(includedLimit) || 0);
+  const consumed = Math.max(0, Number(used) || 0);
+  const remaining = Math.max(0, Number(walletRemaining) || 0);
+  return Math.max(included, consumed) + remaining;
+}
+
 export function isDspInternalTeamMember(userId: string, isFlaggedSuperAdmin?: boolean): boolean {
   const member = dbStore.platformTeamMembers.find((m) => m.userId === userId);
   return resolvePlatformAdminAuthorization({
@@ -529,10 +536,16 @@ export async function buildOrgBillingSummaryLive(
     totalAiTokensPurchased: Number(walletRow?.total_ai_tokens_purchased || 0),
   };
   const meters = computeUsageMetersFromValues(usage, plan, sub, settings);
-  // Purchased credits extend (but never replace) each package's included AI allowance.
+  // Keep the meter's remaining amount equal to unused included allowance plus
+  // the live wallet balance. Once included usage is exhausted, do not subtract
+  // paid overage a second time from the already-debited wallet balance.
   for (const meter of meters) {
-    if (meter.metric === 'ai_requests') meter.limit += aiCreditWallet.aiRequestsRemaining;
-    if (meter.metric === 'ai_tokens') meter.limit += aiCreditWallet.aiTokensRemaining;
+    if (meter.metric === 'ai_requests') {
+      meter.limit = Math.max(meter.limit, meter.used) + aiCreditWallet.aiRequestsRemaining;
+    }
+    if (meter.metric === 'ai_tokens') {
+      meter.limit = Math.max(meter.limit, meter.used) + aiCreditWallet.aiTokensRemaining;
+    }
     meter.percent = meter.limit > 0 ? Math.min(100, Math.round((meter.used / meter.limit) * 100)) : meter.used > 0 ? 100 : 0;
     meter.warningTier = meter.percent >= 100 ? 100 : meter.percent >= 80 ? 80 : meter.percent >= 50 ? 50 : 0;
   }
