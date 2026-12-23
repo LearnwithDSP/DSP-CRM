@@ -236,7 +236,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
   const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
-  const [counterRes, contactsCount, seatsCount, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount, socialAccountsCount, goalsCount, storageAssetsRes] =
+  const [counterRes, contactsCount, seatsCount, pendingInvitesRes, staffProfilesRes, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount, socialAccountsCount, goalsCount, storageAssetsRes] =
     await Promise.all([
       supabase
         .from('organization_usage_counters')
@@ -251,6 +251,13 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .select('*', { count: 'exact', head: true })
         .eq('organization_id', orgId)
         .eq('membership_status', 'active'),
+      supabase.from('organization_invitations')
+        .select('email, expires_at')
+        .eq('organization_id', orgId)
+        .eq('status', 'pending'),
+      supabase.from('staff_profiles')
+        .select('id, employment_status')
+        .eq('organization_id', orgId),
       supabase
         .from('workflows')
         .select('*', { count: 'exact', head: true })
@@ -293,7 +300,14 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
     periodEnd: row?.period_end || periodEnd,
     aiRequestsUsed: Number(row?.ai_requests_used || 0),
     aiTokensUsed: Number(row?.ai_tokens_used || 0),
-    activeSeats: Math.max(seatsCount.count || 0, Number(row?.active_seats || 0)),
+    activeSeats: Math.max(
+      (seatsCount.count || 0) + (pendingInvitesRes.data || []).filter((invite: any) =>
+        !invite.expires_at || Date.parse(invite.expires_at) > now.getTime()
+      ).length,
+      (staffProfilesRes.data || []).filter((staff: any) =>
+        !['deactivated', 'suspended'].includes(String(staff.employment_status || '').toLowerCase())
+      ).length
+    ),
     connectedAdAccounts: adAccountsCount.count || 0,
     connectedSocialAccounts: (socialAccountsCount.data || []).reduce((sum: number, row: any) => sum + Math.max(1, Number(row.account_count || 1)), 0),
     activeGoals: goalsCount.count || 0,
