@@ -258,6 +258,10 @@ export const BillingModule: React.FC = () => {
 
       <AiOptionalUsageNotice compact />
       <AiCreditStorePanel compact refreshKey={aiCreditRefreshKey} />
+      <div className="rounded-2xl border border-[#e4ebe6] bg-white px-4 py-3.5 shadow-[0_8px_26px_rgba(20,48,31,0.04)]">
+        <div className="text-sm font-extrabold text-[#17251d]">One complete toolkit. Capacity grows with your package.</div>
+        <p className="mt-1 mb-0 text-xs leading-5 text-[#65746b]">Every paid package includes the same core DSP SMART modules. Your plan strictly controls the workspace capacity—team seats, contacts, AI allowance, connected accounts, campaigns, workflows, goals and storage. Users can continue their work manually when they choose not to use AI.</p>
+      </div>
 
       {/* Current Subscription & Trial Lifecycle Overview */}
       {bs && (
