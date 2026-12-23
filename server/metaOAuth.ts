@@ -10,7 +10,7 @@ import {
 import { isValidSupabaseKey, normalizeEnvValue } from './dataStore.ts';
 import { mapMetaGraphOAuthError } from './metaOAuthConfig.ts';
 import { resolvePlatformAdminAuthorization } from './platformAdminAuth.ts';
-import { buildOrgBillingSummaryLive } from './trialEngine.ts';
+import { buildOrgBillingSummaryLive, checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import {
   canUserAccessOrganizationDb,
   getUserPermissionsForOrgDb,
@@ -361,6 +361,10 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: orgError });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      if (!lifecycleGate.allowed) {
+        return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
+      }
 
       const config = resolveMetaOAuthConfig({ requireSecret: true });
 
@@ -662,6 +666,10 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: orgError });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      if (!lifecycleGate.allowed) {
+        return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
+      }
 
       const config = resolveMetaOAuthConfig({ requireSecret: true });
 
@@ -781,6 +789,10 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      if (!lifecycleGate.allowed) {
+        return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
+      }
 
       const config = resolveMetaOAuthConfig({ requireSecret: true });
 
