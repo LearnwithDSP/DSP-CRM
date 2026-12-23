@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { evaluateLifecyclePure } from '../server/trialEngine.ts';
 
 const settings = { defaultGracePeriodDays: 2, trialEndingSoonThresholdDays: 3 } as any;
-const org = { organizationType: 'client', status: 'active' } as any;
+const org = { organizationType: 'client', commercialModel: 'self_service', status: 'active' } as any;
 const periodEnd = Date.parse('2026-12-20T12:00:00.000Z');
 
 function pastDue(currentPeriodEnd = '2026-12-20T12:00:00.000Z') {
@@ -62,4 +62,24 @@ test('past-due subscription does not start grace before the paid period ends', (
   const result = evaluateLifecyclePure(org, pastDue(), settings, periodEnd - 60_000, 2);
   assert.equal(result.lifecycleState, 'past_due');
   assert.equal(result.isReadOnly, false);
+});
+
+test('self-service workspace without a subscription is read-only', () => {
+  const result = evaluateLifecyclePure(org, null, settings, Date.parse('2026-12-23T12:00:00.000Z'));
+  assert.equal(result.lifecycleState, 'no_subscription');
+  assert.equal(result.isReadOnly, true);
+});
+
+test('internal workspace without a SaaS subscription remains active', () => {
+  const result = evaluateLifecyclePure({ organizationType: 'internal', commercialModel: 'internal', status: 'active' } as any, null, settings);
+  assert.equal(result.lifecycleState, 'active');
+  assert.equal(result.isReadOnly, false);
+});
+
+test('hybrid and agency-managed workspaces remain active without a primary SaaS plan', () => {
+  for (const commercialModel of ['hybrid', 'agency_managed']) {
+    const result = evaluateLifecyclePure({ organizationType: 'client', commercialModel, status: 'active' } as any, null, settings);
+    assert.equal(result.lifecycleState, 'active');
+    assert.equal(result.isReadOnly, false);
+  }
 });
