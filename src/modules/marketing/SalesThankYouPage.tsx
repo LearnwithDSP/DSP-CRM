@@ -12,7 +12,7 @@ export const SalesThankYouPage: React.FC = () => (
       <div className="absolute -bottom-48 right-0 h-[560px] w-[560px] rounded-full bg-[#a4f53b]/10 blur-3xl" />
     </div>
     <div className="relative mx-auto max-w-[1120px] px-5 py-10 sm:px-8 lg:py-16">
-      <a href="/" className="inline-flex items-center gap-2 text-sm font-black tracking-tight"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#a4f53b] text-[#07150d]">D</span> DSP SMART</a>
+      <a href="/sale-pitch" className="inline-flex items-center gap-2 text-sm font-black tracking-tight"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#a4f53b] text-[#07150d]">D</span> DSP SMART</a>
       <motion.section initial={{ opacity: 0, y: 22 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .55 }} className="mx-auto mt-14 max-w-3xl text-center">
         <span className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-[#a4f53b] text-[#07150d] shadow-xl shadow-[#a4f53b]/10"><CheckCircle2 className="h-8 w-8" /></span>
         <p className="mt-7 text-xs font-extrabold uppercase tracking-[.2em] text-[#a4f53b]">Request received</p>
@@ -45,7 +45,7 @@ export const SalesThankYouPage: React.FC = () => (
           <p className="mt-5 flex items-start gap-2 text-xs leading-5 text-[#36513a]"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /> Your details are used to respond to your demo request and assist with onboarding.</p>
         </motion.section>
       </div>
-      <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-7 text-xs text-[#8da596] sm:flex-row"><span>© {new Date().getFullYear()} DSP SMART. All rights reserved.</span><a href="/" className="inline-flex items-center gap-2 font-bold text-white hover:text-[#a4f53b]">Back to DSP SMART <ArrowRight className="h-3.5 w-3.5" /></a></div>
+      <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-7 text-xs text-[#8da596] sm:flex-row"><span>© {new Date().getFullYear()} DSP SMART. All rights reserved.</span><a href="/sale-pitch" className="inline-flex items-center gap-2 font-bold text-white hover:text-[#a4f53b]">Back to DSP SMART <ArrowRight className="h-3.5 w-3.5" /></a></div>
     </div>
   </main>
 );
