@@ -3032,6 +3032,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
       if (toInsert.length > 0) {
+        const quotaGate = await checkMutationAllowedAndQuotaLive(db, destinationOrgId, 'crm_contacts', toInsert.length);
+        if (!quotaGate.allowed) {
+          return res.status(quotaGate.statusCode).json({
+            error: quotaGate.reason,
+            upgradeRequired: true,
+            upgradePrompt: quotaGate.upgradePrompt,
+          });
+        }
         const { error: insErr } = await db.from('contacts').insert(toInsert);
         if (insErr) return res.status(400).json({ error: insErr.message });
         inserted = toInsert.length;
@@ -3179,6 +3187,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       let inserted = 0;
       if (toInsert.length > 0) {
+        const quotaGate = await checkMutationAllowedAndQuotaLive(db, destinationOrgId, 'crm_contacts', toInsert.length);
+        if (!quotaGate.allowed) {
+          return res.status(quotaGate.statusCode).json({
+            error: quotaGate.reason,
+            upgradeRequired: true,
+            upgradePrompt: quotaGate.upgradePrompt,
+          });
+        }
         const { error: insErr } = await db.from('contacts').insert(toInsert);
         if (insErr) return res.status(400).json({ error: insErr.message });
         inserted = toInsert.length;
@@ -3734,6 +3750,138 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
       const summary = await buildOrgBillingSummaryLive(db || null, targetOrgId);
       res.json(summary);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/billing/ai-credits/status', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
+
+      const summary = await buildOrgBillingSummaryLive(db, orgId);
+      const meter = summary.meters.find((item) => item.metric === 'ai_requests');
+      const baseLimit = Math.max(0, Number(meter?.baseLimit ?? meter?.limit ?? 0));
+      const used = Math.max(0, Number(meter?.used || 0));
+      const periodStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1))
+        .toISOString().slice(0, 10);
+      const { data: pack, error: packError } = await db
+        .from('organization_ai_credit_packs')
+        .select('credits_granted, created_at')
+        .eq('organization_id', orgId)
+        .eq('period_start', periodStart)
+        .maybeSingle();
+      if (packError) return res.status(503).json({ error: 'Emergency AI credit status is not available yet. Apply the latest billing migration.' });
+
+      const creditsGranted = Math.max(0, Number(pack?.credits_granted || 0));
+      const totalLimit = baseLimit + creditsGranted;
+      const threshold = Math.max(1, Math.ceil(baseLimit * 0.8));
+      const canClaim = Boolean(
+        summary.subscription &&
+        !summary.isReadOnly &&
+        baseLimit > 0 &&
+        used >= threshold &&
+        !pack
+      );
+
+      return res.setHeader('Cache-Control', 'no-store').json({
+        used,
+        baseLimit,
+        creditsGranted,
+        totalLimit,
+        remaining: Math.max(0, totalLimit - used),
+        threshold,
+        packClaimed: Boolean(pack),
+        packClaimedAt: pack?.created_at || null,
+        canClaim,
+        periodStart,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/ai-credits/emergency', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Database connection required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
+
+      const summary = await buildOrgBillingSummaryLive(db, orgId);
+      if (!summary.subscription || summary.isReadOnly) {
+        return res.status(402).json({ error: 'An active subscription or trial is required to claim emergency AI credits.' });
+      }
+
+      const meter = summary.meters.find((item) => item.metric === 'ai_requests');
+      const baseLimit = Math.max(0, Number(meter?.baseLimit ?? meter?.limit ?? 0));
+      const used = Math.max(0, Number(meter?.used || 0));
+      const threshold = Math.max(1, Math.ceil(baseLimit * 0.8));
+      if (!baseLimit || used < threshold) {
+        return res.status(409).json({ error: 'Emergency AI credits become available when the workspace reaches 80% of its included monthly AI request allowance.' });
+      }
+
+      const adminDb = createVaultServiceRoleClient();
+      if (!adminDb) return res.status(503).json({ error: 'Emergency AI credit grants require the server service-role connection.' });
+
+      const periodStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1))
+        .toISOString().slice(0, 10);
+      const { data: settingsRow } = await adminDb
+        .from('platform_settings')
+        .select('urgent_ai_credit_pack_size')
+        .limit(1)
+        .maybeSingle();
+      const packSize = Math.min(50, Math.max(1, Number(settingsRow?.urgent_ai_credit_pack_size || 10)));
+
+      const { data: existingPack, error: existingError } = await adminDb
+        .from('organization_ai_credit_packs')
+        .select('id')
+        .eq('organization_id', orgId)
+        .eq('period_start', periodStart)
+        .maybeSingle();
+      if (existingError) return res.status(503).json({ error: 'Emergency AI credit status is not available. Apply the latest billing migration.' });
+      if (existingPack) return res.status(409).json({ error: 'This workspace has already claimed its emergency AI credit pack for the current month.' });
+
+      const reason = String(req.body?.reason || 'Urgent AI work').trim().slice(0, 200) || 'Urgent AI work';
+      const { data: createdPack, error: insertError } = await adminDb
+        .from('organization_ai_credit_packs')
+        .insert({
+          organization_id: orgId,
+          period_start: periodStart,
+          credits_granted: packSize,
+          requested_by: req.user!.id,
+          request_reason: reason,
+        })
+        .select('id, credits_granted')
+        .single();
+      if (insertError || !createdPack) {
+        if (insertError?.code === '23505') {
+          return res.status(409).json({ error: 'An emergency AI credit pack has already been claimed for this workspace this month.' });
+        }
+        return res.status(503).json({ error: insertError?.message || 'Unable to grant emergency AI credits.' });
+      }
+
+      await recordAuditLogDb(adminDb, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'EMERGENCY_AI_CREDITS_CLAIMED',
+        entityType: 'organization_ai_credit_packs',
+        entityId: createdPack.id,
+        details: `Claimed ${createdPack.credits_granted} emergency AI request credits for ${periodStart}.`,
+      });
+
+      const updatedSummary = await buildOrgBillingSummaryLive(db, orgId);
+      return res.status(201).json({
+        success: true,
+        creditsGranted: Number(createdPack.credits_granted),
+        billingSummary: updatedSummary,
+      });
     } catch (err) {
       next(err);
     }
