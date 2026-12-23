@@ -12,6 +12,7 @@ export const USER_MARKETER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 export const USER_APPROVER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 export const USER_VIEWER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 export const USER_OTHER_ORG = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+export const USER_CONTENT_MANAGER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 
 export const VISION_AD_ACCOUNT_ID = '100200300400';
 export const SECRET_VAULT_TOKEN = 'EAAB_PADDY_TEST_TOKEN_SECRET';
@@ -160,6 +161,15 @@ export function createInMemoryPaddyDb() {
         fullName: 'Other Org Admin',
         email: 'admin@other.test',
         orgs: { [ORG_OTHER]: ['*'] },
+      },
+    ],
+    [
+      USER_CONTENT_MANAGER,
+      {
+        id: USER_CONTENT_MANAGER,
+        fullName: 'Vision Content Manager',
+        email: 'content@vision.test',
+        orgs: { [ORG_VISION]: ['content.read', 'content.write'] },
       },
     ],
   ]);
