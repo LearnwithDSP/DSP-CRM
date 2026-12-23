@@ -13,7 +13,7 @@ import {
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
-import type { SubscriptionPlan } from '../../types/dspSmart';
+import type { AiCreditPack, AiCreditWallet, SubscriptionPlan } from '../../types/dspSmart';
 import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 
 export const BillingModule: React.FC = () => {
@@ -39,6 +39,10 @@ export const BillingModule: React.FC = () => {
   const [additionalSubscriptions, setAdditionalSubscriptions] = useState<Array<any>>([]);
   const [loadingAdditionalSubscriptions, setLoadingAdditionalSubscriptions] = useState(false);
   const [cancellingSubscriptionId, setCancellingSubscriptionId] = useState<string | null>(null);
+  const [aiCreditPacks, setAiCreditPacks] = useState<AiCreditPack[]>([]);
+  const [aiCreditWallet, setAiCreditWallet] = useState<AiCreditWallet | null>(null);
+  const [loadingAiCredits, setLoadingAiCredits] = useState(false);
+  const [buyingAiCreditPack, setBuyingAiCreditPack] = useState<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('workspace_payment') !== 'paystack') return;
@@ -76,13 +80,15 @@ export const BillingModule: React.FC = () => {
     let active = true;
     (async () => {
       try {
-        await apiRequest('/api/billing/paystack/verify', {
+        const verification = await apiRequest<{ finalized?: { purchaseType?: string } }>('/api/billing/paystack/verify', {
           method: 'POST',
           body: JSON.stringify({ reference }),
         });
         if (!active) return;
         await refreshWorkspace();
-        showToast('Payment verified. Your workspace subscription is now active.');
+        showToast(verification.finalized?.purchaseType === 'ai_credit_topup'
+          ? 'AI credits added to this workspace. Your additional balance is ready to use.'
+          : 'Payment verified. Your workspace subscription is now active.');
       } catch (err: any) {
         if (active) showToast(err?.message || 'We could not verify the Paystack payment yet. Your payment will be checked again by the secure webhook.');
       } finally {
@@ -104,6 +110,32 @@ export const BillingModule: React.FC = () => {
     activeOrgId === 'all'
       ? organizations.find((o) => o.organizationType === 'client')?.id || organizations[0]?.id || 'org-dsp'
       : activeOrgId;
+
+  useEffect(() => {
+    if (!targetOrgId || targetOrgId === 'all' || targetOrgId === 'org-dsp') {
+      setAiCreditPacks([]);
+      setAiCreditWallet(null);
+      return;
+    }
+    let live = true;
+    setLoadingAiCredits(true);
+    apiRequest<{ packs: AiCreditPack[]; wallet: AiCreditWallet }>('/api/billing/ai-credits', {
+      headers: { 'X-Organization-Id': targetOrgId },
+    })
+      .then((result) => {
+        if (!live) return;
+        setAiCreditPacks(result.packs || []);
+        setAiCreditWallet(result.wallet || {
+          aiRequestsRemaining: 0, aiTokensRemaining: 0,
+          totalAiRequestsPurchased: 0, totalAiTokensPurchased: 0,
+        });
+      })
+      .catch((err: any) => {
+        if (live) showToast(err?.message || 'Unable to load AI credit balance.');
+      })
+      .finally(() => { if (live) setLoadingAiCredits(false); });
+    return () => { live = false; };
+  }, [targetOrgId, currentSection]);
 
   useEffect(() => {
     if (!targetOrgId || targetOrgId === 'all') { setAdditionalSubscriptions([]); return; }
@@ -176,6 +208,26 @@ export const BillingModule: React.FC = () => {
     } catch (err: any) {
       showToast(err?.message || 'Unable to start additional workspace checkout.');
       setCreatingAdditionalWorkspace(false);
+    }
+  };
+
+  const handleBuyAiCredits = async (pack: AiCreditPack) => {
+    if (!targetOrgId || targetOrgId === 'all') return;
+    setBuyingAiCreditPack(pack.id);
+    try {
+      const checkout = await apiRequest<{ authorizationUrl: string }>('/api/billing/ai-credits/initialize', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': targetOrgId },
+        body: JSON.stringify({ organizationId: targetOrgId, packId: pack.id }),
+      });
+      if (!checkout.authorizationUrl?.startsWith('https://')) {
+        throw new Error('Paystack did not return a valid AI credit checkout URL.');
+      }
+      showToast('Opening secure Paystack checkout for additional AI credits…');
+      window.location.assign(checkout.authorizationUrl);
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to start AI credit checkout.');
+      setBuyingAiCreditPack(null);
     }
   };
 
@@ -341,6 +393,59 @@ export const BillingModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Prepaid AI Credits */}
+      <section className="rounded-2xl border border-[#dcebe1] bg-white p-5 shadow-[0_8px_28px_rgba(21,42,29,0.045)] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#16834b]">Optional AI capacity</div>
+            <h2 className="mt-1 text-lg font-extrabold text-[#15221b]">Need more AI right now?</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-[#69776e]">
+              Buy additional prepaid AI credits for this workspace without changing its subscription package. Purchased credits remain available until used.
+            </p>
+          </div>
+          <StatusLabel label="Pay-as-needed top-up" tone="success" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-xl border border-[#e6ece8] bg-[#f8fbf9] p-4">
+            <div className="text-xs font-semibold text-[#718078]">Extra AI requests remaining</div>
+            <div className="mt-1 text-2xl font-extrabold font-mono-num text-[#15221b]">{(aiCreditWallet?.aiRequestsRemaining ?? bs?.aiCreditWallet?.aiRequestsRemaining ?? 0).toLocaleString()}</div>
+          </div>
+          <div className="rounded-xl border border-[#e6ece8] bg-[#f8fbf9] p-4">
+            <div className="text-xs font-semibold text-[#718078]">Extra AI tokens remaining</div>
+            <div className="mt-1 text-2xl font-extrabold font-mono-num text-[#15221b]">{(aiCreditWallet?.aiTokensRemaining ?? bs?.aiCreditWallet?.aiTokensRemaining ?? 0).toLocaleString()}</div>
+          </div>
+        </div>
+        {loadingAiCredits ? (
+          <div className="rounded-xl border border-dashed border-[#dfe8e2] p-5 text-sm text-[#718078]">Loading available AI credit packs…</div>
+        ) : aiCreditPacks.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#dfe8e2] p-5 text-sm text-[#718078]">AI credit packs are not available for this workspace right now.</div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            {aiCreditPacks.map((pack) => (
+              <article key={pack.id} className="rounded-xl border border-[#e6ece8] bg-white p-4 flex flex-col justify-between gap-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#b7d8c3] hover:shadow-[0_12px_28px_rgba(23,49,34,0.08)]">
+                <div>
+                  <div className="text-sm font-bold text-[#15221b]">{pack.name}</div>
+                  <p className="mt-1 min-h-[38px] text-xs leading-5 text-[#718078]">{pack.description}</p>
+                  <div className="mt-3 text-xl font-extrabold font-mono-num text-[#16834b]">{formatMoneyMinor(pack.priceMinor, pack.currency)}</div>
+                  <div className="mt-3 space-y-1 text-xs text-[#52635a]">
+                    <div className="flex justify-between gap-2"><span>Additional requests</span><strong className="font-mono-num">{pack.aiRequests.toLocaleString()}</strong></div>
+                    <div className="flex justify-between gap-2"><span>Additional tokens</span><strong className="font-mono-num">{pack.aiTokens.toLocaleString()}</strong></div>
+                  </div>
+                </div>
+                <button type="button" onClick={() => void handleBuyAiCredits(pack)}
+                  disabled={buyingAiCreditPack !== null || !bs?.plan || bs.isReadOnly}
+                  className="w-full rounded-lg bg-[#16834b] px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#116d3e] disabled:cursor-not-allowed disabled:opacity-50">
+                  {buyingAiCreditPack === pack.id ? 'Opening checkout…' : 'Buy extra AI credits'}
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+        <p className="m-0 text-[11px] leading-5 text-[#829087]">
+          AI credits supplement the package allowance; they are not unlimited OpenAI tokens. Paddy AI remains optional, and manual work does not consume AI credits. Purchases are added only after Paystack verifies payment.
+        </p>
+      </section>
 
       {/* Additional independently billed workspaces */}
       <section className="rounded-[13px] border border-[#e6ece8] bg-white p-5 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
