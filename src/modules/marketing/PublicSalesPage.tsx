@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, Bot, Workflow, Users, Megaphone, BarChart3, Inbox, Mail, Clapperboard, Video, FolderKanban, ShieldCheck, CalendarDays, CheckCircle2, Send, LoaderCircle, X, Wallet, FileText, Globe2, Target, Sparkles } from 'lucide-react';
+import { ArrowRight, Bot, Workflow, BriefcaseBusiness, Users, Megaphone, BarChart3, Inbox, Mail, Clapperboard, Video, FolderKanban, ShieldCheck, CalendarDays, CheckCircle2, Send, LoaderCircle, X, Wallet, FileText, Globe2, Target, Sparkles } from 'lucide-react';
 import { HomepageHeader } from '../../components/marketing/HomepageHeader';
 import { HeroDashboardPreview } from '../../components/marketing/HeroDashboardPreview';
 
