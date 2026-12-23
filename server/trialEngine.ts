@@ -292,7 +292,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
     periodEnd: row?.period_end || periodEnd,
     aiRequestsUsed: Number(row?.ai_requests_used || 0),
     aiTokensUsed: Number(row?.ai_tokens_used || 0),
-    activeSeats: Math.max(seatsCount.count || 0, Number(row?.active_seats || 0)),
+    activeSeats: Number(seatsCount.count || 0),
     connectedAdAccounts: adAccountsCount.count || 0,
     connectedSocialAccounts: (socialAccountsCount.data || []).reduce((sum: number, row: any) => sum + Math.max(1, Number(row.account_count || 1)), 0),
     activeGoals: goalsCount.count || 0,
