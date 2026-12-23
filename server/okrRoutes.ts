@@ -1222,6 +1222,8 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       const staffList = (staffRes.data || []).map(mapStaffRow);
 
       const plan = await generateGoalExecutionPlanAi({
+        db,
+        orgId,
         goal,
         evidence,
         metrics,
