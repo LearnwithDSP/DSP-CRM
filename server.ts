@@ -3765,26 +3765,31 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const summary = await buildOrgBillingSummaryLive(db, orgId);
       const meter = summary.meters.find((item) => item.metric === 'ai_requests');
+      const tokenMeter = summary.meters.find((item) => item.metric === 'ai_tokens');
       const baseLimit = Math.max(0, Number(meter?.baseLimit ?? meter?.limit ?? 0));
       const used = Math.max(0, Number(meter?.used || 0));
+      const baseTokenLimit = Math.max(0, Number(tokenMeter?.baseLimit ?? tokenMeter?.limit ?? 0));
+      const tokensUsed = Math.max(0, Number(tokenMeter?.used || 0));
       const periodStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1))
         .toISOString().slice(0, 10);
       const { data: pack, error: packError } = await db
         .from('organization_ai_credit_packs')
-        .select('credits_granted, created_at')
+        .select('credits_granted, tokens_granted, created_at')
         .eq('organization_id', orgId)
         .eq('period_start', periodStart)
         .maybeSingle();
       if (packError) return res.status(503).json({ error: 'Emergency AI credit status is not available yet. Apply the latest billing migration.' });
 
       const creditsGranted = Math.max(0, Number(pack?.credits_granted || 0));
+      const tokensGranted = Math.max(0, Number(pack?.tokens_granted || 0));
       const totalLimit = baseLimit + creditsGranted;
+      const totalTokenLimit = baseTokenLimit + tokensGranted;
       const threshold = Math.max(1, Math.ceil(baseLimit * 0.8));
+      const tokenThreshold = Math.max(1, Math.ceil(baseTokenLimit * 0.8));
       const canClaim = Boolean(
         summary.subscription &&
         !summary.isReadOnly &&
-        baseLimit > 0 &&
-        used >= threshold &&
+        ((baseLimit > 0 && used >= threshold) || (baseTokenLimit > 0 && tokensUsed >= tokenThreshold)) &&
         !pack
       );
 
@@ -3794,7 +3799,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         creditsGranted,
         totalLimit,
         remaining: Math.max(0, totalLimit - used),
+        baseTokenLimit,
+        tokensUsed,
+        tokensGranted,
+        totalTokenLimit,
+        tokensRemaining: Math.max(0, totalTokenLimit - tokensUsed),
         threshold,
+        tokenThreshold,
         packClaimed: Boolean(pack),
         packClaimedAt: pack?.created_at || null,
         canClaim,
@@ -3819,11 +3830,17 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
       const meter = summary.meters.find((item) => item.metric === 'ai_requests');
+      const tokenMeter = summary.meters.find((item) => item.metric === 'ai_tokens');
       const baseLimit = Math.max(0, Number(meter?.baseLimit ?? meter?.limit ?? 0));
       const used = Math.max(0, Number(meter?.used || 0));
-      const threshold = Math.max(1, Math.ceil(baseLimit * 0.8));
-      if (!baseLimit || used < threshold) {
-        return res.status(409).json({ error: 'Emergency AI credits become available when the workspace reaches 80% of its included monthly AI request allowance.' });
+      const baseTokenLimit = Math.max(0, Number(tokenMeter?.baseLimit ?? tokenMeter?.limit ?? 0));
+      const tokensUsed = Math.max(0, Number(tokenMeter?.used || 0));
+      const requestThreshold = Math.max(1, Math.ceil(baseLimit * 0.8));
+      const tokenThreshold = Math.max(1, Math.ceil(baseTokenLimit * 0.8));
+      const requestAllowanceLow = baseLimit > 0 && used >= requestThreshold;
+      const tokenAllowanceLow = baseTokenLimit > 0 && tokensUsed >= tokenThreshold;
+      if (!requestAllowanceLow && !tokenAllowanceLow) {
+        return res.status(409).json({ error: 'Emergency AI credits become available when either included monthly AI requests or tokens reach 80% usage.' });
       }
 
       const adminDb = createVaultServiceRoleClient();
@@ -3833,10 +3850,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         .toISOString().slice(0, 10);
       const { data: settingsRow } = await adminDb
         .from('platform_settings')
-        .select('urgent_ai_credit_pack_size')
+        .select('urgent_ai_credit_pack_size, urgent_ai_token_pack_size')
         .limit(1)
         .maybeSingle();
       const packSize = Math.min(50, Math.max(1, Number(settingsRow?.urgent_ai_credit_pack_size || 10)));
+      const tokenPackSize = Math.min(1000000, Math.max(1000, Number(settingsRow?.urgent_ai_token_pack_size || 20000)));
 
       const { data: existingPack, error: existingError } = await adminDb
         .from('organization_ai_credit_packs')
@@ -3854,10 +3872,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           organization_id: orgId,
           period_start: periodStart,
           credits_granted: packSize,
+          tokens_granted: tokenPackSize,
           requested_by: req.user!.id,
           request_reason: reason,
         })
-        .select('id, credits_granted')
+        .select('id, credits_granted, tokens_granted')
         .single();
       if (insertError || !createdPack) {
         if (insertError?.code === '23505') {
@@ -3873,13 +3892,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         action: 'EMERGENCY_AI_CREDITS_CLAIMED',
         entityType: 'organization_ai_credit_packs',
         entityId: createdPack.id,
-        details: `Claimed ${createdPack.credits_granted} emergency AI request credits for ${periodStart}.`,
+        details: `Claimed ${createdPack.credits_granted} emergency AI requests and ${createdPack.tokens_granted} AI tokens for ${periodStart}.`,
       });
 
       const updatedSummary = await buildOrgBillingSummaryLive(db, orgId);
       return res.status(201).json({
         success: true,
         creditsGranted: Number(createdPack.credits_granted),
+        tokensGranted: Number(createdPack.tokens_granted),
         billingSummary: updatedSummary,
       });
     } catch (err) {
