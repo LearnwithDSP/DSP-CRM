@@ -4035,7 +4035,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured on the server.' });
       const reference = String(req.body?.reference || '').trim();
       if (!reference) return res.status(400).json({ error: 'Paystack reference is required.' });
-      const { data: payment, error } = await db.from('payment_transactions')
+      const paymentAdminDb = createVaultServiceRoleClient();
+      if (!paymentAdminDb) return res.status(503).json({ error: 'Secure payment verification is unavailable.' });
+      const { data: payment, error } = await paymentAdminDb.from('payment_transactions')
         .select('id, organization_id, provider_reference, status, raw_metadata')
         .eq('provider', 'paystack').eq('provider_reference', reference).maybeSingle();
       if (error || !payment) return res.status(404).json({ error: 'Payment record not found.' });
