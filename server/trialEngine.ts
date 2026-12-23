@@ -425,13 +425,58 @@ export async function buildOrgBillingSummaryLive(
 
   const org = orgRes.data;
   const planById = new Map(plans.map((p) => [p.id, p]));
-  const subRow = subRes.data;
+  let subRow: any = subRes.data;
+  let inheritedAdditionalWorkspace = false;
+
+  // Additional workspaces are billed by their parent account and inherit its
+  // subscribed package limits. They must not be treated as unbilled tenants.
+  if (!subRow && org) {
+    const { data: addon } = await supabase
+      .from('additional_workspace_subscriptions')
+      .select('id,billing_organization_id,status,current_period_start,current_period_end,created_at,updated_at')
+      .eq('workspace_organization_id', orgId)
+      .in('status', ['active', 'past_due'])
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (addon) {
+      const { data: parentSub } = await supabase
+        .from('organization_subscriptions')
+        .select('*')
+        .eq('organization_id', addon.billing_organization_id)
+        .in('status', ['active', 'trial', 'past_due'])
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (parentSub) {
+        const ends = [addon.current_period_end, parentSub.current_period_end]
+          .filter(Boolean)
+          .map((value: string) => Date.parse(value))
+          .filter((value: number) => Number.isFinite(value));
+        const effectiveEnd = ends.length ? new Date(Math.min(...ends)).toISOString() : null;
+        subRow = {
+          ...parentSub,
+          id: addon.id,
+          organization_id: orgId,
+          status: addon.status === 'past_due' ? 'past_due' : parentSub.status,
+          current_period_start: addon.current_period_start || parentSub.current_period_start,
+          current_period_end: effectiveEnd || parentSub.current_period_end,
+          created_at: addon.created_at || parentSub.created_at,
+          updated_at: addon.updated_at || parentSub.updated_at,
+        };
+        inheritedAdditionalWorkspace = true;
+      }
+    }
+  }
+
   const plan = subRow ? planById.get(subRow.plan_id) || plans.find((p) => p.planKey === subRow.plan_snapshot?.plan_key) || null : null;
 
   const sub: OrganizationSubscriptionRecord | null = subRow
     ? {
         id: subRow.id,
-        organizationId: subRow.organization_id,
+        organizationId: orgId,
         planId: subRow.plan_id,
         planKey: plan?.planKey || subRow.plan_snapshot?.plan_key || 'growth',
         planName: plan?.name || subRow.plan_snapshot?.name || 'Growth',
@@ -471,7 +516,7 @@ export async function buildOrgBillingSummaryLive(
   );
 
   // Persist both natural lifecycle transitions and expired paid subscriptions.
-  if (sub && (sub.lifecycleState !== lifecycle.lifecycleState || subscriptionStatusChanged)) {
+  if (sub && !inheritedAdditionalWorkspace && (sub.lifecycleState !== lifecycle.lifecycleState || subscriptionStatusChanged)) {
     sub.lifecycleState = lifecycle.lifecycleState;
     await supabase
       .from('organization_subscriptions')
