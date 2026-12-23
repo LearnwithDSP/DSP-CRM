@@ -280,11 +280,10 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .neq('status', 'completed'),
       supabase
         .from('integration_connections')
-        .select('*', { count: 'exact', head: true })
+        .select('id, external_account_id')
         .eq('organization_id', orgId)
         .eq('category', 'advertising')
-        .eq('status', 'connected')
-        .not('external_account_id', 'is', null),
+        .eq('status', 'connected'),
       supabase.from('integration_connections').select('account_count')
         .eq('organization_id', orgId).eq('category', 'social').eq('status', 'connected'),
       supabase.from('business_goals').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
@@ -308,7 +307,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         !['deactivated', 'suspended'].includes(String(staff.employment_status || '').toLowerCase())
       ).length
     ),
-    connectedAdAccounts: adAccountsCount.count || 0,
+    connectedAdAccounts: (adAccountsCount.data || []).filter((account: any) => Boolean(account.external_account_id)).length,
     connectedSocialAccounts: (socialAccountsCount.data || []).reduce((sum: number, row: any) => sum + Math.max(1, Number(row.account_count || 1)), 0),
     activeGoals: goalsCount.count || 0,
     activeCampaigns,
