@@ -41,6 +41,7 @@ export interface MetaOAuthOptions {
   canUserAccessOrg?: typeof canUserAccessOrganizationDb;
   getUserPermissionsForOrg?: typeof getUserPermissionsForOrgDb;
   recordAuditLog?: typeof recordAuditLogDb;
+  checkMutationAllowed?: typeof checkMutationAllowedAndQuotaLive;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -327,6 +328,7 @@ export function registerMetaOAuthRoutes(
     canUserAccessOrg = canUserAccessOrganizationDb,
     getUserPermissionsForOrg = getUserPermissionsForOrgDb,
     recordAuditLog = recordAuditLogDb,
+    checkMutationAllowed = checkMutationAllowedAndQuotaLive,
   }: MetaOAuthOptions
 ): void {
   const windowMs = rateLimit?.windowMs ?? 60_000;
@@ -361,7 +363,7 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: orgError });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
-      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      const lifecycleGate = await checkMutationAllowed(serviceDb, orgId);
       if (!lifecycleGate.allowed) {
         return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
       }
@@ -666,7 +668,7 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: orgError });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
-      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      const lifecycleGate = await checkMutationAllowed(serviceDb, orgId);
       if (!lifecycleGate.allowed) {
         return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
       }
@@ -789,7 +791,7 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
-      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      const lifecycleGate = await checkMutationAllowed(serviceDb, orgId);
       if (!lifecycleGate.allowed) {
         return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
       }
