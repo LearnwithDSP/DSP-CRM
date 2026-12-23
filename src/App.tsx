@@ -103,9 +103,27 @@ const DspSmartShell: React.FC = () => {
     team: ['team.manage','staff.manage','approvals.review'], billing: ['billing.read','org.manage'],
     reports: ['reports.read'], settings: ['org.manage','settings.manage'],
   };
-  const sectionAllowed = (section: string) =>
-    section === 'staff_portal' || section === 'upgrade' || Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin) ||
-    (sectionPermissions[section] || []).some((permission) => hasPermission(permission));
+  const sectionModuleKey: Record<string, string> = {
+    clients: 'clients', crm: 'crm', engagement: 'engagement', email_marketing: 'marketing',
+    intelligence: 'intelligence', marketing: 'marketing', content: 'content', ads: 'ads',
+    inbox: 'inbox', programmatic: 'programmatic', publishers: 'publishers', inventory: 'inventory',
+    supply: 'supply', ai: 'ai', ai_video: 'content', automation: 'automation', students: 'students',
+    finance: 'finance', contracts: 'contracts', integrations: 'integrations', imports: 'imports',
+    team: 'team', billing: 'billing', reports: 'reports',
+  };
+  const isInternalPlatformWorkspace = activeOrganization?.organizationType === 'internal';
+  const platformAdminInInternalWorkspace = Boolean((user?.isPlatformSuperAdmin || isPlatformAdmin) && isInternalPlatformWorkspace);
+  const sectionAllowed = (section: string) => {
+    if (section === 'platform_admin') return Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin);
+    if (section === 'staff_portal' || section === 'upgrade' || section === 'billing') return true;
+    const moduleKey = sectionModuleKey[section];
+    const subscribedModules = workspace?.billingSummary?.plan?.entitledModules || activeOrganization?.entitledModules;
+    const packageAllows = !moduleKey || !subscribedModules || subscribedModules.length === 0 ||
+      subscribedModules.includes(moduleKey);
+    const roleAllows = platformAdminInInternalWorkspace ||
+      Boolean((sectionPermissions[section] || []).some((permission) => hasPermission(permission)));
+    return packageAllows && roleAllows;
+  };
 
 
   useEffect(() => {
