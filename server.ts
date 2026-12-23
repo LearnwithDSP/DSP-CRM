@@ -569,6 +569,48 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
   return { requireAuth, requirePlatformAdmin };
 }
 
+function modulesForPermissions(permissions: string[]): string[] {
+  const modules = new Set<string>();
+  const permissionModules: Record<string, string[]> = {
+    crm: ['crm'],
+    marketing: ['marketing'],
+    content: ['content'],
+    ads: ['ads'],
+    programmatic: ['programmatic'],
+    publisher: ['publishers'],
+    inventory: ['inventory'],
+    supply: ['supply'],
+    ai: ['ai'],
+    automation: ['automation'],
+    student: ['students'],
+    integration: ['integrations'],
+    import: ['imports'],
+    team: ['team'],
+    staff: ['team'],
+    approval: ['team'],
+    inbox: ['inbox'],
+    engagement: ['engagement'],
+    client: ['clients'],
+    finance: ['finance'],
+    contract: ['contracts'],
+    report: ['reports'],
+    analytics: ['intelligence'],
+    intelligence: ['intelligence'],
+    okr: ['intelligence'],
+  };
+  for (const permission of permissions) {
+    const prefix = permission.split('.')[0].toLowerCase();
+    for (const key of permissionModules[prefix] || []) modules.add(key);
+  }
+  return Array.from(modules);
+}
+
+function isWorkspaceMutationPermission(permissions: string[]): boolean {
+  return permissions.some((permission) =>
+    /\.(write|manage|create|delete|send|publish|approve|execute|launch|invite|upload|use|edit)$/.test(permission)
+  );
+}
+
 async function assertOrgAccess(
   req: AuthedRequest,
   res: Response,
@@ -602,15 +644,58 @@ async function assertOrgAccess(
       res.status(403).json({ error: 'Access denied: you are not an active member or assigned agency staff for this workspace.' });
       return false;
     }
+
+    let permissions: string[] = [];
     if (requiredList.length > 0) {
-      const perms = await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
-      if (!perms.includes('*') && !requiredList.some((p) => perms.includes(p))) {
+      permissions = await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
+      if (!permissions.includes('*') && !requiredList.some((p) => permissions.includes(p))) {
         res.status(403).json({
           error: `Permission denied: missing "${requiredList.join(' or ')}" authorization.`,
         });
         return false;
       }
     }
+
+    const { data: organization } = await db.from('organizations')
+      .select('organization_type,commercial_model,status')
+      .eq('id', orgId).maybeSingle();
+    const isInternalWorkspace = organization?.organization_type === 'internal';
+
+    if (!isInternalWorkspace) {
+      const billingSummary = await buildOrgBillingSummaryLive(db, orgId);
+      const requiredModules = modulesForPermissions(requiredList);
+      if (
+        billingSummary.plan &&
+        requiredModules.length > 0 &&
+        !requiredModules.some((moduleKey) => billingSummary.plan!.entitledModules.includes(moduleKey))
+      ) {
+        res.status(403).json({
+          error: `The subscribed ${billingSummary.plan.name} package does not include this module.`,
+          code: 'SUBSCRIPTION_MODULE_NOT_INCLUDED',
+          planKey: billingSummary.plan.planKey,
+        });
+        return false;
+      }
+
+      // Billing, renewals and AI-credit checkout must remain available to restore
+      // access or purchase capacity. Other writes require a live subscription.
+      const isBillingRecoveryPath = String(req.path || '').startsWith('/api/billing/');
+      const mutatingMethod = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || 'GET').toUpperCase());
+      const hasWritePermission = isWorkspaceMutationPermission(requiredList);
+      if (!isBillingRecoveryPath && mutatingMethod && (hasWritePermission || requiredList.length === 0)) {
+        const mutationGate = await checkMutationAllowedAndQuotaLive(db, orgId);
+        if (!mutationGate.allowed) {
+          res.status(mutationGate.statusCode).json({
+            error: mutationGate.reason || 'Your workspace subscription does not permit changes.',
+            upgradeRequired: true,
+            upgradePrompt: mutationGate.upgradePrompt,
+            code: 'SUBSCRIPTION_WRITE_RESTRICTED',
+          });
+          return false;
+        }
+      }
+    }
+
     return true;
   }
 
@@ -629,7 +714,6 @@ async function assertOrgAccess(
   }
   return true;
 }
-
 
 
 function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFunction) {
