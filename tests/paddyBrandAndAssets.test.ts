@@ -6,6 +6,7 @@ import {
   ORG_VISION,
   SAMPLE_PNG_BASE64,
   USER_APPROVER,
+  USER_CONTENT_MANAGER,
   USER_MARKETER,
   USER_OTHER_ORG,
   USER_VIEWER,
@@ -134,6 +135,25 @@ test('Brand Profile & Asset Library enforce multi-tenant isolation, permissions,
       },
     });
     assert.equal(crossFileViaVisionOrg.status, 403);
+
+    // 7. A content-only manager (no ads.write / org.manage) can delete a Content Studio creative.
+    const contentManagerDelete = await fetch(`${baseUrl}/api/paddy/assets/${asset.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer test-user-${USER_CONTENT_MANAGER}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+    });
+    assert.equal(contentManagerDelete.status, 200);
+    assert.deepEqual(await contentManagerDelete.json(), { deleted: true });
+
+    const deletedAssetFile = await fetch(`${baseUrl}/api/paddy/assets/${asset.id}/file`, {
+      headers: {
+        Authorization: `Bearer test-user-${USER_MARKETER}`,
+        'X-Organization-Id': ORG_VISION,
+      },
+    });
+    assert.equal(deletedAssetFile.status, 404);
   } finally {
     await harness.stop();
   }

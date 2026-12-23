@@ -106,19 +106,21 @@ async function saveConnection(
   category: string,
   label: string,
   scopes: string[] = [],
-  accountCount = 1
+  accountCount = 1,
+  status: 'connected' | 'needs_setup' | 'expired' = 'connected',
+  errorDetail: string | null = null
 ): Promise<void> {
   const { error } = await db.from('integration_connections').upsert({
     organization_id: orgId,
     provider_key: provider,
     category,
-    status: 'connected',
+    status,
     account_label: label,
     account_count: Math.max(1, Math.floor(accountCount)),
     granted_scopes: scopes,
     token_expires_at: null,
     last_synced_at: new Date().toISOString(),
-    error_detail: null,
+    error_detail: errorDetail,
   }, { onConflict: 'organization_id,provider_key' });
   if (error) throw new Error('Unable to save provider connection.');
 }
@@ -532,7 +534,10 @@ export function registerProviderConnectionRoutes(
       providerKey,
       'messaging',
       assets.displayPhoneNumber || assets.verifiedName || 'WhatsApp Business connected',
-      ['whatsapp_business_management', 'whatsapp_business_messaging']
+      ['whatsapp_business_management', 'whatsapp_business_messaging'],
+      1,
+      subscribeRes.ok ? 'connected' : 'needs_setup',
+      subscribeRes.ok ? null : 'Meta did not subscribe this app to the WhatsApp Business Account. Complete the WhatsApp Webhooks setup in Meta and reconnect this number.'
     );
     await recordAuditLog(serviceDb, {
       organizationId: orgId,

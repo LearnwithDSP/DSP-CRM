@@ -7,6 +7,7 @@ import {
   Facebook,
   Instagram,
   Mail,
+  Video,
   MessageCircle,
   RefreshCw,
   ShieldCheck,
@@ -16,13 +17,14 @@ import { apiRequest } from '../../services/apiClient';
 import { useApp } from '../../contexts/AppContext';
 
 type Connection = {
-  id: string;
+  id?: string;
   provider_key: string;
   category: string;
   status: string;
   account_label: string | null;
   granted_scopes?: string[];
   last_synced_at?: string | null;
+  error_detail?: string | null;
 };
 
 type Props = {
@@ -37,6 +39,11 @@ const providerMeta = {
     title: 'Meta social publishing',
     description: 'Facebook Pages and Instagram Professional accounts',
     icon: 'meta',
+  },
+  tiktok_social: {
+    title: 'TikTok publishing',
+    description: 'Connect your TikTok profile to authorize video publishing and uploads.',
+    icon: 'tiktok',
   },
   whatsapp_business: {
     title: 'WhatsApp Business',
@@ -65,9 +72,11 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
     metaSocial: boolean;
     whatsapp: boolean;
     resend: boolean;
+    tiktokSocial?: boolean;
+    tiktokRedirectUri?: string | null;
     redirectUri?: string | null;
     configError?: string | null;
-  }>({ metaSocial: false, whatsapp: false, resend: true, redirectUri: null, configError: null });
+  }>({ metaSocial: false, whatsapp: false, resend: true, tiktokSocial: false, tiktokRedirectUri: null, redirectUri: null, configError: null });
   const [loading, setLoading] = useState(false);
   const [emailConfig, setEmailConfig] = useState<any>({
     profile: null,
@@ -82,7 +91,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const [resendDomain, setResendDomain] = useState('');
   const [resendConnection, setResendConnection] = useState<{connected:boolean;sendingDomain:string|null}>({connected:false,sendingDomain:null});
   const [savingResend, setSavingResend] = useState(false);
-  const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | null>(null);
+  const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | 'tiktok' | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
 
   const load = async () => {
@@ -95,8 +104,21 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
           connections: Connection[];
           configuration: typeof configuration;
         }>('/api/provider-connections', { headers: { 'X-Organization-Id': organizationId } });
-        setConnections((result.connections || []).filter((item) => item.provider_key !== 'resend'));
-        setConfiguration(result.configuration || configuration);
+        let externalConnections: Connection[] = [];
+        let externalConfiguration: { tiktokSocial?: boolean; tiktokRedirectUri?: string | null } = {};
+        if (area === 'social') {
+          const external = await apiRequest<{
+            connections: Connection[];
+            configuration?: { tiktokSocial?: boolean; tiktokRedirectUri?: string | null };
+          }>('/api/integrations/external/status', { headers: { 'X-Organization-Id': organizationId } });
+          externalConnections = (external.connections || []).filter((item) => item.provider_key === 'tiktok_social');
+          externalConfiguration = external.configuration || {};
+        }
+        setConnections([
+          ...(result.connections || []).filter((item) => item.provider_key !== 'resend'),
+          ...externalConnections,
+        ]);
+        setConfiguration({ ...(result.configuration || configuration), ...externalConfiguration });
       }
       if (area === 'crm' && canManageEmailProfile) {
         const [email, resend] = await Promise.all([
@@ -121,8 +143,8 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
     void load();
   }, [organizationId, canViewConnections, canManageEmailProfile]);
 
-  const connected = (key: string) =>
-    connections.find((item) => item.provider_key === key && item.status === 'connected');
+  const connectionFor = (key: string) =>
+    connections.find((item) => item.provider_key === key);
 
   const saveSenderProfile = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -158,6 +180,32 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
       showToast(error?.message || 'Unable to connect your Resend account.');
     } finally {
       setSavingResend(false);
+    }
+  };
+
+  const startTikTok = async () => {
+    if (connectingProvider) return;
+    if (!configuration.tiktokSocial) {
+      const msg = 'TikTok is not ready: configure TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in Vercel Production, then register the callback URL shown on this card in your TikTok developer app.';
+      setOauthError(msg);
+      showToast(msg);
+      return;
+    }
+    setConnectingProvider('tiktok');
+    setOauthError(null);
+    try {
+      const start = await apiRequest<{ authorizationUrl: string }>('/api/integrations/tiktok_social/oauth/start', {
+        headers: { 'X-Organization-Id': organizationId },
+      });
+      if (!start.authorizationUrl || !start.authorizationUrl.startsWith('https://www.tiktok.com/v2/auth/authorize/')) {
+        throw new Error('TikTok returned an invalid authorization destination.');
+      }
+      window.location.assign(start.authorizationUrl);
+    } catch (error: any) {
+      const msg = error?.message || 'Unable to start TikTok authorization.';
+      setOauthError(msg);
+      showToast(msg);
+      setConnectingProvider(null);
     }
   };
 
@@ -233,6 +281,12 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
             description: providerMeta.meta_social.description,
             icon: 'meta',
           },
+          {
+            key: 'tiktok_social',
+            title: providerMeta.tiktok_social.title,
+            description: providerMeta.tiktok_social.description,
+            icon: 'tiktok',
+          },
         ]
       : [
           {
@@ -252,6 +306,8 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const iconFor = (icon: string) =>
     icon === 'whatsapp' ? (
       <MessageCircle className="h-5 w-5" />
+    ) : icon === 'tiktok' ? (
+      <Video className="h-5 w-5" />
     ) : icon === 'email' ? (
       <Mail className="h-5 w-5" />
     ) : (
@@ -345,13 +401,18 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
           const isResend = item.key === 'resend';
           const connection = isResend
             ? emailConfig.platform?.configured
-              ? ({ account_label: 'DSP CRM shared email service' } as Connection)
+              ? ({ account_label: 'DSP CRM shared email service', status: 'connected' } as Connection)
               : undefined
-            : connected(item.key);
-          const configured =
-            isResend || (item.key === 'meta_social' ? configuration.metaSocial : configuration.whatsapp);
-          const providerSlug = item.key === 'meta_social' ? 'social' : 'whatsapp';
+            : connectionFor(item.key);
+          const configured = isResend
+            || (item.key === 'meta_social' ? configuration.metaSocial
+            : item.key === 'tiktok_social' ? Boolean(configuration.tiktokSocial)
+            : configuration.whatsapp);
+          const providerSlug = item.key === 'meta_social' ? 'social' : item.key === 'tiktok_social' ? 'tiktok' : 'whatsapp';
           const isConnecting = connectingProvider === providerSlug;
+          const isConnected = isResend ? Boolean(emailConfig.platform?.configured) : connection?.status === 'connected';
+          const needsSetup = connection?.status === 'needs_setup';
+          const connectionLabel = isConnected ? 'Connected' : needsSetup ? 'Setup required' : connection ? 'Reconnect required' : 'Not connected';
 
           return (
             <article
@@ -364,23 +425,29 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
                 </div>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                    connection ? 'bg-emerald-50 text-emerald-700' : 'bg-[#f2f4f2] text-[#78847b]'
+                    isConnected ? 'bg-emerald-50 text-emerald-700' : needsSetup ? 'bg-amber-50 text-amber-800' : connection ? 'bg-rose-50 text-rose-700' : 'bg-[#f2f4f2] text-[#78847b]'
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      connection ? 'bg-emerald-500' : 'bg-[#aab4ad]'
+                      isConnected ? 'bg-emerald-500' : needsSetup ? 'bg-amber-500' : connection ? 'bg-rose-500' : 'bg-[#aab4ad]'
                     }`}
                   />{' '}
-                  {connection ? 'Connected' : 'Not connected'}
+                  {connectionLabel}
                 </span>
               </div>
               <h4 className="mt-3 text-sm font-bold text-[#1b2b20]">{item.title}</h4>
               <p className="mt-1 min-h-8 text-xs leading-5 text-[#78867d]">{item.description}</p>
-              {connection && (
+              {isConnected && (
                 <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-800">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{connection.account_label || 'Provider connected'}</span>
+                  <span className="truncate">{connection?.account_label || 'Provider connected'}</span>
+                </div>
+              )}
+              {needsSetup && (
+                <div role="status" className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{connection?.error_detail || 'Meta accepted the account but has not completed the WhatsApp app subscription. Complete Meta Webhooks setup, then reconnect.'}</span>
                 </div>
               )}
               {!connection && (
@@ -491,16 +558,33 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
 
               {!isResend && (
                 <div className="mt-3 text-[10px] leading-4 text-[#89958d] space-y-1">
-                  <p>
-                    {configured
-                      ? 'Server-controlled Meta OAuth redirect flow ready.'
-                      : configuration.configError ||
-                        'META_APP_SECRET and Meta Configuration IDs must be configured on the server.'}
-                  </p>
-                  {configuration.redirectUri && (
-                    <p className="font-mono text-[10px] text-[#52635a] break-all">
-                      Callback URI: {configuration.redirectUri}
-                    </p>
+                  {item.key === 'tiktok_social' ? (
+                    <>
+                      <p>
+                        {configured
+                          ? 'TikTok OAuth is configured. The workspace owner must authorize the profile.'
+                          : 'Missing TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET in Vercel Production.'}
+                      </p>
+                      {configuration.tiktokRedirectUri && (
+                        <p className="font-mono text-[10px] text-[#52635a] break-all">
+                          Register this callback in TikTok: {configuration.tiktokRedirectUri}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        {configured
+                          ? 'Server-controlled Meta OAuth redirect flow ready.'
+                          : configuration.configError ||
+                            'META_APP_SECRET and Meta Configuration IDs must be configured on the server.'}
+                      </p>
+                      {configuration.redirectUri && (
+                        <p className="font-mono text-[10px] text-[#52635a] break-all">
+                          Callback URI: {configuration.redirectUri}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -509,15 +593,15 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
                 {!isResend && (
                   <button
                     type="button"
-                    onClick={() => void startMeta(providerSlug)}
+                    onClick={() => item.key === 'tiktok_social' ? void startTikTok() : void startMeta(providerSlug as 'social' | 'whatsapp')}
                     disabled={!canManage || Boolean(connectingProvider) || !configured}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1877f2] px-3 py-2 text-[11px] font-bold text-white transition hover:bg-[#1266d6] disabled:opacity-40 cursor-pointer"
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold text-white transition disabled:opacity-40 cursor-pointer ${item.key === 'tiktok_social' ? 'bg-black hover:bg-[#222]' : 'bg-[#1877f2] hover:bg-[#1266d6]'}`}
                   >
                     {isConnecting
-                      ? 'Redirecting to Meta…'
+                      ? item.key === 'tiktok_social' ? 'Redirecting to TikTok…' : 'Redirecting to Meta…'
                       : connection
                       ? 'Reconnect account'
-                      : 'Connect with Meta'}{' '}
+                      : item.key === 'tiktok_social' ? 'Connect with TikTok' : 'Connect with Meta'}{' '}
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
                 )}

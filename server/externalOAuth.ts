@@ -204,9 +204,22 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
     if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
     if (!(await assertOrgAccess(req, res, orgId, 'integrations.read'))) return;
     const { data, error } = await serviceDb.from('integration_connections')
-      .select('provider_key,category,status,account_label,granted_scopes,token_expires_at,last_synced_at')
+      .select('id,provider_key,category,status,account_label,granted_scopes,token_expires_at,last_synced_at')
       .eq('organization_id', orgId).in('provider_key', ['google_gmail','tiktok_social','tiktok_ads']);
     if (error) return res.status(503).json({ error: 'Unable to read integration status.' });
-    return res.json({ connections: data || [] });
+    const tiktokCredentials = credentials('tiktok_social');
+    let tiktokRedirectUri: string | null = null;
+    try {
+      tiktokRedirectUri = callbackUri('tiktok_social');
+    } catch {
+      // Missing APP_URL is reported through the configuration flag below.
+    }
+    return res.json({
+      connections: data || [],
+      configuration: {
+        tiktokSocial: Boolean(tiktokCredentials.clientId && tiktokCredentials.clientSecret && tiktokRedirectUri),
+        tiktokRedirectUri,
+      },
+    });
   });
 }
