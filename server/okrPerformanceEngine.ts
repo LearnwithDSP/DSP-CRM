@@ -12,6 +12,7 @@ import type {
   StaffProfileRecord,
 } from '../src/types/dspSmart.ts';
 import { createOpenAiTextClient, type OpenAiTextClient } from './paddyArchitect.ts';
+import { resolveAvailableAiCompletionTokensLive } from './trialEngine.ts';
 
 export const AI_FORECAST_LABEL = 'AI FORECAST — INSUFFICIENT HISTORICAL DATA';
 
@@ -840,6 +841,8 @@ function normalizeStaffId(raw: unknown, allowedStaffIds: Set<string>, fallbackId
 }
 
 export async function generateGoalExecutionPlanAi(params: {
+  db?: SupabaseClient;
+  orgId?: string;
   goal: {
     id: string;
     title: string;
@@ -969,7 +972,10 @@ Critical rules:
     },
   });
 
-  const aiResult = await client.generateJson({ systemInstruction, prompt });
+  const maxCompletionTokens = params.db && params.orgId
+    ? await resolveAvailableAiCompletionTokensLive(params.db, params.orgId, systemInstruction, prompt, 8192)
+    : undefined;
+  const aiResult = await client.generateJson({ systemInstruction, prompt, maxCompletionTokens });
   const raw = aiResult.data || {};
 
   const objectiveTitle =
@@ -1286,6 +1292,8 @@ Critical rules:
 }
 
 export async function generateManagementInsightsAi(params: {
+  db?: SupabaseClient;
+  orgId?: string;
   orgName: string;
   goalsSummary: any[];
   staffPerformanceSummary: any[];
@@ -1314,7 +1322,10 @@ Rules:
     recentBlockedTotal: params.recentReports.reduce((s, r) => s + (r.blockedCount || 0), 0),
   });
 
-  const res = await client.generateJson({ systemInstruction, prompt });
+  const maxCompletionTokens = params.db && params.orgId
+    ? await resolveAvailableAiCompletionTokensLive(params.db, params.orgId, systemInstruction, prompt, 3072)
+    : undefined;
+  const res = await client.generateJson({ systemInstruction, prompt, maxCompletionTokens });
   const data = res.data || {};
   return {
     summary: String(data.summary || 'Performance pattern analysis completed from verified workspace records.'),

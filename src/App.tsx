@@ -103,9 +103,27 @@ const DspSmartShell: React.FC = () => {
     team: ['team.manage','staff.manage','approvals.review'], billing: ['billing.read','org.manage'],
     reports: ['reports.read'], settings: ['org.manage','settings.manage'],
   };
-  const sectionAllowed = (section: string) =>
-    section === 'staff_portal' || section === 'upgrade' || Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin) ||
-    (sectionPermissions[section] || []).some((permission) => hasPermission(permission));
+  const sectionModuleKey: Record<string, string> = {
+    clients: 'clients', crm: 'crm', engagement: 'engagement', email_marketing: 'marketing',
+    intelligence: 'intelligence', marketing: 'marketing', content: 'content', ads: 'ads',
+    inbox: 'inbox', programmatic: 'programmatic', publishers: 'publishers', inventory: 'inventory',
+    supply: 'supply', ai: 'ai', ai_video: 'content', automation: 'automation', students: 'students',
+    finance: 'finance', contracts: 'contracts', integrations: 'integrations', imports: 'imports',
+    team: 'team', billing: 'billing', reports: 'reports',
+  };
+  const isInternalPlatformWorkspace = activeOrganization?.organizationType === 'internal';
+  const platformAdminInInternalWorkspace = Boolean((user?.isPlatformSuperAdmin || isPlatformAdmin) && isInternalPlatformWorkspace);
+  const sectionAllowed = (section: string) => {
+    if (section === 'platform_admin') return Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin);
+    if (section === 'staff_portal' || section === 'upgrade' || section === 'billing') return true;
+    const moduleKey = sectionModuleKey[section];
+    const subscribedModules = workspace?.billingSummary?.plan?.entitledModules || activeOrganization?.entitledModules;
+    const packageAllows = !moduleKey || !subscribedModules || subscribedModules.length === 0 ||
+      subscribedModules.includes(moduleKey);
+    const roleAllows = platformAdminInInternalWorkspace ||
+      Boolean((sectionPermissions[section] || []).some((permission) => hasPermission(permission)));
+    return packageAllows && roleAllows;
+  };
 
 
   useEffect(() => {
@@ -373,10 +391,10 @@ const DspSmartShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#f5f8f6] text-[#15221b]">
+    <div className="dsp-app-shell min-h-screen flex bg-[#f4f7f5] text-[#15221b]">
       <Sidebar isOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
 
-      <main className="flex-1 md:ml-[258px] min-w-0 flex flex-col">
+      <main className="dsp-main flex-1 md:ml-[258px] min-w-0 flex flex-col">
         <Topbar
           onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)}
           globalSearch={globalSearch}
@@ -391,7 +409,7 @@ const DspSmartShell: React.FC = () => {
           guideOpen={guideOpen}
         />
 
-        <div className="p-4 md:p-[28px_30px_50px] max-w-[1500px] w-full mx-auto">
+        <div className="dsp-main-content p-4 md:p-[24px_28px_48px] max-w-[1540px] w-full mx-auto">
           {currentSection !== 'platform_admin' && <TrialAndUsageBanner />}
           <Suspense fallback={<div className="min-h-[420px] rounded-xl border border-[#e6ece8] bg-white p-6 animate-pulse"><div className="h-5 w-48 rounded bg-[#edf2ee]"/><div className="mt-4 h-3 w-72 max-w-full rounded bg-[#f1f4f2]"/><div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3"><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/></div></div>}>{renderSection()}</Suspense>
         </div>

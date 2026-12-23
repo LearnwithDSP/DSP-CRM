@@ -35,6 +35,8 @@ export interface ProviderRoutesOptions {
   canUserAccessOrg?: typeof canUserAccessOrganizationDb;
   getUserPermissionsForOrg?: typeof getUserPermissionsForOrgDb;
   recordAuditLog?: typeof recordAuditLogDb;
+  checkMutationAllowed?: typeof checkMutationAllowedAndQuotaLive;
+  getBillingSummary?: typeof buildOrgBillingSummaryLive;
   stateSecret?: string;
 }
 
@@ -168,6 +170,8 @@ export function registerProviderConnectionRoutes(
     canUserAccessOrg = canUserAccessOrganizationDb,
     getUserPermissionsForOrg = getUserPermissionsForOrgDb,
     recordAuditLog = recordAuditLogDb,
+    checkMutationAllowed = checkMutationAllowedAndQuotaLive,
+    getBillingSummary = buildOrgBillingSummaryLive,
     stateSecret = process.env.SESSION_SIGNING_SECRET?.trim() ||
       process.env.META_APP_SECRET?.trim() ||
       crypto.randomBytes(32).toString('hex'),
@@ -422,7 +426,7 @@ export function registerProviderConnectionRoutes(
       const pageCount = pagesRes.payload.data.length;
       const instagramCount = pagesRes.payload.data.filter((page) => page.instagram_business_account?.id).length;
       const newSocialAccountCount = pageCount + instagramCount;
-      const billingSummary = await buildOrgBillingSummaryLive(serviceDb, orgId);
+      const billingSummary = await getBillingSummary(serviceDb, orgId);
       const socialMeter = billingSummary.meters.find((meter) => meter.metric === 'social_accounts');
       const { data: otherSocialConnections } = await serviceDb.from('integration_connections')
         .select('provider_key,account_count').eq('organization_id', orgId)
@@ -690,7 +694,7 @@ export function registerProviderConnectionRoutes(
         .select('id,status').eq('organization_id', orgId).eq('provider_key', 'meta_social')
         .eq('status', 'connected').maybeSingle();
       if (!existingSocial) {
-        const quota = await checkMutationAllowedAndQuotaLive(serviceDb, orgId, 'social_accounts', 1);
+        const quota = await checkMutationAllowed(serviceDb, orgId, 'social_accounts', 1);
         if (!quota.allowed) return res.status(quota.statusCode).json({
           error: quota.reason, upgradeRequired: true, quota: quota.upgradePrompt,
         });

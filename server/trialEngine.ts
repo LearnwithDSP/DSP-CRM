@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
 import { dbStore, logAudit } from './dataStore.ts';
 import {
   fetchPlatformSettingsDb,
@@ -42,6 +43,13 @@ export function isPlatformAdminUser(userId: string, isFlaggedSuperAdmin?: boolea
       ? { platform_role: member.platformRole, is_active: member.isActive }
       : null,
   }).isPlatformAdmin;
+}
+
+export function getAiCreditMeterLimit(includedLimit: number, used: number, walletRemaining: number): number {
+  const included = Math.max(0, Number(includedLimit) || 0);
+  const consumed = Math.max(0, Number(used) || 0);
+  const remaining = Math.max(0, Number(walletRemaining) || 0);
+  return Math.max(included, consumed) + remaining;
 }
 
 export function isDspInternalTeamMember(userId: string, isFlaggedSuperAdmin?: boolean): boolean {
@@ -125,7 +133,7 @@ export function computeUsageMetersFromValues(
 }
 
 export function evaluateLifecyclePure(
-  org: Pick<Organization, 'organizationType' | 'status'> | null,
+  org: Pick<Organization, 'organizationType' | 'status' | 'commercialModel'> | null,
   sub: OrganizationSubscriptionRecord | null,
   settings: PlatformAdminSettings,
   nowMs = Date.now(),
@@ -137,12 +145,16 @@ export function evaluateLifecyclePure(
   graceDaysRemaining: number | null;
 } {
   if (!sub) {
-    if (org?.organizationType === 'internal') {
+    if (org?.organizationType === 'internal' || org?.commercialModel === 'agency_managed' || org?.commercialModel === 'hybrid') {
+      // Internal workspaces and contract-managed/hybrid client workspaces are
+      // governed by their separate operating agreement, not a self-service plan.
       return { lifecycleState: 'active', isReadOnly: false, daysRemaining: null, graceDaysRemaining: null };
     }
     return {
       lifecycleState: org?.status === 'suspended' ? 'cancelled' : 'no_subscription',
-      isReadOnly: org?.status === 'suspended',
+      // Self-service customer workspaces without a paid plan or eligible trial
+      // retain read access to their records but cannot continue making changes.
+      isReadOnly: true,
       daysRemaining: null,
       graceDaysRemaining: null,
     };
@@ -240,8 +252,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .from('organization_usage_counters')
         .select('*')
         .eq('organization_id', orgId)
-        .order('period_start', { ascending: false })
-        .limit(1)
+        .eq('period_start', periodStart)
         .maybeSingle(),
       supabase.from('contacts').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
       supabase
@@ -329,12 +340,48 @@ export async function incrementUsageCounterLive(
   const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
+  // Consume purchased credits only for usage above the subscription's included
+  // monthly allowances. A wallet balance rolls forward until it is used.
+  if ((delta.aiRequests || 0) > 0 || (delta.aiTokens || 0) > 0) {
+    const [beforeUsage, billingSummary, orgRes] = await Promise.all([
+      fetchLiveUsageCounter(supabase, orgId),
+      buildOrgBillingSummaryLive(supabase, orgId),
+      supabase.from('organizations').select('organization_type,commercial_model').eq('id', orgId).maybeSingle(),
+    ]);
+    if (orgRes.data?.organization_type !== 'internal' && billingSummary.plan) {
+      const baseRequests = Math.max(0, Number(billingSummary.plan.limits.aiRequests || 0));
+      const baseTokens = Math.max(0, Number(billingSummary.plan.limits.aiTokens || 0));
+      const nextRequests = beforeUsage.aiRequestsUsed + Number(delta.aiRequests || 0);
+      const nextTokens = beforeUsage.aiTokensUsed + Number(delta.aiTokens || 0);
+      const requestOverage = Math.max(0, nextRequests - baseRequests) - Math.max(0, beforeUsage.aiRequestsUsed - baseRequests);
+      const tokenOverage = Math.max(0, nextTokens - baseTokens) - Math.max(0, beforeUsage.aiTokensUsed - baseTokens);
+      if (requestOverage > 0 || tokenOverage > 0) {
+        const { data: consumed, error: consumeError } = await supabase.rpc('consume_ai_credit_overage', {
+          p_organization_id: orgId,
+          p_ai_requests: requestOverage,
+          p_ai_tokens: tokenOverage,
+          p_event_key: `ai-usage:${orgId}:${periodStart}:${randomUUID()}`,
+          p_description: 'AI usage above the included monthly subscription allowance',
+        });
+        if (consumeError || consumed?.ok !== true) {
+          // The pre-flight quota check blocks normal over-consumption. This branch
+          // primarily handles two requests racing for the last purchased credits.
+          console.error('[billing.ai-credits] Unable to settle AI overage credits', {
+            organizationId: orgId,
+            requestOverage,
+            tokenOverage,
+            error: consumeError?.message || consumed?.reason || 'Insufficient purchased AI credits',
+          });
+        }
+      }
+    }
+  }
+
   const { data: existing } = await supabase
     .from('organization_usage_counters')
     .select('*')
     .eq('organization_id', orgId)
-    .order('period_start', { ascending: false })
-    .limit(1)
+    .eq('period_start', periodStart)
     .maybeSingle();
 
   if (existing) {
@@ -353,19 +400,19 @@ export async function incrementUsageCounterLive(
       })
       .eq('id', existing.id);
   } else {
-    await supabase.from('organization_usage_counters').insert({
+    await supabase.from('organization_usage_counters').upsert({
       organization_id: orgId,
       period_start: periodStart,
       period_end: periodEnd,
       ai_requests_used: delta.aiRequests || 0,
       ai_tokens_used: delta.aiTokens || 0,
-      active_seats: delta.seats || 1,
+      active_seats: delta.seats || 0,
       connected_ad_accounts: delta.adAccounts || 0,
       active_campaigns: delta.campaigns || 0,
       active_workflows: delta.workflows || 0,
       crm_contacts_count: delta.crmContacts || 0,
       storage_used_mb: delta.storageMb || 0,
-    });
+    }, { onConflict: 'organization_id,period_start', ignoreDuplicates: true });
   }
 }
 
@@ -377,8 +424,8 @@ export async function buildOrgBillingSummaryLive(
     return buildOrgBillingSummary(orgId);
   }
 
-  const [orgRes, subRes, plans, settings, usage, eventsRes, invoicesRes] = await Promise.all([
-    supabase.from('organizations').select('id, name, organization_type, status, owner_user_id, billing_email').eq('id', orgId).maybeSingle(),
+  const [orgRes, subRes, plans, settings, usage, eventsRes, invoicesRes, walletRes] = await Promise.all([
+    supabase.from('organizations').select('id, name, organization_type, commercial_model, status, owner_user_id, billing_email').eq('id', orgId).maybeSingle(),
     supabase
       .from('organization_subscriptions')
       .select('*')
@@ -401,12 +448,29 @@ export async function buildOrgBillingSummaryLive(
       .eq('organization_id', orgId)
       .order('issued_at', { ascending: false })
       .limit(10),
+    supabase.from('organization_ai_credit_wallets')
+      .select('ai_requests_remaining,ai_tokens_remaining,total_ai_requests_purchased,total_ai_tokens_purchased')
+      .eq('organization_id', orgId).maybeSingle(),
   ]);
 
   const org = orgRes.data;
   const planById = new Map(plans.map((p) => [p.id, p]));
   const subRow = subRes.data;
-  const plan = subRow ? planById.get(subRow.plan_id) || plans.find((p) => p.planKey === subRow.plan_snapshot?.plan_key) || null : null;
+  const livePlan = subRow ? planById.get(subRow.plan_id) || plans.find((p) => p.planKey === subRow.plan_snapshot?.plan_key) || null : null;
+  const snapshot = subRow?.plan_snapshot && typeof subRow.plan_snapshot === 'object' ? subRow.plan_snapshot : {};
+  const snapshotLimits = snapshot.limits && typeof snapshot.limits === 'object' ? snapshot.limits : {};
+  const plan = livePlan
+    ? {
+        ...livePlan,
+        planKey: String(snapshot.plan_key || livePlan.planKey),
+        name: String(snapshot.name || livePlan.name),
+        currency: (snapshot.currency || livePlan.currency) as SubscriptionPlan['currency'],
+        monthlyPriceMinor: Number(snapshot.monthly_price_minor ?? livePlan.monthlyPriceMinor),
+        annualPriceMinor: Number(snapshot.annual_price_minor ?? livePlan.annualPriceMinor),
+        limits: { ...livePlan.limits, ...snapshotLimits },
+        entitledModules: Array.isArray(snapshot.entitled_modules) ? snapshot.entitled_modules : livePlan.entitledModules,
+      }
+    : null;
 
   const sub: OrganizationSubscriptionRecord | null = subRow
     ? {
@@ -443,7 +507,7 @@ export async function buildOrgBillingSummaryLive(
   }
 
   const lifecycle = evaluateLifecyclePure(
-    org ? { organizationType: org.organization_type, status: org.status } : null,
+    org ? { organizationType: org.organization_type, status: org.status, commercialModel: org.commercial_model } : null,
     sub,
     settings,
     lifecycleNow,
@@ -464,7 +528,27 @@ export async function buildOrgBillingSummaryLive(
       .eq('id', sub.id);
   }
 
+  const walletRow = walletRes.data;
+  const aiCreditWallet = {
+    aiRequestsRemaining: Number(walletRow?.ai_requests_remaining || 0),
+    aiTokensRemaining: Number(walletRow?.ai_tokens_remaining || 0),
+    totalAiRequestsPurchased: Number(walletRow?.total_ai_requests_purchased || 0),
+    totalAiTokensPurchased: Number(walletRow?.total_ai_tokens_purchased || 0),
+  };
   const meters = computeUsageMetersFromValues(usage, plan, sub, settings);
+  // Keep the meter's remaining amount equal to unused included allowance plus
+  // the live wallet balance. Once included usage is exhausted, do not subtract
+  // paid overage a second time from the already-debited wallet balance.
+  for (const meter of meters) {
+    if (meter.metric === 'ai_requests') {
+      meter.limit = Math.max(meter.limit, meter.used) + aiCreditWallet.aiRequestsRemaining;
+    }
+    if (meter.metric === 'ai_tokens') {
+      meter.limit = Math.max(meter.limit, meter.used) + aiCreditWallet.aiTokensRemaining;
+    }
+    meter.percent = meter.limit > 0 ? Math.min(100, Math.round((meter.used / meter.limit) * 100)) : meter.used > 0 ? 100 : 0;
+    meter.warningTier = meter.percent >= 100 ? 100 : meter.percent >= 80 ? 80 : meter.percent >= 50 ? 50 : 0;
+  }
   const activeWarnings = meters.filter((m) => m.warningTier >= 50);
   const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
     (max, m) => (m.warningTier > max ? m.warningTier : max),
@@ -525,6 +609,7 @@ export async function buildOrgBillingSummaryLive(
     organizationName: org?.name || 'Workspace',
     subscription: sub,
     plan,
+    aiCreditWallet,
     lifecycleState: lifecycle.lifecycleState,
     isReadOnly: lifecycle.isReadOnly,
     dataPreserved: true,
@@ -539,6 +624,33 @@ export async function buildOrgBillingSummaryLive(
     recentEvents,
     invoices,
   };
+}
+
+export async function resolveAvailableAiCompletionTokensLive(
+  supabase: SupabaseClient,
+  orgId: string,
+  systemInstruction: string,
+  prompt: string,
+  maximumCompletionTokens = 4096
+): Promise<number> {
+  const summary = await buildOrgBillingSummaryLive(supabase, orgId);
+  const meter = summary.meters.find((item) => item.metric === 'ai_tokens');
+  if (!meter) {
+    const err: any = new Error('The workspace AI token allowance could not be verified.');
+    err.status = 503;
+    throw err;
+  }
+  const remaining = Math.max(0, meter.limit - meter.used);
+  const promptEstimate = Math.ceil((systemInstruction.length + prompt.length) / 3.3 * 1.25);
+  const available = Math.min(maximumCompletionTokens, Math.floor(remaining - promptEstimate));
+  if (available < 128) {
+    const err: any = new Error('This AI task would exceed the remaining workspace token allowance. Buy an additional AI credit pack or wait for the next monthly allowance.');
+    err.status = 402;
+    err.code = 'AI_TOKEN_LIMIT_REACHED';
+    err.upgradeRequired = true;
+    throw err;
+  }
+  return available;
 }
 
 export async function checkMutationAllowedAndQuotaLive(
@@ -675,6 +787,11 @@ export async function activateTrialLive(
         current_period_end: trialEnds.toISOString(),
         read_only_locked_at: null,
         seats_limit: settings.trialDefaultLimits.seats,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .eq('id', existingSub.id)
       .select('*')
@@ -698,6 +815,11 @@ export async function activateTrialLive(
         current_period_start: now.toISOString(),
         current_period_end: trialEnds.toISOString(),
         seats_limit: settings.trialDefaultLimits.seats,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .select('*')
       .single();
@@ -829,6 +951,11 @@ export async function upgradeSubscriptionLive(
         current_period_start: now.toISOString(),
         current_period_end: periodEnd.toISOString(),
         seats_limit: plan.limits.users,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .eq('id', existingSub.id)
       .select('*')
@@ -850,6 +977,11 @@ export async function upgradeSubscriptionLive(
         current_period_start: now.toISOString(),
         current_period_end: periodEnd.toISOString(),
         seats_limit: plan.limits.users,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .select('*')
       .single();

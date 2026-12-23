@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateLifecyclePure } from '../server/trialEngine.ts';
+import { evaluateLifecyclePure, getAiCreditMeterLimit } from '../server/trialEngine.ts';
 
 const settings = { defaultGracePeriodDays: 2, trialEndingSoonThresholdDays: 3 } as any;
 const org = { organizationType: 'client', status: 'active' } as any;
@@ -62,4 +62,26 @@ test('past-due subscription does not start grace before the paid period ends', (
   const result = evaluateLifecyclePure(org, pastDue(), settings, periodEnd - 60_000, 2);
   assert.equal(result.lifecycleState, 'past_due');
   assert.equal(result.isReadOnly, false);
+});
+
+
+test('AI credit allowance includes unused included quota and remaining wallet balance', () => {
+  const limit = getAiCreditMeterLimit(1000, 800, 500);
+  assert.equal(limit, 1500);
+  assert.equal(limit - 800, 700);
+});
+
+test('AI overage is not subtracted a second time after wallet debit', () => {
+  const limit = getAiCreditMeterLimit(1000, 1200, 300);
+  assert.equal(limit, 1500);
+  assert.equal(limit - 1200, 300);
+});
+
+test('unused wallet balance rolls forward into a new monthly allowance', () => {
+  const limit = getAiCreditMeterLimit(1000, 0, 300);
+  assert.equal(limit, 1300);
+});
+
+test('AI allowance remains package-only when no prepaid credits remain', () => {
+  assert.equal(getAiCreditMeterLimit(1000, 1200, 0), 1200);
 });

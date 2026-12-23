@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Express, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { buildOrgBillingSummaryLive, checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string | string[]) => Promise<boolean>;
@@ -42,6 +43,50 @@ function providerFrom(value: unknown): ProviderKey | null {
 function oauthError(res: Response, message: string, status = 400) {
   return res.status(status).send(`<!doctype html><html><body><h2>Connection not completed</h2><p>${message.replace(/[<>&"]/g, '')}</p><p>You can close this window and return to DSP CRM.</p></body></html>`);
 }
+async function getExternalProviderQuotaError(
+  serviceDb: SupabaseClient,
+  orgId: string,
+  provider: ProviderKey
+): Promise<{ status: number; message: string } | null> {
+  const category = PROVIDERS[provider].category;
+  if (category !== 'social' && category !== 'advertising') return null;
+
+  const metric = category === 'social' ? 'social_accounts' : 'ad_accounts';
+  const { data: existing } = await serviceDb.from('integration_connections')
+    .select('id,status')
+    .eq('organization_id', orgId)
+    .eq('provider_key', provider)
+    .maybeSingle();
+
+  // Reauthorising an already-connected provider does not consume another slot.
+  if (existing?.status === 'connected') return null;
+
+  const mutationGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId, metric, 1);
+  if (!mutationGate.allowed) {
+    return { status: mutationGate.statusCode, message: mutationGate.reason || 'The workspace has reached its connected-account allowance.' };
+  }
+
+  const summary = await buildOrgBillingSummaryLive(serviceDb, orgId);
+  if (!summary.plan) return { status: 402, message: 'An active subscription is required before connecting another advertising or social account.' };
+  const { count, error } = await serviceDb.from('integration_connections')
+    .select('id', { count: 'exact', head: true })
+    .eq('organization_id', orgId)
+    .eq('category', category)
+    .eq('status', 'connected');
+  if (error) return { status: 503, message: 'Unable to verify the current connected-account allowance.' };
+
+  const limit = category === 'social'
+    ? Number(summary.plan.limits.socialAccounts || 0)
+    : Number(summary.plan.limits.adAccounts || 0);
+  if ((count || 0) >= limit) {
+    return {
+      status: 402,
+      message: `Your ${summary.plan.name} package allows ${limit} connected ${category === 'social' ? 'social' : 'advertising'} account(s). Purchase an upgrade or remove an existing connection to continue.`,
+    };
+  }
+  return null;
+}
+
 export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAuth, assertOrgAccess, fetchImpl = fetch }: Options): void {
   app.get('/api/integrations/:provider/oauth/start', requireAuth, async (req: any, res: Response) => {
     try {
@@ -51,6 +96,14 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const orgId = text(req.headers['x-organization-id']);
       if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, orgId);
+      if (!lifecycleGate.allowed) return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
+      const quotaError = await getExternalProviderQuotaError(serviceDb, orgId, provider);
+      if (quotaError) return res.status(quotaError.status).json({
+        error: quotaError.message,
+        upgradeRequired: true,
+        code: 'CONNECTED_ACCOUNT_LIMIT_REACHED',
+      });
       const config = credentials(provider);
       if (!config.clientId || !config.clientSecret) {
         return res.status(503).json({ error: `${PROVIDERS[provider].label} OAuth credentials are not configured on the server yet.` });
@@ -115,6 +168,11 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       }
       const redirectUri = callbackUri(provider);
       if (session.redirect_uri !== redirectUri) return oauthError(res, 'The registered callback URL does not match this authorization.');
+
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(serviceDb, session.organization_id);
+      if (!lifecycleGate.allowed) return oauthError(res, lifecycleGate.reason || 'This workspace must renew its subscription before connecting providers.', lifecycleGate.statusCode);
+      const quotaError = await getExternalProviderQuotaError(serviceDb, session.organization_id, provider);
+      if (quotaError) return oauthError(res, quotaError.message, quotaError.status);
 
       if (provider === 'google_gmail') {
         // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating

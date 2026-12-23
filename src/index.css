@@ -4,18 +4,18 @@
   --dsp-green: #16834b;
   --dsp-green-2: #20a15d;
   --dsp-green-hover: #116d3e;
-  --dsp-sidebar: #10251a;
-  --dsp-sidebar-box: #1b3627;
-  --dsp-sidebar-line: #294033;
+  --dsp-sidebar: #ffffff;
+  --dsp-sidebar-box: #f7faf8;
+  --dsp-sidebar-line: #e6ece8;
   --dsp-ink: #15221b;
   --dsp-muted: #718078;
   --dsp-line: #e6ece8;
-  --dsp-bg: #f5f8f6;
+  --dsp-bg: #f4f7f5;
   --dsp-white: #ffffff;
   --dsp-soft: #eaf5ee;
   --dsp-amber: #a96a12;
   --dsp-red: #c14b4b;
-  --dsp-shadow: 0 10px 35px rgba(23, 49, 34, 0.06);
+  --dsp-shadow: 0 6px 24px rgba(21, 42, 29, 0.045);
 }
 
 * {
@@ -41,8 +41,8 @@ body {
 }
 
 h1, h2, h3, h4, h5, h6, .font-display {
-  font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: -0.025em;
+  font-family: "Manrope", "Inter", ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.03em;
 }
 
 button, input, select, textarea {
@@ -208,3 +208,63 @@ button, input, select, textarea {
   }
 }
 
+
+/* DSP SMART dashboard design system — calm, structured, high-clarity SaaS UI */
+.dsp-app-shell {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 92% 0%, rgba(22, 131, 75, 0.045), transparent 28rem),
+    var(--dsp-bg);
+}
+.dsp-app-shell button,
+.dsp-app-shell a,
+.dsp-app-shell input,
+.dsp-app-shell select,
+.dsp-app-shell textarea {
+  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+  transition-duration: 160ms;
+  transition-timing-function: ease-out;
+}
+.dsp-app-shell :focus-visible {
+  outline: 3px solid rgba(22, 131, 75, 0.22);
+  outline-offset: 2px;
+}
+.dsp-sidebar {
+  scrollbar-gutter: stable;
+}
+.dsp-main-content {
+  animation: dspDashboardEnter 260ms ease-out both;
+}
+.dsp-page-header {
+  isolation: isolate;
+}
+.dsp-kpi-card {
+  border-radius: 16px;
+  box-shadow: 0 5px 22px rgba(21, 42, 29, 0.035);
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+.dsp-kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(21, 42, 29, 0.075);
+  border-color: #cbded1;
+}
+.dsp-app-shell [class~="text-[10px]"] { font-size: 11px !important; line-height: 1.4 !important; }
+.dsp-app-shell [class~="text-[11px]"] { font-size: 12px !important; line-height: 1.45 !important; }
+.dsp-app-shell [class~="text-[12px]"] { font-size: 13px !important; line-height: 1.45 !important; }
+.dsp-app-shell [class~="rounded-[10px]"],
+.dsp-app-shell [class~="rounded-[11px]"],
+.dsp-app-shell [class~="rounded-[12px]"],
+.dsp-app-shell [class~="rounded-[13px]"] { border-radius: 14px; }
+@keyframes dspDashboardEnter {
+  from { opacity: 0.72; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsp-main-content { animation: none !important; }
+  .dsp-kpi-card:hover { transform: none; }
+  .dsp-app-shell button, .dsp-app-shell a { transition: none !important; }
+}
+@media (max-width: 767px) {
+  .dsp-main-content { padding: 16px 14px 36px !important; }
+  .dsp-page-header { border-radius: 14px; }
+}

@@ -35,7 +35,7 @@ import {
   recordAuditLogDb,
 } from './supabaseRepo.ts';
 import { userHasStaffModuleCapability } from './staffPortalRoutes.ts';
-import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
+import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive, resolveAvailableAiCompletionTokensLive } from './trialEngine.ts';
 import { normalizeEnvValue } from './dataStore.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
@@ -1339,7 +1339,8 @@ STRICT GROUNDING RULES:
         2
       );
 
-      const aiResponse = await client.generateJson({ systemInstruction, prompt });
+      const maxCompletionTokens = await resolveAvailableAiCompletionTokensLive(db, orgId, systemInstruction, prompt, 6144);
+      const aiResponse = await client.generateJson({ systemInstruction, prompt, maxCompletionTokens });
       const raw = aiResponse.data || {};
       const result: ContentBrainstormResult = {
         summary: String(raw.summary || `Editorial strategy for ${ctx.brandProfile.businessName || ctx.organization.name}.`),
@@ -1470,7 +1471,8 @@ STRICT RULES:
         2
       );
 
-      const aiResponse = await client.generateJson({ systemInstruction, prompt });
+      const maxCompletionTokens = await resolveAvailableAiCompletionTokensLive(db, orgId, systemInstruction, prompt, 8192);
+      const aiResponse = await client.generateJson({ systemInstruction, prompt, maxCompletionTokens });
       const raw = aiResponse.data || {};
       const actor = req.user as UserProfile;
 

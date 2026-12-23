@@ -10,7 +10,7 @@ import {
 import { isValidSupabaseKey, normalizeEnvValue } from './dataStore.ts';
 import { mapMetaGraphOAuthError } from './metaOAuthConfig.ts';
 import { resolvePlatformAdminAuthorization } from './platformAdminAuth.ts';
-import { buildOrgBillingSummaryLive } from './trialEngine.ts';
+import { buildOrgBillingSummaryLive, checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import {
   canUserAccessOrganizationDb,
   getUserPermissionsForOrgDb,
@@ -41,6 +41,8 @@ export interface MetaOAuthOptions {
   canUserAccessOrg?: typeof canUserAccessOrganizationDb;
   getUserPermissionsForOrg?: typeof getUserPermissionsForOrgDb;
   recordAuditLog?: typeof recordAuditLogDb;
+  checkMutationAllowed?: typeof checkMutationAllowedAndQuotaLive;
+  getBillingSummary?: typeof buildOrgBillingSummaryLive;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -327,6 +329,8 @@ export function registerMetaOAuthRoutes(
     canUserAccessOrg = canUserAccessOrganizationDb,
     getUserPermissionsForOrg = getUserPermissionsForOrgDb,
     recordAuditLog = recordAuditLogDb,
+    checkMutationAllowed = checkMutationAllowedAndQuotaLive,
+    getBillingSummary = buildOrgBillingSummaryLive,
   }: MetaOAuthOptions
 ): void {
   const windowMs = rateLimit?.windowMs ?? 60_000;
@@ -361,6 +365,10 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: orgError });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowed(serviceDb, orgId);
+      if (!lifecycleGate.allowed) {
+        return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
+      }
 
       const config = resolveMetaOAuthConfig({ requireSecret: true });
 
@@ -662,6 +670,10 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: orgError });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowed(serviceDb, orgId);
+      if (!lifecycleGate.allowed) {
+        return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
+      }
 
       const config = resolveMetaOAuthConfig({ requireSecret: true });
 
@@ -781,6 +793,10 @@ export function registerMetaOAuthRoutes(
         return res.status(400).json({ error: 'Invalid Meta ad account ID.' });
       }
       if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+      const lifecycleGate = await checkMutationAllowed(serviceDb, orgId);
+      if (!lifecycleGate.allowed) {
+        return res.status(lifecycleGate.statusCode).json({ error: lifecycleGate.reason, upgradeRequired: true });
+      }
 
       const config = resolveMetaOAuthConfig({ requireSecret: true });
 
@@ -806,7 +822,7 @@ export function registerMetaOAuthRoutes(
         return res.status(409).json({ error: 'Connect a Meta account first.' });
       }
       if (!connection.external_account_id) {
-        const summary = await buildOrgBillingSummaryLive(serviceDb, orgId);
+        const summary = await getBillingSummary(serviceDb, orgId);
         const adMeter = summary.meters.find((meter) => meter.metric === 'ad_accounts');
         const { count: selectedAccounts, error: countError } = await serviceDb.from('integration_connections')
           .select('id', { count: 'exact', head: true }).eq('organization_id', orgId)

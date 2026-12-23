@@ -21,7 +21,7 @@ import {
   DEFAULT_PADDY_TEXT_MODEL,
   resolvePaddyTextModelConfig,
 } from './openaiConfig.ts';
-import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
+import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive, resolveAvailableAiCompletionTokensLive } from './trialEngine.ts';
 import { recordAuditLogDb } from './supabaseRepo.ts';
 import {
   buildAndromedaReadinessReport,
@@ -56,6 +56,7 @@ export interface OpenAiTextClient {
     systemInstruction: string;
     prompt: string;
     schema?: any;
+    maxCompletionTokens?: number;
   }): Promise<{
     data: any;
     modelUsed: string;
@@ -80,7 +81,7 @@ export function createOpenAiTextClient(
   const modelConfig = resolvePaddyTextModelConfig();
 
   return {
-    async generateJson({ systemInstruction, prompt }) {
+    async generateJson({ systemInstruction, prompt, maxCompletionTokens }) {
       const { json, modelUsed } = await callOpenAiChatWithFallback({
         apiKey: resolvedKey,
         modelCandidates: modelConfig.candidates,
@@ -89,6 +90,7 @@ export function createOpenAiTextClient(
           { role: 'user', content: prompt },
         ],
         responseFormat: { type: 'json_object' },
+        maxCompletionTokens,
         temperature: 0.25,
         timeoutMs: 45_000,
         fetchImpl,
@@ -753,7 +755,10 @@ STRICT GROUNDING & ANDROMEDA READINESS RULES:
     2
   );
 
-  const aiResponse = await client.generateJson({ systemInstruction, prompt });
+  const maxCompletionTokens = await resolveAvailableAiCompletionTokensLive(
+    db, orgId, systemInstruction, prompt, 8192
+  );
+  const aiResponse = await client.generateJson({ systemInstruction, prompt, maxCompletionTokens });
   const rawResult = aiResponse.data || {};
   let aiBlueprint: PaddyAiBlueprintData = rawResult.aiBlueprint || rawResult;
 

@@ -826,11 +826,32 @@ export interface AdminWorkspaceAccessLog {
   revokedAt: string | null;
 }
 
+export interface AiCreditWallet {
+  aiRequestsRemaining: number;
+  aiTokensRemaining: number;
+  totalAiRequestsPurchased: number;
+  totalAiTokensPurchased: number;
+}
+
+export interface AiCreditPack {
+  id: string;
+  packKey: string;
+  name: string;
+  description: string;
+  aiRequests: number;
+  aiTokens: number;
+  priceMinor: number;
+  currency: CurrencyCode;
+  isActive: boolean;
+  sortOrder: number;
+}
+
 export interface OrgBillingSummary {
   organizationId: string;
   organizationName: string;
   subscription: OrganizationSubscriptionRecord | null;
   plan: SubscriptionPlan | null;
+  aiCreditWallet?: AiCreditWallet;
   lifecycleState: TrialLifecycleState;
   isReadOnly: boolean;
   dataPreserved: boolean;

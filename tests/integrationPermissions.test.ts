@@ -513,7 +513,7 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
         'organization_subscriptions', 'subscription_plans', 'platform_settings',
         'organization_usage_counters', 'contacts', 'workflows', 'marketing_campaigns',
         'ad_campaigns', 'programmatic_campaigns', 'business_goals', 'brand_creative_assets',
-        'subscription_events', 'invoices',
+        'subscription_events', 'invoices', 'organization_ai_credit_wallets',
       ]);
       if (billingTables.has(table)) {
         const rows: any[] = [];
@@ -645,6 +645,8 @@ function makeIntegrationAuthHarness() {
       canUserAccessOrg: canUserAccessOrganizationDb,
       getUserPermissionsForOrg: getUserPermissionsForOrgDb,
       recordAuditLog: async () => {},
+      checkMutationAllowed: async () => ({ allowed: true, statusCode: 200 }),
+      getBillingSummary: async () => ({ meters: [{ metric: 'ad_accounts', limit: 100 }, { metric: 'social_accounts', limit: 100 }] } as any),
       fetchImpl: fetchMock,
       rateLimit: { windowMs: 60_000, startMax: 50, callbackMax: 50 },
     },
@@ -655,6 +657,8 @@ function makeIntegrationAuthHarness() {
       canUserAccessOrg: canUserAccessOrganizationDb,
       getUserPermissionsForOrg: getUserPermissionsForOrgDb,
       recordAuditLog: async () => {},
+      checkMutationAllowed: async () => ({ allowed: true, statusCode: 200 }),
+      getBillingSummary: async () => ({ meters: [{ metric: 'ad_accounts', limit: 100 }, { metric: 'social_accounts', limit: 100 }] } as any),
       fetchImpl: fetchMock,
       stateSecret: 'integration_test_state_secret_123456',
     },
