@@ -99,13 +99,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     activeOrganization?.organizationType === 'internal'
   );
 
-  const isEntitled = (moduleKey: string) => {
-    if (user?.isPlatformSuperAdmin || isPlatformAdmin) return true;
-    if (activeOrgId === 'all') return true;
-    if (!activeOrganization) return true;
-    return activeOrganization.entitledModules.includes(moduleKey);
-  };
-
   const sectionHelp: Partial<Record<NavSectionKey, string>> = {
     dashboard: 'Your high-level workspace overview, priorities and recent activity.',
     clients: 'Manage client workspaces and their account-level information.',
@@ -190,39 +183,39 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Growth engine',
       items: [
-        { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: canOpen(['crm.read','crm.write']) && isEntitled('crm') },
-        { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: canOpen(['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write']) && isEntitled('crm') },
-        { key: 'email_marketing', label: 'Email Marketing Studio', icon: <Mail className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
-        { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) && isEntitled('marketing') },
-        { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: canOpen(['content.read','content.write']) && isEntitled('content') },
-        { key: 'ai_video', label: 'AI Video Generation', icon: <Clapperboard className="w-4 h-4" />, visible: canOpen(['ai.use','content.read','content.write']) && isEntitled('content') },
-        { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: canOpen(['ads.read','ads.write']) && isEntitled('ads') },
+        { key: 'crm', label: 'CRM & pipeline', icon: <Target className="w-4 h-4" />, visible: canOpen(['crm.read','crm.write']) },
+        { key: 'engagement', label: 'Lead engagement', icon: <MessageCircle className="w-4 h-4" />, visible: canOpen(['engagement.read','engagement.write','crm.read','crm.write','marketing.read','marketing.write']) },
+        { key: 'email_marketing', label: 'Email Marketing Studio', icon: <Mail className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) },
+        { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) },
+        { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: canOpen(['content.read','content.write']) },
+        { key: 'ai_video', label: 'AI Video Generation', icon: <Clapperboard className="w-4 h-4" />, visible: canOpen(['ai.use','content.read','content.write']) },
+        { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: canOpen(['ads.read','ads.write']) },
         {
           key: 'inbox',
           label: 'Unified inbox',
           icon: <Mail className="w-4 h-4" />,
           badge: openInboxCount > 0 ? openInboxCount : undefined,
-          visible: canOpen(['inbox.read','inbox.write','inbox.reply']) && isEntitled('inbox'),
+          visible: canOpen(['inbox.read','inbox.write','inbox.reply']),
         },
       ],
     },
     {
       title: 'Programmatic advertising',
       items: [
-        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming soon', visible: canOpen(['programmatic.read','programmatic.write']) && isEntitled('programmatic') },
-        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('publishers')) },
-        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('inventory')) },
-        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('supply')) },
+        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming soon', visible: canOpen(['programmatic.read','programmatic.write']) },
+        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['publishers.read','publishers.write']) },
+        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['inventory.read','inventory.write']) },
+        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['supply.read','supply.write']) },
       ],
     },
     {
       title: 'Intelligence & operations',
       items: [
-        { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: canOpen(['ai.use']) && isEntitled('ai') },
-        { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: canOpen(['automation.read','automation.write']) && isEntitled('automation') },
-        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff && isEntitled('students') },
-        { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: canOpen(['integrations.read','integrations.write']) && isEntitled('integrations') },
-        { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('imports')) },
+        { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: canOpen(['ai.use']) },
+        { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: canOpen(['automation.read','automation.write']) },
+        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff },
+        { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: canOpen(['integrations.read','integrations.write']) },
+        { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && canOpen(['imports.write','crm.write']) },
         {
           key: 'team',
           label: 'Team & approvals',
@@ -253,11 +246,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                   billingSummary.lifecycleState === 'grace_period')
             ),
         },
-        { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: canOpen(['contracts.read','contracts.write','finance.read','billing.read']) && !isPureStaff && isEntitled('finance') },
+        { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: canOpen(['contracts.read','contracts.write','finance.read','billing.read']) && !isPureStaff },
         { key: 'billing', label: 'Plans & billing', icon: <CreditCard className="w-4 h-4" />, visible: canOpen(['billing.read','org.manage']) && !isPureStaff },
-        { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: canOpen(['finance.read','finance.write']) && !isPureStaff && isEntitled('finance') },
-        { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: canOpen(['reports.read','okr.read','okr.review']) && isEntitled('reports') },
-        { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: canOpen(['reports.read']) && isEntitled('reports') },
+        { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: canOpen(['finance.read','finance.write']) && !isPureStaff },
+        { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: canOpen(['reports.read','okr.read','okr.review']) },
+        { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: canOpen(['reports.read']) },
         { key: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" />, visible: canOpen(['org.manage','settings.manage']) && !isPureStaff },
       ],
     },
@@ -284,7 +277,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[258px] bg-[#10251a] text-[#dce9df] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`w-[272px] bg-[#10251a] text-[#dce9df] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -297,7 +290,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
             <strong className="text-[16px] tracking-[0.5px] text-white block leading-tight">
               DSP SMART
             </strong>
-            <small className="block text-[#9eb5a5] text-[10px] tracking-[1.5px] mt-[1px] uppercase">
+            <small className="block text-[#9eb5a5] text-[11px] tracking-[1.5px] mt-[1px] uppercase">
               Growth Operating System
             </small>
           </div>
@@ -305,7 +298,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
 
         {/* Workspace Switcher */}
         <div className="my-[16px] mx-[3px] p-[11px] bg-[#1b3627] border border-[#31513c] rounded-[12px]">
-          <label className="block text-[10px] text-[#9fb6a5] uppercase tracking-[1px] mb-[7px] font-bold">
+          <label className="block text-[11px] text-[#9fb6a5] uppercase tracking-[1px] mb-[7px] font-bold">
             Active workspace
           </label>
           <select
@@ -317,7 +310,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                 setCurrentSection('dashboard');
               }
             }}
-            className="w-full bg-[#10251a] text-white border border-[#3b5b46] p-[8px_9px] rounded-[8px] text-[12px] outline-none cursor-pointer"
+            className="w-full bg-[#10251a] text-white border border-[#3b5b46] p-[8px_9px] rounded-[8px] text-[13px] outline-none cursor-pointer"
           >
             {organizations.map((org) => (
               <option key={org.id} value={org.id}>
@@ -334,7 +327,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
             if (visibleItems.length === 0) return null;
             return (
               <div key={grp.title} className="my-2">
-                <div className="px-[11px] py-[6px] text-[#829d8b] text-[10px] uppercase tracking-[1.3px] font-bold">
+                <div className="px-[11px] py-[6px] text-[#829d8b] text-[11px] uppercase tracking-[1.3px] font-bold">
                   {grp.title}
                 </div>
                 <div className="space-y-0.5">
@@ -357,10 +350,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                           {item.icon}
                         </span>
                         <span className="truncate">{item.label}</span>
-                        {item.status && <span className="ml-auto shrink-0 rounded-full border border-[#d3b76b]/30 bg-[#8b6a25]/20 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#f2d58b]">{item.status}</span>}
+                        {item.status && <span className="ml-auto shrink-0 rounded-full border border-[#d3b76b]/30 bg-[#8b6a25]/20 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#f2d58b]">{item.status}</span>}
                         {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
                         {item.badge !== undefined && (
-                          <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[10px] font-extrabold tabular-nums">
+                          <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[11px] font-extrabold tabular-nums">
                             {item.badge}
                           </span>
                         )}
@@ -374,16 +367,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         </nav>
 
         {/* Bottom User Profile & Sign Out */}
-        <div className="mt-4 border-t border-[#294033] pt-3 px-2 text-[#9fb5a5] text-[11px]">
-          <div className="text-[10px] text-[#829d8b] mb-2">DSP SMART v3.0 · Production Build</div>
+        <div className="mt-4 border-t border-[#294033] pt-3 px-2 text-[#9fb5a5] text-[12px]">
+          <div className="text-[11px] text-[#829d8b] mb-2">DSP SMART v3.0 · Production Build</div>
           <div className="flex items-center justify-between gap-2 text-white">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-[#d8f0e1] text-[#17633a] flex items-center justify-center font-extrabold text-xs shrink-0">
                 {user?.avatarInitials || 'U'}
               </div>
               <div className="min-w-0">
-                <strong className="text-[12px] block truncate">{user?.fullName}</strong>
-                <div className="text-[10px] text-[#9fb5a5] truncate">
+                <strong className="text-[13px] block truncate">{user?.fullName}</strong>
+                <div className="text-[11px] text-[#9fb5a5] truncate">
                   {user?.isPlatformSuperAdmin ? 'Super administrator' : 'Workspace member'}
                 </div>
               </div>

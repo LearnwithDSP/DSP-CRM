@@ -373,10 +373,10 @@ const DspSmartShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#f5f8f6] text-[#15221b]">
+    <div className="min-h-screen flex bg-[#f7f9f7] text-[#15221b]">
       <Sidebar isOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
 
-      <main className="flex-1 md:ml-[258px] min-w-0 flex flex-col">
+      <main className="flex-1 md:ml-[272px] min-w-0 flex flex-col">
         <Topbar
           onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)}
           globalSearch={globalSearch}
@@ -391,7 +391,7 @@ const DspSmartShell: React.FC = () => {
           guideOpen={guideOpen}
         />
 
-        <div className="p-4 md:p-[28px_30px_50px] max-w-[1500px] w-full mx-auto">
+        <div className="dsp-workspace-content p-4 md:p-[30px_34px_54px] max-w-[1600px] w-full mx-auto">
           {currentSection !== 'platform_admin' && <TrialAndUsageBanner />}
           <Suspense fallback={<div className="min-h-[420px] rounded-xl border border-[#e6ece8] bg-white p-6 animate-pulse"><div className="h-5 w-48 rounded bg-[#edf2ee]"/><div className="mt-4 h-3 w-72 max-w-full rounded bg-[#f1f4f2]"/><div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3"><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/></div></div>}>{renderSection()}</Suspense>
         </div>

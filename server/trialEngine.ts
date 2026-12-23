@@ -120,6 +120,8 @@ export function computeUsageMetersFromValues(
       percent: pct,
       warningTier,
       unit: item.unit,
+      baseLimit: item.limit,
+      bonusLimit: 0,
     };
   });
 }
@@ -234,13 +236,13 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
   const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
-  const [counterRes, contactsCount, seatsCount, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount, socialAccountsCount, goalsCount, storageAssetsRes] =
+  const [counterRes, contactsCount, seatsCount, pendingInvitesRes, staffProfilesRes, workflowsCount, campaignsCount, adsCount, progCount, adAccountsCount, socialAccountsCount, goalsCount, storageAssetsRes] =
     await Promise.all([
       supabase
         .from('organization_usage_counters')
         .select('*')
         .eq('organization_id', orgId)
-        .order('period_start', { ascending: false })
+        .eq('period_start', periodStart)
         .limit(1)
         .maybeSingle(),
       supabase.from('contacts').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
@@ -249,6 +251,13 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .select('*', { count: 'exact', head: true })
         .eq('organization_id', orgId)
         .eq('membership_status', 'active'),
+      supabase.from('organization_invitations')
+        .select('email, expires_at')
+        .eq('organization_id', orgId)
+        .eq('status', 'pending'),
+      supabase.from('staff_profiles')
+        .select('id, employment_status')
+        .eq('organization_id', orgId),
       supabase
         .from('workflows')
         .select('*', { count: 'exact', head: true })
@@ -271,11 +280,10 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .neq('status', 'completed'),
       supabase
         .from('integration_connections')
-        .select('*', { count: 'exact', head: true })
+        .select('id, external_account_id')
         .eq('organization_id', orgId)
         .eq('category', 'advertising')
-        .eq('status', 'connected')
-        .not('external_account_id', 'is', null),
+        .eq('status', 'connected'),
       supabase.from('integration_connections').select('account_count')
         .eq('organization_id', orgId).eq('category', 'social').eq('status', 'connected'),
       supabase.from('business_goals').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
@@ -291,8 +299,15 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
     periodEnd: row?.period_end || periodEnd,
     aiRequestsUsed: Number(row?.ai_requests_used || 0),
     aiTokensUsed: Number(row?.ai_tokens_used || 0),
-    activeSeats: Math.max(seatsCount.count || 0, Number(row?.active_seats || 0)),
-    connectedAdAccounts: adAccountsCount.count || 0,
+    activeSeats: Math.max(
+      (seatsCount.count || 0) + (pendingInvitesRes.data || []).filter((invite: any) =>
+        !invite.expires_at || Date.parse(invite.expires_at) > now.getTime()
+      ).length,
+      (staffProfilesRes.data || []).filter((staff: any) =>
+        !['deactivated', 'suspended'].includes(String(staff.employment_status || '').toLowerCase())
+      ).length
+    ),
+    connectedAdAccounts: (adAccountsCount.data || []).filter((account: any) => Boolean(account.external_account_id)).length,
     connectedSocialAccounts: (socialAccountsCount.data || []).reduce((sum: number, row: any) => sum + Math.max(1, Number(row.account_count || 1)), 0),
     activeGoals: goalsCount.count || 0,
     activeCampaigns,
@@ -333,7 +348,7 @@ export async function incrementUsageCounterLive(
     .from('organization_usage_counters')
     .select('*')
     .eq('organization_id', orgId)
-    .order('period_start', { ascending: false })
+    .eq('period_start', periodStart)
     .limit(1)
     .maybeSingle();
 
@@ -464,7 +479,29 @@ export async function buildOrgBillingSummaryLive(
       .eq('id', sub.id);
   }
 
+  const emergencyPackRes = await supabase
+    .from('organization_ai_credit_packs')
+    .select('credits_granted, tokens_granted')
+    .eq('organization_id', orgId)
+    .eq('period_start', usage.periodStart.slice(0, 10))
+    .maybeSingle();
   const meters = computeUsageMetersFromValues(usage, plan, sub, settings);
+  const applyBonusAllowance = (metric: UsageMetricKey, bonus: number) => {
+    const meter = meters.find((item) => item.metric === metric);
+    if (!meter || !Number.isFinite(bonus) || bonus <= 0) return;
+    meter.bonusLimit = bonus;
+    meter.limit = Number(meter.baseLimit ?? meter.limit) + bonus;
+    meter.percent = meter.limit > 0
+      ? Math.min(100, Math.round((meter.used / meter.limit) * 100))
+      : meter.used > 0 ? 100 : 0;
+    meter.warningTier = meter.percent >= 100 ? 100
+      : meter.percent >= 80 ? 80
+      : meter.percent >= 50 ? 50 : 0;
+  };
+  if (!emergencyPackRes.error && emergencyPackRes.data) {
+    applyBonusAllowance('ai_requests', Number(emergencyPackRes.data.credits_granted || 0));
+    applyBonusAllowance('ai_tokens', Number(emergencyPackRes.data.tokens_granted || 0));
+  }
   const activeWarnings = meters.filter((m) => m.warningTier >= 50);
   const highestWarningTier = activeWarnings.reduce<0 | 50 | 80 | 100>(
     (max, m) => (m.warningTier > max ? m.warningTier : max),
@@ -584,7 +621,25 @@ export async function checkMutationAllowedAndQuotaLive(
     };
   }
 
-  if (metric && summary.subscription) {
+  const shouldEnforcePlanLimits = Boolean(summary.subscription) || summary.lifecycleState === 'no_subscription';
+  if (metric && shouldEnforcePlanLimits) {
+    if (metric === 'ai_requests') {
+      const tokenMeter = summary.meters.find((m) => m.metric === 'ai_tokens');
+      if (tokenMeter && tokenMeter.used >= tokenMeter.limit) {
+        return {
+          allowed: false,
+          statusCode: 402,
+          reason: `Your AI token allowance is exhausted (${tokenMeter.used.toLocaleString()}/${tokenMeter.limit.toLocaleString()}). Request a plan upgrade to continue.`,
+          upgradePrompt: {
+            trigger: 'ai_tokens_limit_reached',
+            currentUsed: tokenMeter.used,
+            limit: tokenMeter.limit,
+            warningTier: 100,
+            lifecycleState: summary.lifecycleState,
+          },
+        };
+      }
+    }
     const targetMeter = summary.meters.find((m) => m.metric === metric);
     if (targetMeter && targetMeter.used + increment > targetMeter.limit) {
       return {

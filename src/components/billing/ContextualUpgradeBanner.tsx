@@ -1,11 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, Lock, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Lock, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { apiRequest } from '../../services/apiClient';
 import { ModalShell, StatusLabel } from '../ui/DataPrimitives';
 import type { UsageMetricKey } from '../../types/dspSmart';
 
+type EmergencyAiCreditStatus = {
+  used: number;
+  baseLimit: number;
+  creditsGranted: number;
+  totalLimit: number;
+  remaining: number;
+  baseTokenLimit: number;
+  tokensUsed: number;
+  tokensGranted: number;
+  totalTokenLimit: number;
+  tokensRemaining: number;
+  canClaim: boolean;
+  packClaimed: boolean;
+};
+
 export const TrialAndUsageBanner: React.FC = () => {
-  const { workspace, setCurrentSection, user, activeOrganization } = useApp();
+  const { workspace, setCurrentSection, user, activeOrganization, activeOrgId, showToast } = useApp();
   const bs = workspace?.billingSummary;
   const trialEndsAt = bs?.subscription?.trialEndsAt || null;
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
@@ -16,6 +32,52 @@ export const TrialAndUsageBanner: React.FC = () => {
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [trialEndsAt]);
+  const canUseAi = Boolean(
+    user?.isPlatformSuperAdmin ||
+    workspace?.permissions.includes('*') ||
+    workspace?.permissions.includes('ai.use')
+  );
+  const [aiCreditStatus, setAiCreditStatus] = useState<EmergencyAiCreditStatus | null>(null);
+  const [claimingAiCredits, setClaimingAiCredits] = useState(false);
+
+  useEffect(() => {
+    if (!canUseAi || !activeOrgId || activeOrgId === 'all') {
+      setAiCreditStatus(null);
+      return;
+    }
+    setAiCreditStatus(null);
+    let cancelled = false;
+    const headers = { 'X-Organization-Id': activeOrgId };
+    apiRequest<EmergencyAiCreditStatus>('/api/billing/ai-credits/status', { headers })
+      .then((status) => { if (!cancelled) setAiCreditStatus(status); })
+      .catch(() => { if (!cancelled) setAiCreditStatus(null); });
+    return () => { cancelled = true; };
+  }, [activeOrgId, canUseAi]);
+
+  const claimEmergencyAiCredits = async () => {
+    if (!activeOrgId || activeOrgId === 'all' || claimingAiCredits) return;
+    setClaimingAiCredits(true);
+    const headers = { 'X-Organization-Id': activeOrgId };
+    try {
+      await apiRequest('/api/billing/ai-credits/emergency', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ reason: 'Urgent AI work' }),
+      });
+      const status = await apiRequest<EmergencyAiCreditStatus>('/api/billing/ai-credits/status', { headers });
+      setAiCreditStatus(status);
+      showToast('Emergency AI credits have been added to this workspace.');
+    } catch (error: any) {
+      showToast(error?.message || 'Emergency AI credits could not be claimed.');
+      try {
+        const status = await apiRequest<EmergencyAiCreditStatus>('/api/billing/ai-credits/status', { headers });
+        setAiCreditStatus(status);
+      } catch { /* Keep the last known status if the refresh also fails. */ }
+    } finally {
+      setClaimingAiCredits(false);
+    }
+  };
+
   const isAccountOwner = Boolean(user?.id && activeOrganization?.ownerUserId === user.id);
   const audited = workspace?.auditedAccessSession;
 
@@ -37,6 +99,37 @@ export const TrialAndUsageBanner: React.FC = () => {
           >
             Return to Control Centre
           </button>
+        </div>
+      )}
+
+      {aiCreditStatus && !bs?.isReadOnly && (aiCreditStatus.canClaim || aiCreditStatus.packClaimed) && (
+        <div className="rounded-[14px] px-4 py-3.5 bg-white border border-[#dce7df] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#eaf5ee] text-[#16834b] flex items-center justify-center shrink-0">
+              <Zap className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <strong className="block text-[14px] text-[#15221b]">
+                {aiCreditStatus.packClaimed ? 'Emergency AI pack active' : 'Running low on AI credits?'}
+              </strong>
+              <span className="block text-[12px] text-[#647168] mt-0.5">
+                {aiCreditStatus.packClaimed
+                  ? `${aiCreditStatus.creditsGranted.toLocaleString()} extra requests and ${aiCreditStatus.tokensGranted.toLocaleString()} extra tokens are shared across this workspace. ${aiCreditStatus.remaining.toLocaleString()} requests and ${aiCreditStatus.tokensRemaining.toLocaleString()} tokens remain.`
+                  : `You've used ${aiCreditStatus.used.toLocaleString()} of ${aiCreditStatus.baseLimit.toLocaleString()} included requests and ${aiCreditStatus.tokensUsed.toLocaleString()} of ${aiCreditStatus.baseTokenLimit.toLocaleString()} tokens. Claim one capped emergency pack for the workspace.`}
+              </span>
+            </div>
+          </div>
+          {aiCreditStatus.canClaim && (
+            <button
+              type="button"
+              onClick={claimEmergencyAiCredits}
+              disabled={claimingAiCredits}
+              className="px-3.5 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] disabled:opacity-60 text-white text-[12px] font-bold inline-flex items-center gap-2 cursor-pointer shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {claimingAiCredits ? 'Adding credits…' : 'Get emergency AI credits'}
+            </button>
+          )}
         </div>
       )}
 

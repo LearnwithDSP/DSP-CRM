@@ -607,6 +607,10 @@ export interface UsageMetricMeter {
   percent: number;
   warningTier: 0 | 50 | 80 | 100;
   unit?: string;
+  /** Original plan allowance before emergency credit top-ups. */
+  baseLimit?: number;
+  /** Additional one-off capacity granted outside the subscription plan. */
+  bonusLimit?: number;
 }
 
 export interface OrganizationUsageCounter {
