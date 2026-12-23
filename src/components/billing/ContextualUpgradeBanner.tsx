@@ -11,6 +11,11 @@ type EmergencyAiCreditStatus = {
   creditsGranted: number;
   totalLimit: number;
   remaining: number;
+  baseTokenLimit: number;
+  tokensUsed: number;
+  tokensGranted: number;
+  totalTokenLimit: number;
+  tokensRemaining: number;
   canClaim: boolean;
   packClaimed: boolean;
 };
@@ -108,8 +113,8 @@ export const TrialAndUsageBanner: React.FC = () => {
               </strong>
               <span className="block text-[12px] text-[#647168] mt-0.5">
                 {aiCreditStatus.packClaimed
-                  ? `${aiCreditStatus.creditsGranted.toLocaleString()} extra AI credits are shared across this workspace. ${aiCreditStatus.remaining.toLocaleString()} total credits remain.`
-                  : `You've used ${aiCreditStatus.used.toLocaleString()} of ${aiCreditStatus.baseLimit.toLocaleString()} included AI credits. Claim one capped emergency pack for the workspace.`}
+                  ? `${aiCreditStatus.creditsGranted.toLocaleString()} extra requests and ${aiCreditStatus.tokensGranted.toLocaleString()} extra tokens are shared across this workspace. ${aiCreditStatus.remaining.toLocaleString()} requests and ${aiCreditStatus.tokensRemaining.toLocaleString()} tokens remain.`
+                  : `You've used ${aiCreditStatus.used.toLocaleString()} of ${aiCreditStatus.baseLimit.toLocaleString()} included requests and ${aiCreditStatus.tokensUsed.toLocaleString()} of ${aiCreditStatus.baseTokenLimit.toLocaleString()} tokens. Claim one capped emergency pack for the workspace.`}
               </span>
             </div>
           </div>
