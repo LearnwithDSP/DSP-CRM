@@ -1948,6 +1948,30 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       }
       existingProfile = exactProfile || null;
 
+      let seatIncrement = 1;
+      if (existingProfile?.id) {
+        const { data: existingMembership, error: membershipLookupError } = await db
+          .from('organization_members')
+          .select('id')
+          .eq('organization_id', orgId)
+          .eq('user_id', existingProfile.id)
+          .eq('membership_status', 'active')
+          .maybeSingle();
+        if (membershipLookupError) {
+          return res.status(503).json({ error: 'Workspace seat status could not be verified. Please try again.' });
+        }
+        if (existingMembership) seatIncrement = 0;
+      }
+
+      const seatGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'seats', seatIncrement);
+      if (!seatGate.allowed) {
+        return res.status(seatGate.statusCode).json({
+          error: seatGate.reason,
+          upgradeRequired: true,
+          upgradePrompt: seatGate.upgradePrompt,
+        });
+      }
+
       if (existingProfile?.id) {
         authUserId = existingProfile.id;
         inviteStatus = 'active';
