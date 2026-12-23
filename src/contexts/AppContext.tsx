@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { dashboardPathForSection } from '../utils/dashboardNavigation';
 import { apiRequest, setApiToken, setApiOrgId } from '../services/apiClient';
 import {
   supabase,
@@ -158,13 +159,6 @@ function resolveInitialSectionFromPath(): NavSectionKey {
   return matched?.[1] || 'dashboard';
 }
 
-function dashboardPathForUser(profile: UserProfile | null, platformAdmin: boolean): string {
-  if (platformAdmin || profile?.isPlatformSuperAdmin) return '/admin-dashboard';
-  const localPart = (profile?.email || '').split('@')[0] || profile?.fullName || 'workspace';
-  const username = localPart.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace';
-  return `/${username}-dashboard`;
-}
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authStatus, setAuthStatus] = useState<AuthStatusInfo | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -191,14 +185,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentSectionState(section);
     if (typeof window !== 'undefined') {
       if (window.location.pathname.toLowerCase().startsWith('/staff-invite')) return;
-      const targetPath =
-        section === 'platform_admin'
-          ? '/admin-dashboard'
-          : section === 'upgrade'
-          ? '/upgrade'
-          : section === 'staff_portal'
-          ? '/staff-portal'
-          : dashboardPathForUser(user, isPlatformAdmin);
+      const targetPath = dashboardPathForSection(user, section);
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
@@ -404,7 +391,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     await hydrateAfterAuth(data.session.access_token);
-    showToast('Signed in via Supabase Auth.');
+    showToast('Welcome back.');
   };
 
   const registerSaas = async (

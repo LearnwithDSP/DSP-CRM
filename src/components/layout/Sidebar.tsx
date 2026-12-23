@@ -100,6 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   );
 
   const isEntitled = (moduleKey: string) => {
+    if (user?.isPlatformSuperAdmin || isPlatformAdmin) return true;
     if (activeOrgId === 'all') return true;
     if (!activeOrganization) return true;
     return activeOrganization.entitledModules.includes(moduleKey);
@@ -147,7 +148,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       hasPermission('billing.read')
   );
   const isPureStaff = Boolean(!isAdminOrManager && hasPermission('okr.self') && !hasPermission('reports.read'));
-  const canOpen = (permissions: string[]) => Boolean(user?.isPlatformSuperAdmin || permissions.some((permission) => hasPermission(permission)));
+  const canOpen = (permissions: string[]) => Boolean(
+    user?.isPlatformSuperAdmin || isPlatformAdmin || permissions.some((permission) => hasPermission(permission))
+  );
 
   const navGroups: {
     title: string;
