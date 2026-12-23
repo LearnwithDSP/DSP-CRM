@@ -24,6 +24,7 @@ type Connection = {
   account_label: string | null;
   granted_scopes?: string[];
   last_synced_at?: string | null;
+  error_detail?: string | null;
 };
 
 type Props = {
@@ -142,8 +143,8 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
     void load();
   }, [organizationId, canViewConnections, canManageEmailProfile]);
 
-  const connected = (key: string) =>
-    connections.find((item) => item.provider_key === key && item.status === 'connected');
+  const connectionFor = (key: string) =>
+    connections.find((item) => item.provider_key === key);
 
   const saveSenderProfile = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -402,13 +403,16 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
             ? emailConfig.platform?.configured
               ? ({ account_label: 'DSP CRM shared email service' } as Connection)
               : undefined
-            : connected(item.key);
+            : connectionFor(item.key);
           const configured = isResend
             || (item.key === 'meta_social' ? configuration.metaSocial
             : item.key === 'tiktok_social' ? Boolean(configuration.tiktokSocial)
             : configuration.whatsapp);
           const providerSlug = item.key === 'meta_social' ? 'social' : item.key === 'tiktok_social' ? 'tiktok' : 'whatsapp';
           const isConnecting = connectingProvider === providerSlug;
+          const isConnected = connection?.status === 'connected';
+          const needsSetup = connection?.status === 'needs_setup';
+          const connectionLabel = isConnected ? 'Connected' : needsSetup ? 'Setup required' : connection ? 'Reconnect required' : 'Not connected';
 
           return (
             <article
@@ -421,23 +425,29 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
                 </div>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                    connection ? 'bg-emerald-50 text-emerald-700' : 'bg-[#f2f4f2] text-[#78847b]'
+                    isConnected ? 'bg-emerald-50 text-emerald-700' : needsSetup ? 'bg-amber-50 text-amber-800' : connection ? 'bg-rose-50 text-rose-700' : 'bg-[#f2f4f2] text-[#78847b]'
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      connection ? 'bg-emerald-500' : 'bg-[#aab4ad]'
+                      isConnected ? 'bg-emerald-500' : needsSetup ? 'bg-amber-500' : connection ? 'bg-rose-500' : 'bg-[#aab4ad]'
                     }`}
                   />{' '}
-                  {connection ? 'Connected' : 'Not connected'}
+                  {connectionLabel}
                 </span>
               </div>
               <h4 className="mt-3 text-sm font-bold text-[#1b2b20]">{item.title}</h4>
               <p className="mt-1 min-h-8 text-xs leading-5 text-[#78867d]">{item.description}</p>
-              {connection && (
+              {isConnected && (
                 <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-800">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{connection.account_label || 'Provider connected'}</span>
+                </div>
+              )}
+              {needsSetup && (
+                <div role="status" className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{connection?.error_detail || 'Meta accepted the account but has not completed the WhatsApp app subscription. Complete Meta Webhooks setup, then reconnect.'}</span>
                 </div>
               )}
               {!connection && (
