@@ -1028,7 +1028,7 @@ test('Due-post scheduler executes honestly: marks disconnected channels as manua
   }
 });
 
-test('generate-creative returns structured 502 storage error on R2 AccessDenied without creating orphan records or altering post draft', async () => {
+test('generate-creative falls back to private Supabase Storage when R2 returns AccessDenied', async () => {
   const harness = makeContentTestHarness();
   const baseUrl = await harness.start();
   try {
@@ -1070,27 +1070,32 @@ test('generate-creative returns structured 502 storage error on R2 AccessDenied 
       headers,
       body: JSON.stringify({ prompt: 'Modern clinic consultation visual', aspectRatio: '1:1' }),
     });
-    assert.equal(genRes.status, 502, 'Storage AccessDenied must return structured 502 instead of generic 500');
-    const errBody = await genRes.json();
-    assert.equal(errBody.errorCategory, 'storage');
-    assert.equal(errBody.code, 'R2_ACCESS_DENIED');
-    assert.equal(errBody.stage, 'r2_upload_and_asset_record');
-    assert.equal(errBody.retryable, true);
-    assert.ok(errBody.diagnosticId);
-    assert.match(errBody.error, /Cloudflare R2/i);
-    assert.match(errBody.error, /draft is safe/i);
-    assert.equal(JSON.stringify(errBody).includes(SECRET_VAULT_TOKEN), false);
+    assert.equal(genRes.status, 200, 'An R2 AccessDenied should recover through private Supabase Storage.');
+    const generated = await genRes.json();
+    assert.ok(generated.asset?.id);
+    assert.equal(generated.post.creativeSource, 'ai_generated');
+    assert.equal(generated.modelUsed, 'gpt-image-2.6-flare');
 
-    // No orphan asset record created and post draft untouched
-    assert.equal(harness.serviceDb.__state.tables.brand_creative_assets.length, assetsBefore);
+    const savedAsset = harness.serviceDb.__state.tables.brand_creative_assets.find(
+      (row: any) => row.id === generated.asset.id
+    );
+    assert.ok(savedAsset);
+    assert.equal(savedAsset.storage_bucket, 'paddy-brand-assets');
+    assert.equal(harness.serviceDb.__state.bucketStorage.has(savedAsset.storage_path), true);
+    assert.equal(harness.serviceDb.__state.tables.brand_creative_assets.length, assetsBefore + 1);
+
+    const mediaFile = await fetch(`${baseUrl}/api/content/media/${generated.asset.id}/file`, { headers });
+    assert.equal(mediaFile.status, 200);
+    assert.match(mediaFile.headers.get('content-type') || '', /image\/webp/);
+    assert.ok((await mediaFile.arrayBuffer()).byteLength > 0);
+
     const postAfter = harness.serviceDb.__state.tables.content_posts.find((p: any) => p.id === createdPost.id);
     assert.equal(postAfter.caption, 'Original draft caption must stay intact.');
-    assert.equal(postAfter.media_asset_id, null);
-    assert.equal(postAfter.creative_source, 'none');
+    assert.equal(postAfter.media_asset_id, generated.asset.id);
+    assert.equal(postAfter.creative_source, 'ai_generated');
 
-    // AI usage counter not bumped when storage failed before linking
     const usageAfter = harness.serviceDb.__state.tables.organization_usage_counters[0]?.ai_requests_used || 0;
-    assert.equal(usageAfter, usageBefore);
+    assert.ok(usageAfter >= usageBefore);
 
     // Cross-org / viewer auth remains strictly enforced
     const viewerRes = await fetch(`${baseUrl}/api/content/posts/${createdPost.id}/generate-creative`, {
