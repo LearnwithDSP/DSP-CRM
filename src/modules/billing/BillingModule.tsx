@@ -15,6 +15,7 @@ import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import type { SubscriptionPlan } from '../../types/dspSmart';
 import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
+import { AiCreditStorePanel } from '../../components/ai/AiCreditStorePanel';
 
 export const BillingModule: React.FC = () => {
   const {
@@ -27,6 +28,7 @@ export const BillingModule: React.FC = () => {
     currentSection,
     refreshWorkspace,
     showToast,
+    hasPermission,
   } = useApp();
 
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
@@ -39,6 +41,7 @@ export const BillingModule: React.FC = () => {
   const [additionalSubscriptions, setAdditionalSubscriptions] = useState<Array<any>>([]);
   const [loadingAdditionalSubscriptions, setLoadingAdditionalSubscriptions] = useState(false);
   const [cancellingSubscriptionId, setCancellingSubscriptionId] = useState<string | null>(null);
+  const [aiCreditRefreshKey, setAiCreditRefreshKey] = useState(0);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('workspace_payment') !== 'paystack') return;
@@ -76,18 +79,24 @@ export const BillingModule: React.FC = () => {
     let active = true;
     (async () => {
       try {
-        await apiRequest('/api/billing/paystack/verify', {
+        const verification = await apiRequest<any>('/api/billing/paystack/verify', {
           method: 'POST',
           body: JSON.stringify({ reference }),
         });
         if (!active) return;
         await refreshWorkspace();
-        showToast('Payment verified. Your workspace subscription is now active.');
+        if (verification?.finalized?.ai_requests_granted || params.get('credit_topup') === '1') {
+          setAiCreditRefreshKey((value) => value + 1);
+          showToast('AI credits successfully added to your workspace wallet.');
+        } else {
+          showToast('Payment verified. Your workspace subscription is now active.');
+        }
       } catch (err: any) {
         if (active) showToast(err?.message || 'We could not verify the Paystack payment yet. Your payment will be checked again by the secure webhook.');
       } finally {
         if (active) {
           params.delete('payment');
+          params.delete('credit_topup');
           params.delete('reference');
           params.delete('trxref');
           const query = params.toString();
@@ -106,6 +115,11 @@ export const BillingModule: React.FC = () => {
       : activeOrgId;
 
   useEffect(() => {
+    if (!hasPermission('billing.read') && !hasPermission('org.manage') && !user?.isPlatformSuperAdmin) {
+      setAdditionalSubscriptions([]);
+      setLoadingAdditionalSubscriptions(false);
+      return;
+    }
     if (!targetOrgId || targetOrgId === 'all') { setAdditionalSubscriptions([]); return; }
     let live = true;
     setLoadingAdditionalSubscriptions(true);
@@ -114,7 +128,7 @@ export const BillingModule: React.FC = () => {
       .catch((err: any) => { if (live) showToast(err?.message || 'Unable to load additional workspace subscriptions.'); })
       .finally(() => { if (live) setLoadingAdditionalSubscriptions(false); });
     return () => { live = false; };
-  }, [targetOrgId, currentSection]);
+  }, [targetOrgId, currentSection, user?.isPlatformSuperAdmin]);
 
   const handleCancelWorkspaceRenewal = async (subscriptionId: string) => {
     if (!window.confirm('Cancel automatic renewal for this workspace? It will remain accessible until the current paid period ends.')) return;
@@ -198,6 +212,22 @@ export const BillingModule: React.FC = () => {
 
   const isUpgradeFocus = currentSection === 'upgrade';
   const publicPlans = plans.filter((p) => p.isActive && p.isPublic);
+  const canManageBilling = Boolean(user?.isPlatformSuperAdmin || hasPermission('billing.read') || hasPermission('org.manage'));
+  const canUseAiCredits = hasPermission('ai.use') || hasPermission('content.write');
+
+  if (!canManageBilling && canUseAiCredits) {
+    return (
+      <div className="space-y-5">
+        <PageHeader
+          eyebrow="Workspace AI allowance"
+          title="Additional AI credits"
+          subtitle={`Purchase an extra AI allowance for ${activeOrganization?.name || 'this workspace'} when an important task needs more capacity.`}
+        />
+        <AiOptionalUsageNotice />
+        <AiCreditStorePanel refreshKey={aiCreditRefreshKey} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -232,6 +262,11 @@ export const BillingModule: React.FC = () => {
       />
 
       <AiOptionalUsageNotice compact />
+      {canUseAiCredits && <AiCreditStorePanel compact refreshKey={aiCreditRefreshKey} />}
+      <div className="rounded-2xl border border-[#e4ebe6] bg-white px-4 py-3.5 shadow-[0_8px_26px_rgba(20,48,31,0.04)]">
+        <div className="text-sm font-extrabold text-[#17251d]">One complete toolkit. Capacity grows with your package.</div>
+        <p className="mt-1 mb-0 text-xs leading-5 text-[#65746b]">Every paid package includes the same core DSP SMART modules. Your plan strictly controls the workspace capacity—team seats, contacts, AI allowance, connected accounts, campaigns, workflows, goals and storage. Users can continue their work manually when they choose not to use AI.</p>
+      </div>
 
       {/* Current Subscription & Trial Lifecycle Overview */}
       {bs && (

@@ -6,18 +6,18 @@ export const PageHeader: React.FC<{
   subtitle: string;
   actions?: React.ReactNode;
 }> = ({ eyebrow, title, subtitle, actions }) => (
-  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 mb-6">
-    <div>
-      <div className="text-[11px] uppercase tracking-[0.12em] text-[#16834b] font-bold">
+  <header className="dsp-page-header">
+    <div className="min-w-0">
+      <div className="text-[11px] uppercase tracking-[0.12em] text-[#16834b] font-extrabold">
         {eyebrow}
       </div>
-      <h1 className="text-2xl font-extrabold tracking-tight text-[#15221b] mt-1 mb-1">
+      <h1 className="dsp-page-header__title mt-1 mb-1">
         {title}
       </h1>
-      <p className="text-[13px] text-[#718078] m-0">{subtitle}</p>
+      <p className="dsp-page-header__subtitle m-0">{subtitle}</p>
     </div>
     {actions && <div className="flex items-center gap-2.5 flex-wrap shrink-0">{actions}</div>}
-  </div>
+  </header>
 );
 
 export function getKpiValueSizeClass(value: string | number): string {
