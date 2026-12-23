@@ -2454,7 +2454,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
       const orgId = typeof req.query.orgId === 'string' ? req.query.orgId : null;
       if (scope === 'organization' && orgId && orgId !== 'all') {
-        if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
+        if (!(await assertOrgAccess(req, res, orgId, ['ai.use','content.write']))) return;
       }
       const conversations = await fetchAiConversationsDb(db, {
         scope,
@@ -4074,7 +4074,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const perms = await getUserPermissionsForOrgDb(db, req.user!, payment.organization_id, Boolean(req.isPlatformAdmin));
       const isAiCreditTopup = payment.raw_metadata?.purchaseType === 'ai_credit_topup';
       const canVerify = perms.includes('*') || perms.includes('billing.read') || perms.includes('org.manage') ||
-        (isAiCreditTopup && perms.includes('ai.use'));
+        (isAiCreditTopup && (perms.includes('ai.use') || perms.includes('content.write')));
       if (!canVerify) {
         return res.status(403).json({ error: 'Workspace billing or AI credit permissions required.' });
       }
