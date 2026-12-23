@@ -45,6 +45,7 @@ export const TrialAndUsageBanner: React.FC = () => {
       setAiCreditStatus(null);
       return;
     }
+    setAiCreditStatus(null);
     let cancelled = false;
     const headers = { 'X-Organization-Id': activeOrgId };
     apiRequest<EmergencyAiCreditStatus>('/api/billing/ai-credits/status', { headers })
