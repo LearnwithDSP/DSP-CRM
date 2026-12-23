@@ -207,6 +207,19 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       .select('provider_key,category,status,account_label,granted_scopes,token_expires_at,last_synced_at')
       .eq('organization_id', orgId).in('provider_key', ['google_gmail','tiktok_social','tiktok_ads']);
     if (error) return res.status(503).json({ error: 'Unable to read integration status.' });
-    return res.json({ connections: data || [] });
+    const tiktokCredentials = credentials('tiktok_social');
+    let tiktokRedirectUri: string | null = null;
+    try {
+      tiktokRedirectUri = callbackUri('tiktok_social');
+    } catch {
+      // Missing APP_URL is reported through the configuration flag below.
+    }
+    return res.json({
+      connections: data || [],
+      configuration: {
+        tiktokSocial: Boolean(tiktokCredentials.clientId && tiktokCredentials.clientSecret && tiktokRedirectUri),
+        tiktokRedirectUri,
+      },
+    });
   });
 }
