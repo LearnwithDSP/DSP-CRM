@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
 import { dbStore, logAudit } from './dataStore.ts';
 import {
   fetchPlatformSettingsDb,
@@ -125,7 +126,7 @@ export function computeUsageMetersFromValues(
 }
 
 export function evaluateLifecyclePure(
-  org: Pick<Organization, 'organizationType' | 'status'> | null,
+  org: Pick<Organization, 'organizationType' | 'status' | 'commercialModel'> | null,
   sub: OrganizationSubscriptionRecord | null,
   settings: PlatformAdminSettings,
   nowMs = Date.now(),
@@ -137,12 +138,16 @@ export function evaluateLifecyclePure(
   graceDaysRemaining: number | null;
 } {
   if (!sub) {
-    if (org?.organizationType === 'internal') {
+    if (org?.organizationType === 'internal' || org?.commercialModel === 'agency_managed' || org?.commercialModel === 'hybrid') {
+      // Internal workspaces and contract-managed/hybrid client workspaces are
+      // governed by their separate operating agreement, not a self-service plan.
       return { lifecycleState: 'active', isReadOnly: false, daysRemaining: null, graceDaysRemaining: null };
     }
     return {
       lifecycleState: org?.status === 'suspended' ? 'cancelled' : 'no_subscription',
-      isReadOnly: org?.status === 'suspended',
+      // Self-service customer workspaces without a paid plan or eligible trial
+      // retain read access to their records but cannot continue making changes.
+      isReadOnly: true,
       daysRemaining: null,
       graceDaysRemaining: null,
     };
@@ -240,8 +245,7 @@ async function fetchLiveUsageCounter(supabase: SupabaseClient, orgId: string): P
         .from('organization_usage_counters')
         .select('*')
         .eq('organization_id', orgId)
-        .order('period_start', { ascending: false })
-        .limit(1)
+        .eq('period_start', periodStart)
         .maybeSingle(),
       supabase.from('contacts').select('*', { count: 'exact', head: true }).eq('organization_id', orgId),
       supabase
@@ -333,8 +337,7 @@ export async function incrementUsageCounterLive(
     .from('organization_usage_counters')
     .select('*')
     .eq('organization_id', orgId)
-    .order('period_start', { ascending: false })
-    .limit(1)
+    .eq('period_start', periodStart)
     .maybeSingle();
 
   if (existing) {
@@ -353,19 +356,19 @@ export async function incrementUsageCounterLive(
       })
       .eq('id', existing.id);
   } else {
-    await supabase.from('organization_usage_counters').insert({
+    await supabase.from('organization_usage_counters').upsert({
       organization_id: orgId,
       period_start: periodStart,
       period_end: periodEnd,
       ai_requests_used: delta.aiRequests || 0,
       ai_tokens_used: delta.aiTokens || 0,
-      active_seats: delta.seats || 1,
+      active_seats: delta.seats || 0,
       connected_ad_accounts: delta.adAccounts || 0,
       active_campaigns: delta.campaigns || 0,
       active_workflows: delta.workflows || 0,
       crm_contacts_count: delta.crmContacts || 0,
       storage_used_mb: delta.storageMb || 0,
-    });
+    }, { onConflict: 'organization_id,period_start', ignoreDuplicates: true });
   }
 }
 
@@ -378,7 +381,7 @@ export async function buildOrgBillingSummaryLive(
   }
 
   const [orgRes, subRes, plans, settings, usage, eventsRes, invoicesRes] = await Promise.all([
-    supabase.from('organizations').select('id, name, organization_type, status, owner_user_id, billing_email').eq('id', orgId).maybeSingle(),
+    supabase.from('organizations').select('id, name, organization_type, commercial_model, status, owner_user_id, billing_email').eq('id', orgId).maybeSingle(),
     supabase
       .from('organization_subscriptions')
       .select('*')
@@ -406,7 +409,21 @@ export async function buildOrgBillingSummaryLive(
   const org = orgRes.data;
   const planById = new Map(plans.map((p) => [p.id, p]));
   const subRow = subRes.data;
-  const plan = subRow ? planById.get(subRow.plan_id) || plans.find((p) => p.planKey === subRow.plan_snapshot?.plan_key) || null : null;
+  const livePlan = subRow ? planById.get(subRow.plan_id) || plans.find((p) => p.planKey === subRow.plan_snapshot?.plan_key) || null : null;
+  const snapshot = subRow?.plan_snapshot && typeof subRow.plan_snapshot === 'object' ? subRow.plan_snapshot : {};
+  const snapshotLimits = snapshot.limits && typeof snapshot.limits === 'object' ? snapshot.limits : {};
+  const plan = livePlan
+    ? {
+        ...livePlan,
+        planKey: String(snapshot.plan_key || livePlan.planKey),
+        name: String(snapshot.name || livePlan.name),
+        currency: (snapshot.currency || livePlan.currency) as SubscriptionPlan['currency'],
+        monthlyPriceMinor: Number(snapshot.monthly_price_minor ?? livePlan.monthlyPriceMinor),
+        annualPriceMinor: Number(snapshot.annual_price_minor ?? livePlan.annualPriceMinor),
+        limits: { ...livePlan.limits, ...snapshotLimits },
+        entitledModules: Array.isArray(snapshot.entitled_modules) ? snapshot.entitled_modules : livePlan.entitledModules,
+      }
+    : null;
 
   const sub: OrganizationSubscriptionRecord | null = subRow
     ? {
@@ -443,7 +460,7 @@ export async function buildOrgBillingSummaryLive(
   }
 
   const lifecycle = evaluateLifecyclePure(
-    org ? { organizationType: org.organization_type, status: org.status } : null,
+    org ? { organizationType: org.organization_type, status: org.status, commercialModel: org.commercial_model } : null,
     sub,
     settings,
     lifecycleNow,
@@ -675,6 +692,11 @@ export async function activateTrialLive(
         current_period_end: trialEnds.toISOString(),
         read_only_locked_at: null,
         seats_limit: settings.trialDefaultLimits.seats,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .eq('id', existingSub.id)
       .select('*')
@@ -698,6 +720,11 @@ export async function activateTrialLive(
         current_period_start: now.toISOString(),
         current_period_end: trialEnds.toISOString(),
         seats_limit: settings.trialDefaultLimits.seats,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .select('*')
       .single();
@@ -829,6 +856,11 @@ export async function upgradeSubscriptionLive(
         current_period_start: now.toISOString(),
         current_period_end: periodEnd.toISOString(),
         seats_limit: plan.limits.users,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .eq('id', existingSub.id)
       .select('*')
@@ -850,6 +882,11 @@ export async function upgradeSubscriptionLive(
         current_period_start: now.toISOString(),
         current_period_end: periodEnd.toISOString(),
         seats_limit: plan.limits.users,
+        plan_snapshot: {
+          plan_key: plan.planKey, name: plan.name, currency: plan.currency,
+          monthly_price_minor: plan.monthlyPriceMinor, annual_price_minor: plan.annualPriceMinor,
+          limits: plan.limits, entitled_modules: plan.entitledModules,
+        },
       })
       .select('*')
       .single();
