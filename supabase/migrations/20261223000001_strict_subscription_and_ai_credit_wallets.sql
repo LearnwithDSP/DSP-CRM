@@ -258,3 +258,10 @@ grant execute on function public.finalize_ai_credit_topup(text,uuid,bigint,text,
 -- monthly reset logic and prevents duplicate month rows.
 create unique index if not exists organization_usage_counters_org_period_uidx
   on public.organization_usage_counters(organization_id, period_start);
+
+grant select on public.ai_credit_packs to authenticated, service_role;
+grant select on public.organization_ai_credit_wallets to authenticated, service_role;
+grant select on public.ai_credit_purchases to authenticated, service_role;
+grant all on public.ai_credit_packs to service_role;
+grant all on public.organization_ai_credit_wallets to service_role;
+grant all on public.ai_credit_purchases to service_role;
