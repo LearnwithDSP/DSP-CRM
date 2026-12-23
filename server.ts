@@ -604,10 +604,13 @@ function subscriptionModuleForPermission(permission: string): string | null {
   return map[prefix] || null;
 }
 
-function subscriptionModuleForApiPath(pathname: string): string | null {
+function subscriptionModuleForApiPath(pathname: string, body?: Record<string, unknown>): string | null {
   const path = String(pathname || '').toLowerCase();
+  if (path.startsWith('/api/ai/orchestrate') && body?.agentKey === 'content_creator') return 'content';
   const routes: Array<[string, string]> = [
-    ['/api/content', 'content'], ['/api/paddy', 'ads'],
+    ['/api/paddy/assets', 'content'], ['/api/paddy/brand', 'content'],
+    ['/api/ai-video', 'content'], ['/api/paddy', 'ads'],
+    ['/api/content', 'content'],
     ['/api/crm', 'crm'], ['/api/contacts', 'crm'],
     ['/api/marketing', 'marketing'], ['/api/email', 'marketing'],
     ['/api/ads', 'ads'], ['/api/meta', 'ads'],
@@ -676,8 +679,8 @@ async function assertOrgAccess(
     const permissionModules = Array.from(new Set(
       grantedPermissions.map(subscriptionModuleForPermission).filter((value): value is string => Boolean(value))
     ));
-    const pathModule = subscriptionModuleForApiPath(req.path || req.originalUrl || '');
-    const modulesToCheck = permissionModules.length ? permissionModules : (pathModule ? [pathModule] : []);
+    const pathModule = subscriptionModuleForApiPath(req.path || req.originalUrl || '', req.body);
+    const modulesToCheck = pathModule ? [pathModule] : permissionModules;
     if (modulesToCheck.length) {
       const [{ data: orgRow }, { data: subRow }] = await Promise.all([
         billingDb.from('organizations').select('organization_type,commercial_model,settings').eq('id', orgId).maybeSingle(),
