@@ -3891,7 +3891,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!db || !adminDb) return res.status(503).json({ error: 'Secure billing access is required.' });
       const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
       if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a specific workspace.' });
-      if (!(await assertOrgAccess(req, res, orgId, ['billing.read', 'org.manage']))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['billing.read', 'org.manage', 'ai.use']))) return;
 
       const [packsRes, walletRes] = await Promise.all([
         adminDb.from('ai_credit_packs')
