@@ -134,7 +134,7 @@ async function finalizeVerifiedPaystackTransaction(transaction: any): Promise<an
   if (transaction.status !== 'success') throw new Error('Paystack has not confirmed a successful payment.');
   const { data: payment, error: paymentError } = await adminDb
     .from('payment_transactions')
-    .select('id, provider_reference, organization_id, amount_minor, currency, status')
+    .select('id, provider_reference, organization_id, amount_minor, currency, status, raw_metadata')
     .eq('id', paymentRecordId)
     .eq('provider', 'paystack')
     .eq('provider_reference', reference)
@@ -144,6 +144,22 @@ async function finalizeVerifiedPaystackTransaction(transaction: any): Promise<an
       String(transaction.currency || '').toUpperCase() !== String(payment.currency || '').toUpperCase()) {
     throw new Error('Paystack amount or currency does not match the pending CRM payment.');
   }
+  if (payment.raw_metadata?.purchaseType === 'ai_credit_topup' || metadata.purchaseType === 'ai_credit_topup') {
+    if (payment.raw_metadata?.purchaseType !== 'ai_credit_topup') {
+      throw new Error('Saved payment record is not an AI credit purchase.');
+    }
+    const topup = await adminDb.rpc('finalize_ai_credit_topup', {
+      p_reference: reference,
+      p_payment_record_id: payment.id,
+      p_verified_amount: Number(transaction.amount),
+      p_verified_currency: String(transaction.currency),
+      p_provider_transaction_id: String(transaction.id || ''),
+      p_verified_metadata: metadata,
+    });
+    if (topup.error) throw new Error(topup.error.message || 'Unable to finalize AI credit purchase.');
+    return topup.data;
+  }
+
   const result = await adminDb.rpc('finalize_paystack_subscription_payment', {
     p_reference: reference,
     p_payment_record_id: payment.id,
@@ -569,6 +585,46 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
   return { requireAuth, requirePlatformAdmin };
 }
 
+function subscriptionModuleForPermission(permission: string): string | null {
+  const prefix = String(permission || '').split('.')[0].toLowerCase();
+  const map: Record<string, string> = {
+    crm: 'crm', contacts: 'crm', leads: 'crm',
+    marketing: 'marketing', engagement: 'engagement',
+    content: 'content', ads: 'ads', advertising: 'ads',
+    programmatic: 'programmatic', publishers: 'publishers',
+    inventory: 'inventory', supply: 'supply',
+    ai: 'ai', automation: 'automation',
+    finance: 'finance', billing: 'billing', contracts: 'contracts',
+    inbox: 'inbox', integrations: 'integrations',
+    reports: 'reports', dashboard: 'reports',
+    students: 'students', imports: 'imports',
+    team: 'team', staff: 'intelligence', okr: 'intelligence',
+    goals: 'intelligence', settings: 'team',
+  };
+  return map[prefix] || null;
+}
+
+function subscriptionModuleForApiPath(pathname: string): string | null {
+  const path = String(pathname || '').toLowerCase();
+  const routes: Array<[string, string]> = [
+    ['/api/content', 'content'], ['/api/paddy', 'ads'],
+    ['/api/crm', 'crm'], ['/api/contacts', 'crm'],
+    ['/api/marketing', 'marketing'], ['/api/email', 'marketing'],
+    ['/api/ads', 'ads'], ['/api/meta', 'ads'],
+    ['/api/programmatic', 'programmatic'], ['/api/publishers', 'publishers'],
+    ['/api/inventory', 'inventory'], ['/api/supply', 'supply'],
+    ['/api/ai', 'ai'], ['/api/automations', 'automation'],
+    ['/api/automation', 'automation'], ['/api/finance', 'finance'],
+    ['/api/inbox', 'inbox'], ['/api/integrations', 'integrations'],
+    ['/api/reports', 'reports'], ['/api/analytics', 'reports'],
+    ['/api/students', 'students'], ['/api/imports', 'imports'],
+    ['/api/team', 'team'], ['/api/staff', 'intelligence'],
+    ['/api/okr', 'intelligence'], ['/api/goals', 'intelligence'],
+    ['/api/contracts', 'contracts'],
+  ];
+  return routes.find(([prefix]) => path.startsWith(prefix))?.[1] || null;
+}
+
 async function assertOrgAccess(
   req: AuthedRequest,
   res: Response,
@@ -602,6 +658,7 @@ async function assertOrgAccess(
       res.status(403).json({ error: 'Access denied: you are not an active member or assigned agency staff for this workspace.' });
       return false;
     }
+    let grantedPermissions: string[] = [];
     if (requiredList.length > 0) {
       const perms = await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
       if (!perms.includes('*') && !requiredList.some((p) => perms.includes(p))) {
@@ -610,7 +667,66 @@ async function assertOrgAccess(
         });
         return false;
       }
+      grantedPermissions = perms.includes('*') ? requiredList : requiredList.filter((p) => perms.includes(p));
     }
+
+    // Resolve package entitlements server-side. The UI sidebar is only a
+    // convenience; API access is the authoritative package boundary.
+    const permissionModules = Array.from(new Set(
+      grantedPermissions.map(subscriptionModuleForPermission).filter((value): value is string => Boolean(value))
+    ));
+    const pathModule = subscriptionModuleForApiPath(req.path || req.originalUrl || '');
+    const modulesToCheck = permissionModules.length ? permissionModules : (pathModule ? [pathModule] : []);
+    if (modulesToCheck.length) {
+      const [{ data: orgRow }, { data: subRow }] = await Promise.all([
+        db.from('organizations').select('organization_type,commercial_model,settings').eq('id', orgId).maybeSingle(),
+        db.from('organization_subscriptions').select('plan_id,plan_snapshot,status')
+          .eq('organization_id', orgId).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      let entitledModules: string[] | null = Array.isArray(subRow?.plan_snapshot?.entitled_modules)
+        ? subRow.plan_snapshot.entitled_modules.map(String)
+        : null;
+      if (!entitledModules && subRow?.plan_id) {
+        const { data: planRow } = await db.from('subscription_plans').select('entitled_modules').eq('id', subRow.plan_id).maybeSingle();
+        entitledModules = Array.isArray(planRow?.entitled_modules) ? planRow.entitled_modules.map(String) : null;
+      }
+      if (!entitledModules) {
+        const settingsModules = orgRow?.settings?.entitledModules;
+        entitledModules = Array.isArray(settingsModules) ? settingsModules.map(String) : [];
+      }
+      const moduleAllowed = modulesToCheck.some((moduleKey) => entitledModules!.includes(moduleKey));
+      if (!moduleAllowed) {
+        res.status(402).json({
+          error: 'This workspace package does not include the requested module. Review the subscription plan or contact the workspace owner.',
+          upgradeRequired: true,
+          upgradePrompt: { trigger: 'module_not_included', warningTier: 100, lifecycleState: 'active' },
+        });
+        return false;
+      }
+    }
+
+    // All workspace writes must pass the subscription lifecycle gate. Billing,
+    // authentication and platform-governance routes remain available so users
+    // can renew or upgrade without losing access to their historical data.
+    const pathname = String(req.path || req.originalUrl || '').toLowerCase();
+    const isLifecycleExemptRoute = pathname.startsWith('/api/billing/')
+      || pathname.startsWith('/api/auth/')
+      || pathname.startsWith('/api/platform-admin/')
+      || pathname.startsWith('/api/internal/')
+      || pathname.startsWith('/api/webhooks/')
+      || pathname.startsWith('/api/public/');
+    if (!isLifecycleExemptRoute && !['GET','HEAD','OPTIONS'].includes(String(req.method || 'GET').toUpperCase())) {
+      const lifecycleGate = await checkMutationAllowedAndQuotaLive(db, orgId);
+      if (!lifecycleGate.allowed) {
+        res.status(lifecycleGate.statusCode).json({
+          error: lifecycleGate.reason || 'This workspace is currently read-only.',
+          upgradeRequired: true,
+          upgradePrompt: lifecycleGate.upgradePrompt,
+        });
+        return false;
+      }
+    }
+
     return true;
   }
 
@@ -3767,6 +3883,94 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
+  app.get('/api/billing/ai-credits', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const userDb = req.dbClient;
+      const adminDb = createVaultServiceRoleClient();
+      if (!userDb || !adminDb) return res.status(503).json({ error: 'Secure billing access is required.' });
+      const orgId = String(req.headers['x-organization-id'] || req.query.organizationId || '');
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a valid workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
+      const [{ data: packs, error: packError }, { data: wallet }] = await Promise.all([
+        adminDb.from('ai_credit_packs').select('id,pack_key,name,description,ai_requests,ai_tokens,price_minor,currency')
+          .eq('is_active', true).order('sort_order', { ascending: true }),
+        adminDb.from('organization_ai_credit_wallets').select('available_ai_requests,available_ai_tokens,total_ai_requests_purchased,total_ai_tokens_purchased')
+          .eq('organization_id', orgId).maybeSingle(),
+      ]);
+      if (packError) return res.status(500).json({ error: 'AI credit packs are temporarily unavailable.' });
+      return res.json({
+        packs: packs || [],
+        wallet: wallet || { available_ai_requests: 0, available_ai_tokens: 0, total_ai_requests_purchased: 0, total_ai_tokens_purchased: 0 },
+      });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/billing/ai-credits/initialize', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const userDb = req.dbClient;
+      const adminDb = createVaultServiceRoleClient();
+      if (!userDb || !adminDb) return res.status(503).json({ error: 'Secure billing access is required.' });
+      if (!process.env.PAYSTACK_SECRET_KEY?.trim()) return res.status(503).json({ error: 'Paystack is not configured on the server.' });
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      const packKey = String(req.body?.packKey || '').trim();
+      if (!isUuid(orgId)) return res.status(400).json({ error: 'Select a valid workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, 'ai.use'))) return;
+      const [{ data: pack, error: packError }, { data: org }] = await Promise.all([
+        adminDb.from('ai_credit_packs').select('*').eq('pack_key', packKey).eq('is_active', true).maybeSingle(),
+        adminDb.from('organizations').select('id,name').eq('id', orgId).maybeSingle(),
+      ]);
+      if (packError || !pack || !org) return res.status(404).json({ error: 'The selected AI credit pack is unavailable.' });
+      const amount = Number(pack.price_minor);
+      const currency = String(pack.currency || 'NGN').toUpperCase();
+      if (!Number.isSafeInteger(amount) || amount <= 0 || !/^[A-Z]{3}$/.test(currency)) {
+        return res.status(400).json({ error: 'This AI credit pack has an invalid price configuration.' });
+      }
+      const reference = `DSP-AI-${crypto.randomUUID().replace(/-/g, '')}`;
+      const baseUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://dsp-crm-theta.vercel.app').replace(/\/$/, '');
+      const callbackUrl = `${baseUrl}/billing?payment=paystack&credit_topup=1`;
+      const { data: pending, error: pendingError } = await adminDb.from('payment_transactions').insert({
+        organization_id: orgId,
+        provider: 'paystack',
+        provider_reference: reference,
+        payment_method: 'Paystack',
+        currency,
+        amount_minor: amount,
+        status: 'pending',
+        raw_metadata: {
+          purchaseType: 'ai_credit_topup',
+          packKey: String(pack.pack_key),
+          initiatedBy: req.user!.id,
+        },
+      }).select('id').single();
+      if (pendingError || !pending) return res.status(500).json({ error: 'Unable to create AI credit payment record.' });
+      try {
+        const checkout = await initializePaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY! }, {
+          email: req.user!.email,
+          amount,
+          currency,
+          reference,
+          callback_url: callbackUrl,
+          metadata: {
+            purchaseType: 'ai_credit_topup',
+            organizationId: orgId,
+            organizationName: org.name,
+            packKey: String(pack.pack_key),
+            paymentRecordId: pending.id,
+            initiatedBy: req.user!.id,
+          },
+        });
+        return res.status(201).json({ authorizationUrl: checkout.authorization_url, reference: checkout.reference });
+      } catch (error) {
+        await adminDb.from('payment_transactions').update({
+          status: 'failed',
+          failure_reason: 'Paystack AI credit checkout initialization failed.',
+          updated_at: new Date().toISOString(),
+        }).eq('id', pending.id);
+        throw error;
+      }
+    } catch (error) { next(error); }
+  });
+
   app.post('/api/billing/paystack/initialize', requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const db = req.dbClient;
@@ -3825,13 +4029,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const reference = String(req.body?.reference || '').trim();
       if (!reference) return res.status(400).json({ error: 'Paystack reference is required.' });
       const { data: payment, error } = await db.from('payment_transactions')
-        .select('id, organization_id, provider_reference, status')
+        .select('id, organization_id, provider_reference, status, raw_metadata')
         .eq('provider', 'paystack').eq('provider_reference', reference).maybeSingle();
       if (error || !payment) return res.status(404).json({ error: 'Payment record not found.' });
       if (!(await assertOrgAccess(req, res, payment.organization_id))) return;
       const perms = await getUserPermissionsForOrgDb(db, req.user!, payment.organization_id, Boolean(req.isPlatformAdmin));
-      if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
-        return res.status(403).json({ error: 'Workspace billing permissions required.' });
+      const isAiCreditTopup = payment.raw_metadata?.purchaseType === 'ai_credit_topup';
+      const canVerify = perms.includes('*') || perms.includes('billing.read') || perms.includes('org.manage') ||
+        (isAiCreditTopup && perms.includes('ai.use'));
+      if (!canVerify) {
+        return res.status(403).json({ error: 'Workspace billing or AI credit permissions required.' });
       }
       const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
       if (verified.status !== 'success') return res.status(409).json({ error: 'Paystack has not confirmed this payment as successful.' });
