@@ -11,6 +11,34 @@ export interface ApiError extends Error {
   payload?: Record<string, any>;
 }
 
+export function resolveSameOriginApiPath(path: string, origin?: string): string {
+  const baseOrigin = new URL(
+    origin || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost')
+  ).origin;
+
+  if (typeof path !== 'string' || !path.startsWith('/api/')) {
+    throw new Error('Only same-origin /api requests are permitted.');
+  }
+
+  let target: URL;
+  try {
+    target = new URL(path, baseOrigin);
+  } catch {
+    throw new Error('Invalid API request path.');
+  }
+
+  if (
+    target.origin !== baseOrigin ||
+    (target.protocol !== 'https:' && target.protocol !== 'http:') ||
+    !target.pathname.startsWith('/api/')
+  ) {
+    throw new Error('Only same-origin /api requests are permitted.');
+  }
+
+  // Fragments are never sent in HTTP requests. Keep only the path and query.
+  return `${target.pathname}${target.search}`;
+}
+
 let memoryAuthToken: string | null = null;
 let memoryOrgId: string = 'org-dsp';
 
@@ -30,6 +58,8 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  const requestPath = resolveSameOriginApiPath(path);
+  const safePathLabel = new URL(requestPath, typeof window !== 'undefined' ? window.location.origin : 'http://localhost').pathname;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined),
@@ -42,9 +72,13 @@ export async function apiRequest<T>(
     headers['X-Organization-Id'] = memoryOrgId;
   }
 
-  const res = await fetch(path, {
+  const res = await fetch(requestPath, {
     ...options,
     headers,
+    // Authenticated API calls may not be redirected to another origin.
+    redirect: 'error',
+    credentials: 'same-origin',
+    cache: 'no-store',
   });
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
@@ -56,7 +90,7 @@ export async function apiRequest<T>(
     try {
       data = JSON.parse(rawBody);
     } catch {
-      const parseErr = new Error(`Invalid JSON response from ${path} (${res.status})`) as ApiError;
+      const parseErr = new Error(`Invalid JSON response from ${safePathLabel} (${res.status})`) as ApiError;
       parseErr.status = res.status;
       throw parseErr;
     }
@@ -84,8 +118,8 @@ export async function apiRequest<T>(
   if (!isJson && (path.startsWith('/api/') || looksLikeHtml)) {
     const err = new Error(
       looksLikeHtml
-        ? `API endpoint ${path} returned HTML instead of JSON. Check API routing configuration.`
-        : `Unexpected non-JSON response (${contentType || 'unknown'}) from ${path}.`
+        ? `API endpoint ${safePathLabel} returned HTML instead of JSON. Check API routing configuration.`
+        : `Unexpected non-JSON response (${contentType || 'unknown'}) from ${safePathLabel}.`
     ) as ApiError;
     err.status = res.status;
     throw err;
