@@ -139,7 +139,7 @@ export const AiCreditStorePanel: React.FC<{ compact?: boolean; refreshKey?: numb
             <Loader2 className="h-4 w-4 animate-spin" /> Loading available AI credit packs…
           </div>
         ) : packs.map((pack, index) => (
-          <article key={pack.id} className={'rounded-2xl border bg-white p-4 shadow-[0_8px_26px_rgba(20,48,31,0.045)] ' + (index === 1 ? 'border-[#9acdad] ring-1 ring-[#e2f2e7]' : 'border-[#e4ebe6]')}>
+          <article key={pack.id} className={'rounded-2xl border bg-white shadow-[0_8px_26px_rgba(20,48,31,0.045)] ' + (compact ? 'p-3' : 'p-4') + ' ' + (index === 1 ? 'border-[#9acdad] ring-1 ring-[#e2f2e7]' : 'border-[#e4ebe6]')}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-bold text-[#18281e]">{pack.name}</span>
               {index === 1 && <span className="rounded-full bg-[#eaf5ee] px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#17683c]">Popular</span>}
