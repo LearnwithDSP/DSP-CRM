@@ -103,3 +103,23 @@ test('trial meters are capped by the platform trial defaults', () => {
     assert.equal(meters.get(metric as any)?.limit, limit, `trial ${metric} cap`);
   }
 });
+
+test('unsubscribed workspaces fall back to bounded platform default allowances', () => {
+  const meters = meterMap(computeUsageMetersFromValues(usage, null, null, settings));
+  const expected: Record<string, number> = {
+    ai_requests: 15,
+    ai_tokens: 20000,
+    seats: 2,
+    workflows: 2,
+    crm_contacts: 100,
+    ad_accounts: 1,
+    social_accounts: 2,
+    goals: 2,
+    campaigns: 3,
+    storage_mb: 250,
+  };
+
+  for (const [metric, limit] of Object.entries(expected)) {
+    assert.equal(meters.get(metric as any)?.limit, limit, `unsubscribed ${metric} default cap`);
+  }
+});
