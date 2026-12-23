@@ -239,6 +239,7 @@ export async function callOpenAiChatWithFallback(params: {
   tools?: any[];
   toolChoice?: any;
   responseFormat?: { type: string };
+  maxCompletionTokens?: number;
   temperature?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -255,6 +256,7 @@ export async function callOpenAiChatWithFallback(params: {
     tools,
     toolChoice,
     responseFormat,
+    maxCompletionTokens,
     temperature = 0.2,
     timeoutMs = 45_000,
     fetchImpl = fetch,
@@ -275,6 +277,9 @@ export async function callOpenAiChatWithFallback(params: {
       messages,
       temperature,
     };
+    if (Number.isFinite(Number(maxCompletionTokens)) && Number(maxCompletionTokens) > 0) {
+      bodyPayload.max_tokens = Math.max(64, Math.floor(Number(maxCompletionTokens)));
+    }
     if (tools && tools.length > 0) {
       bodyPayload.tools = tools;
       bodyPayload.tool_choice = toolChoice ?? 'auto';
