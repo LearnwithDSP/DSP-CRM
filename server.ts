@@ -159,7 +159,7 @@ async function finalizeVerifiedPaystackTransaction(transaction: any): Promise<an
       p_provider_transaction_id: String(transaction.id || ''),
     });
     if (topup.error) throw new Error(topup.error.message || 'Unable to grant purchased AI credits.');
-    return topup.data;
+    return { purchaseType: 'ai_credit_topup', ...(topup.data || {}) };
   }
   const result = await adminDb.rpc('finalize_paystack_subscription_payment', {
     p_reference: reference,
