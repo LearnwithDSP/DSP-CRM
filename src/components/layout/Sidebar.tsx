@@ -100,10 +100,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   );
 
   const isEntitled = (moduleKey: string) => {
-    if (user?.isPlatformSuperAdmin || isPlatformAdmin) return true;
-    if (activeOrgId === 'all') return true;
-    if (!activeOrganization) return true;
-    return activeOrganization.entitledModules.includes(moduleKey);
+    if (activeOrgId === 'all') return Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin);
+    if (!activeOrganization) return false;
+    if (activeOrganization.organizationType === 'internal' && (user?.isPlatformSuperAdmin || isPlatformAdmin)) return true;
+    const packageModules = workspace?.billingSummary?.plan?.entitledModules || activeOrganization.entitledModules;
+    return packageModules.includes(moduleKey);
   };
 
   const sectionHelp: Partial<Record<NavSectionKey, string>> = {
@@ -228,7 +229,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
           label: 'Team & approvals',
           icon: <Users className="w-4 h-4" />,
           badge: pendingApprovals > 0 ? pendingApprovals : undefined,
-          visible: !isPureStaff,
+          visible: !isPureStaff && isEntitled('team'),
         },
       ],
     },
