@@ -6,18 +6,18 @@ export const PageHeader: React.FC<{
   subtitle: string;
   actions?: React.ReactNode;
 }> = ({ eyebrow, title, subtitle, actions }) => (
-  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 mb-6">
-    <div>
-      <div className="text-[11px] uppercase tracking-[0.12em] text-[#16834b] font-bold">
+  <section className="dsp-page-header bg-white border border-[#e5ece7] rounded-2xl px-4 py-4 md:px-5 md:py-[18px] mb-5 md:mb-6 shadow-[0_5px_20px_rgba(21,42,29,0.035)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div className="min-w-0 max-w-4xl">
+      <div className="text-[11px] uppercase tracking-[0.11em] text-[#16834b] font-extrabold">
         {eyebrow}
       </div>
-      <h1 className="text-2xl font-extrabold tracking-tight text-[#15221b] mt-1 mb-1">
+      <h1 className="text-[23px] md:text-[26px] leading-tight font-extrabold tracking-[-0.035em] text-[#14251b] mt-1 mb-1.5">
         {title}
       </h1>
-      <p className="text-[13px] text-[#718078] m-0">{subtitle}</p>
+      <p className="text-[13px] md:text-sm leading-6 text-[#68776e] m-0 max-w-3xl">{subtitle}</p>
     </div>
-    {actions && <div className="flex items-center gap-2.5 flex-wrap shrink-0">{actions}</div>}
-  </div>
+    {actions && <div className="flex items-center gap-2 flex-wrap shrink-0 lg:justify-end">{actions}</div>}
+  </section>
 );
 
 export function getKpiValueSizeClass(value: string | number): string {
@@ -45,7 +45,7 @@ export const StatCard: React.FC<{
   const valueSizeClass = getKpiValueSizeClass(value);
 
   return (
-    <div className="dsp-kpi-card bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)] min-w-0 max-w-full w-full box-border h-full flex flex-col justify-between">
+    <div className="dsp-kpi-card bg-white border border-[#e6ece8] rounded-2xl p-4 md:p-[18px] shadow-[0_5px_22px_rgba(21,42,29,0.035)] min-w-0 max-w-full w-full box-border h-full flex flex-col justify-between">
       <div className="flex items-start justify-between gap-2 text-[12px] text-[#718078] min-w-0 max-w-full">
         <span className="min-w-0 flex-1 leading-snug break-words">{label}</span>
         {icon && <span className="text-[#718078] shrink-0 mt-0.5">{icon}</span>}
@@ -87,7 +87,7 @@ export const EmptyState: React.FC<{
   actionLabel?: string;
   onAction?: () => void;
 }> = ({ title, description, actionLabel, onAction }) => (
-  <div className="bg-white border border-[#e6ece8] rounded-[13px] p-10 text-center">
+  <div className="bg-white border border-[#e6ece8] rounded-2xl p-8 md:p-10 text-center shadow-[0_5px_22px_rgba(21,42,29,0.035)]">
     <h3 className="text-sm font-bold text-[#15221b]">{title}</h3>
     <p className="text-xs text-[#718078] mt-1 max-w-md mx-auto">{description}</p>
     {actionLabel && onAction && (
