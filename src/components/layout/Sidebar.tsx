@@ -254,7 +254,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
             ),
         },
         { key: 'contracts', label: 'Contracts & invoices', icon: <FileSignature className="w-4 h-4" />, visible: canOpen(['contracts.read','contracts.write','finance.read','billing.read']) && !isPureStaff && isEntitled('finance') },
-        { key: 'billing', label: hasPermission('ai.use') && !hasPermission('billing.read') && !hasPermission('org.manage') ? 'AI credits' : 'Plans & billing', icon: <CreditCard className="w-4 h-4" />, visible: canOpen(['billing.read','org.manage','ai.use']) && (!isPureStaff || hasPermission('ai.use')) },
+        { key: 'billing', label: (hasPermission('ai.use') || hasPermission('content.write')) && !hasPermission('billing.read') && !hasPermission('org.manage') ? 'AI credits' : 'Plans & billing', icon: <CreditCard className="w-4 h-4" />, visible: canOpen(['billing.read','org.manage','ai.use','content.write']) && (!isPureStaff || hasPermission('ai.use') || hasPermission('content.write')) },
         { key: 'finance', label: 'Media finance', icon: <Wallet className="w-4 h-4" />, visible: canOpen(['finance.read','finance.write']) && !isPureStaff && isEntitled('finance') },
         { key: 'intelligence', label: 'Business intelligence', icon: <BrainCircuit className="w-4 h-4" />, visible: canOpen(['reports.read','okr.read','okr.review']) && isEntitled('reports') },
         { key: 'reports', label: 'Reports & analytics', icon: <BarChart3 className="w-4 h-4" />, visible: canOpen(['reports.read']) && isEntitled('reports') },
