@@ -324,21 +324,22 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
 
       if (table === 'staff_profiles') {
         const filters: Record<string, any> = {};
-        return {
-          select() {
-            return this;
-          },
-          eq(col: string, val: any) {
-            filters[col] = val;
-            return this;
-          },
+        const matched = () => staffProfiles.filter((row) =>
+          Object.entries(filters).every(([key, value]) => (row as any)[key] === value)
+        );
+        const query: any = {
+          select() { return query; },
+          eq(col: string, val: any) { filters[col] = val; return query; },
           maybeSingle: async () => {
-            const match = staffProfiles.find((s) =>
-              Object.entries(filters).every(([k, v]) => (s as any)[k] === v)
-            );
-            return { data: match ? { ...match } : null, error: null };
+            const row = matched()[0] || null;
+            return { data: row ? { ...row } : null, error: null };
+          },
+          then(resolve: any) {
+            const rows = matched().map((row) => ({ ...row }));
+            resolve({ data: rows, count: rows.length, error: null });
           },
         };
+        return query;
       }
 
       if (table === 'organization_members') {
@@ -511,7 +512,8 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
 
       const billingTables = new Set([
         'organization_subscriptions', 'subscription_plans', 'platform_settings',
-        'organization_usage_counters', 'contacts', 'workflows', 'marketing_campaigns',
+        'organization_usage_counters', 'organization_invitations', 'organization_ai_credit_packs',
+        'contacts', 'workflows', 'marketing_campaigns',
         'ad_campaigns', 'programmatic_campaigns', 'business_goals', 'brand_creative_assets',
         'subscription_events', 'invoices',
       ]);
