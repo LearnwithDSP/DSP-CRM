@@ -5,6 +5,7 @@ import { apiRequest } from '../../services/apiClient';
 import type { AiExecutionLog } from '../../types/dspSmart';
 import { PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { HelpTip } from '../../components/ui/HelpTip';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import { EmailCampaignPlanner } from './EmailCampaignPlanner';
 
 export const LeadEngagementModule: React.FC = () => {
@@ -164,6 +165,7 @@ export const LeadEngagementModule: React.FC = () => {
     <PageHeader eyebrow="CRM · Relationship building" title="Lead engagement"
       subtitle={`Plan, personalise and review follow-ups for ${activeOrganization?.name || 'this project'}.`}
       actions={<div className="flex items-center gap-2 text-xs text-[#718078]">Approval required <HelpTip title="Human approval">Paddy AI can help prepare communication. A team member must review and approve every campaign before any sending workflow can begin.</HelpTip></div>} />
+    <AiOptionalUsageNotice compact className="mb-4" />
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
       <StatCard label="Contacts selected" value={audience.length} detail="Contacts in the selected audience" icon={<Users className="w-4 h-4"/>}/>
       <StatCard label="Eligible contacts" value={eligible.length} detail={channel === 'email' ? 'Opted-in contacts with a valid email' : 'WhatsApp-specific opt-in is not yet recorded'} icon={channel === 'email' ? <Mail className="w-4 h-4"/> : <MessageCircle className="w-4 h-4"/>}/>
