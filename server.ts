@@ -2385,7 +2385,13 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!targetOrgId || !isUuid(targetOrgId)) {
         return res.status(400).json({ error: 'Select or create a valid organization workspace before running Workspace AI.' });
       }
-      if (!(await assertOrgAccess(req, res, targetOrgId, 'ai.use'))) return;
+      // Content Studio surfaces the Content & Creative Agent to users who can
+      // create/edit content. Do not require a separate AI workspace permission
+      // for this one content-scoped agent; all other AI agents remain ai.use-only.
+      const requiredAiPermission = String(agentKey || '') === 'content_creator'
+        ? ['ai.use', 'content.write']
+        : 'ai.use';
+      if (!(await assertOrgAccess(req, res, targetOrgId, requiredAiPermission))) return;
 
       const gate = await checkMutationAllowedAndQuotaLive(db || null, targetOrgId, 'ai_requests', 1);
       if (!gate.allowed) {
