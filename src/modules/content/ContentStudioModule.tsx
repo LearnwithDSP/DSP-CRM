@@ -28,6 +28,7 @@ import { apiRequest } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
 import { ContentMediaPreview } from './ContentMediaPreview';
+import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import { formatContentStudioError, type FormattedContentError } from './contentErrorHelper';
 import type {
   AiExecutionLog,
@@ -1239,7 +1240,7 @@ export const ContentStudioModule: React.FC = () => {
       <PageHeader
         eyebrow="Editorial, Planning & Social Publishing"
         title="Content Studio"
-        subtitle="Plan brand-grounded calendars with Paddy AI, optionally attach photos, videos or AI visuals, approve posts, and schedule per channel."
+        subtitle="Create calendars and posts manually, upload or reuse media, then approve and schedule. Paddy AI is optional for ideas, captions and visual assistance."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {activeOrgId === 'all' && organizations.length > 0 && (
