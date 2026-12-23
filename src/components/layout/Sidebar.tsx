@@ -203,9 +203,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       title: 'Programmatic advertising',
       items: [
         { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming soon', visible: canOpen(['programmatic.read','programmatic.write']) },
-        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('publishers')) },
-        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('inventory')) },
-        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('supply')) },
+        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['publishers.read','publishers.write']) },
+        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['inventory.read','inventory.write']) },
+        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['supply.read','supply.write']) },
       ],
     },
     {
@@ -215,7 +215,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: canOpen(['automation.read','automation.write']) },
         { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff },
         { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: canOpen(['integrations.read','integrations.write']) },
-        { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && Boolean(user?.isPlatformSuperAdmin || isEntitled('imports')) },
+        { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && canOpen(['imports.write','crm.write']) },
         {
           key: 'team',
           label: 'Team & approvals',
@@ -277,7 +277,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[258px] bg-[#10251a] text-[#dce9df] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`w-[272px] bg-[#10251a] text-[#dce9df] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
