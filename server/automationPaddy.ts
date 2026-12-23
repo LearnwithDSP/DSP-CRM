@@ -15,8 +15,22 @@ import {
   AUTOMATION_TRIGGER_CATALOG,
   validateAutomationDefinition,
 } from './automationCatalog.ts';
-import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
+import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive, resolveAvailableAiCompletionTokensLive } from './trialEngine.ts';
 import { recordAuditLogDb } from './supabaseRepo.ts';
+
+async function generateWorkspaceJsonWithBudget(
+  client: OpenAiTextClient,
+  db: SupabaseClient,
+  orgId: string,
+  systemInstruction: string,
+  prompt: string,
+  maxTokens = 4096
+) {
+  const maxCompletionTokens = await resolveAvailableAiCompletionTokensLive(
+    db, orgId, systemInstruction, prompt, maxTokens
+  );
+  return client.generateJson({ systemInstruction, prompt, maxCompletionTokens });
+}
 
 function sanitizeForPrompt(value: unknown, maxLen = 4000): string {
   const json = JSON.stringify(value ?? {});
@@ -115,7 +129,7 @@ ${answers && Object.keys(answers).length > 0 ? '\nUSER CLARIFICATION ANSWERS:\n'
 
 Build the workflow from the full process, not just the first sentence. For multi-role processes, represent handoffs using supported assignment, task, notification, and approval steps. State unsupported requirements and assumptions in warnings, and ask targeted questions when needed.`;
 
-  const result = await client.generateJson({ systemInstruction, prompt: userPrompt });
+  const result = await generateWorkspaceJsonWithBudget(client, db, orgId, systemInstruction, userPrompt, 8192);
   await incrementUsageCounterLive(db, orgId, {
     aiRequests: 1,
     aiTokens: result.totalTokens || 0,
@@ -221,7 +235,7 @@ Brand products/services: ${strategyCtx.brandProfile.productsServices.map((p) => 
 Trigger & workflow context:
 ${sanitizeForPrompt(context.trigger || context, 3500)}`;
 
-  const res = await client.generateJson({ systemInstruction, prompt });
+  const res = await generateWorkspaceJsonWithBudget(client, db, orgId, systemInstruction, prompt, 2048);
   await incrementUsageCounterLive(db, orgId, {
     aiRequests: 1,
     aiTokens: res.totalTokens || 0,
@@ -303,7 +317,7 @@ Knowledge excerpts: ${strategyCtx.knowledgeDocs.slice(0, 3).map((d) => `${d.titl
 CRM Trigger Context:
 ${sanitizeForPrompt(context.trigger || context, 2500)}`;
 
-  const res = await client.generateJson({ systemInstruction, prompt });
+  const res = await generateWorkspaceJsonWithBudget(client, db, orgId, systemInstruction, prompt, 2048);
   await incrementUsageCounterLive(db, orgId, {
     aiRequests: 1,
     aiTokens: res.totalTokens || 0,
@@ -391,7 +405,7 @@ Action logs: ${sanitizeForPrompt(
     1500
   )}`;
 
-  const res = await client.generateJson({ systemInstruction, prompt });
+  const res = await generateWorkspaceJsonWithBudget(client, db, orgId, systemInstruction, prompt, 2048);
   await incrementUsageCounterLive(db, orgId, {
     aiRequests: 1,
     aiTokens: res.totalTokens || 0,
@@ -456,7 +470,7 @@ Industry: ${ctx.brandProfile.industry || 'General'}
 CRM Opportunities: ${ctx.crmOutcomeSummary.totalOpportunities} total, ${ctx.crmOutcomeSummary.qualifiedLeads} qualified, ${ctx.crmOutcomeSummary.wonDeals} won
 Existing workflows: ${sanitizeForPrompt(existingRes.data || [], 1200)}`;
 
-  const res = await client.generateJson({ systemInstruction, prompt });
+  const res = await generateWorkspaceJsonWithBudget(client, db, orgId, systemInstruction, prompt, 2048);
   await incrementUsageCounterLive(db, orgId, {
     aiRequests: 1,
     aiTokens: res.totalTokens || 0,
