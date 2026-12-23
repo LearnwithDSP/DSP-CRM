@@ -32,7 +32,7 @@ const faqs = [
 ];
 const reveal = { hidden:{opacity:0,y:20}, visible:{opacity:1,y:0,transition:{duration:.5,ease:'easeOut' as const}} };
 
-export const PublicSalesPage: React.FC<Props> = ({onLogin,onStartTrial,isAuthenticated=false,onDashboard}) => {
+export const PublicSalesPage: React.FC<Props> = () => {
  const [name,setName]=useState(''); const [phone,setPhone]=useState(''); const [email,setEmail]=useState('');
  const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [overview,setOverview]=useState(false);
  const go=(id:string)=>document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'});
