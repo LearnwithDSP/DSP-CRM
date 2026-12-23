@@ -4081,7 +4081,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
       if (verified.status !== 'success') return res.status(409).json({ error: 'Paystack has not confirmed this payment as successful.' });
       const finalized = await finalizeVerifiedPaystackTransaction(verified);
-      return res.json({ ok: true, finalized, billingSummary: await buildOrgBillingSummaryLive(db, payment.organization_id) });
+      return res.json({ ok: true, finalized, billingSummary: await buildOrgBillingSummaryLive(paymentAdminDb, payment.organization_id) });
     } catch (error) {
       next(error);
     }
