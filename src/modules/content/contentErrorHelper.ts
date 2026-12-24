@@ -97,7 +97,7 @@ export function formatContentStudioError(
     return {
       category: 'storage',
       title: 'Media storage error',
-      message: `The file could not be saved to your workspace media library.${draftSafetyNote} Please retry in a moment or upload manually.`
+      message: `The file could not be saved to your workspace media library.${draftSafetyNote} Please retry in a moment or upload manually.`,
       retryable: payload?.retryable !== false,
       stage,
       code,
