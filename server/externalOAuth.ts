@@ -176,9 +176,10 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         accessToken = token.data.access_token; refreshToken = token.data.refresh_token || '';
         expiresAt = token.data.expires_in ? new Date(Date.now() + Number(token.data.expires_in) * 1000).toISOString() : null;
         scopes = String(token.data.scope || '').split(',').map((scope: string) => scope.trim()).filter(Boolean);
-        const requiredTikTokScopes = ['user.info.basic', 'video.publish', 'video.upload'];
-        if (!requiredTikTokScopes.every((scope) => scopes.includes(scope))) {
-          return oauthError(res, 'TikTok did not grant the profile, direct-publishing, and draft-upload permissions required by DSP SMART. Reconnect and approve all requested permissions.', 403);
+        const hasProfileScope = scopes.includes('user.info.basic');
+        const hasPostingScope = scopes.includes('video.publish') || scopes.includes('video.upload');
+        if (!hasProfileScope || !hasPostingScope) {
+          return oauthError(res, 'TikTok must grant user.info.basic and at least one posting permission (video.publish or video.upload). Reconnect and approve the requested permissions.', 403);
         }
         const profileRes = await fetchImpl('https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name', { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15000) });
         const profile = await profileRes.json() as any;
