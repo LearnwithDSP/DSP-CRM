@@ -3041,6 +3041,8 @@ export const ContentStudioModule: React.FC = () => {
               organizationId={effectiveOrgId}
               postId={editingPostId}
               mediaAssetId={editMediaAssetId}
+              mediaMimeType={editMediaMimeType}
+              mediaFileName={editMediaFileName}
               status={editStatus}
               canWrite={canWrite}
               onPublished={(message) => {
