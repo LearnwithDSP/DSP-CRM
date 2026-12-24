@@ -615,9 +615,11 @@ export const ContentStudioModule: React.FC = () => {
             targetDate: editTargetDate || null,
             suggestedTime: editSuggestedTime,
             timezone: schedTz,
-            mediaAssetId: editMediaAssetId,
-            mediaAssetIds: editFormat === 'carousel' ? editMediaAssetIds : [],
-            creativeSource: editMediaAssetId ? editCreativeSource : (editMediaAssetIds.length ? 'uploaded' : 'none'),
+            mediaAssetId: editFormat === 'carousel' ? (editMediaAssetIds[0] || null) : editMediaAssetId,
+            mediaAssetIds: editFormat === 'carousel' && editMediaAssetIds.length >= 2 ? editMediaAssetIds : [],
+            creativeSource: editFormat === 'carousel'
+              ? (editMediaAssetIds.length >= 2 ? editCreativeSource : 'none')
+              : (editMediaAssetId ? editCreativeSource : 'none'),
             status: nextStatusOverride || 'awaiting_approval',
           }),
         });
@@ -642,7 +644,7 @@ export const ContentStudioModule: React.FC = () => {
               suggestedTime: editSuggestedTime,
               timezone: schedTz,
               ...(editFormat === 'carousel'
-                ? { mediaAssetIds: editMediaAssetIds }
+                ? (editMediaAssetIds.length >= 2 ? { mediaAssetIds: editMediaAssetIds } : {})
                 : { mediaAssetId: editMediaAssetId, creativeSource: editCreativeSource }),
               ...(nextStatusOverride ? { status: nextStatusOverride } : {}),
             }),
@@ -689,96 +691,174 @@ export const ContentStudioModule: React.FC = () => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
     if (!files.length || !effectiveOrgId) return;
-    if (editFormat === 'carousel' && files.some((file) => !file.type.startsWith('image/'))) {
-      setModalError('Carousel uploads must be image files. Select PNG, JPG or WebP graphics only.');
-      return;
+
+    if (editFormat === 'carousel') {
+      if (files.some((file) => !file.type.startsWith('image/'))) {
+        setModalError('Carousel slides must be image files. Select PNG, JPG or WebP graphics only.');
+        return;
+      }
+      const remainingSlots = carouselSlideCount - editMediaAssetIds.length;
+      if (files.length > remainingSlots) {
+        setModalError(`This carousel has ${remainingSlots} slide slot(s) remaining. Increase the slide count or upload fewer files.`);
+        return;
+      }
     }
+
     for (const file of files) {
       const isVideo = file.type.startsWith('video/');
       const maxBytes = isVideo ? 500 * 1024 * 1024 : 10 * 1024 * 1024;
       if (file.size > maxBytes) {
-        setModalError(isVideo ? 'Video exceeds 500 MB limit.' : `${file.name} exceeds the 10 MB image limit.`);
+        setModalError(isVideo ? 'Video exceeds the 500 MB limit.' : `${file.name} exceeds the 10 MB image limit.`);
         return;
       }
     }
+
+    const queueItems: MediaUploadProgressItem[] = files.map((file, index) => ({
+      id: `${Date.now()}-${index}-${file.size}`,
+      fileName: file.name,
+      progress: 0,
+      stage: 'preparing',
+    }));
+    setUploadQueue(queueItems);
     setUploadingMedia(true);
     clearModalError();
+
     try {
       const targetPostId = await ensureSavedPostId();
       if (!targetPostId) return;
+
       const uploaded: BrandCreativeAsset[] = [];
-      for (const file of files) {
-        let res: { asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] };
-        // Small videos use the regular authenticated upload endpoint so that
-        // access-denied uploads can fall back to the private workspace media bucket.
-        // Larger videos use the resumable multipart path (up to 500 MB).
-        if (file.type.startsWith('video/') && file.size > 25 * 1024 * 1024) {
-          const init = await apiRequest<{ uploadId: string; storagePath: string; partSizeBytes: number; totalParts: number }>(
-            '/api/content/media/upload/init',
-            { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
-              body: JSON.stringify({ postId: targetPostId, fileName: file.name, mimeType: file.type, fileSizeBytes: file.size,
-                title: file.name, saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary }) }
-          );
-          const parts: Array<{ PartNumber: number; ETag: string }> = [];
-          let uploadedBytes = 0;
-          try {
-            for (let partNumber = 1; partNumber <= init.totalParts; partNumber += 1) {
-              const start = (partNumber - 1) * init.partSizeBytes;
-              const chunk = file.slice(start, Math.min(start + init.partSizeBytes, file.size));
-              const signed = await apiRequest<{ url: string }>('/api/content/media/upload/part-url', {
-                method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
-                body: JSON.stringify({ uploadId: init.uploadId, partNumber }),
-              });
-              const uploadedPart = await fetch(signed.url, { method: 'PUT', body: chunk, headers: { 'Content-Type': 'application/octet-stream' } });
-              if (!uploadedPart.ok) throw new Error(`Media upload part ${partNumber} failed (${uploadedPart.status}). Check your media upload connection and retry.`);
-              const etag = uploadedPart.headers.get('ETag') || uploadedPart.headers.get('etag');
-              if (!etag) throw new Error('The media service did not return the upload confirmation header. Check the media upload connection and retry.');
-              parts.push({ PartNumber: partNumber, ETag: etag });
-              uploadedBytes += chunk.size;
-              setUploadProgress(Math.round((uploadedBytes / file.size) * 100));
-            }
-            res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
-              '/api/content/media/upload/finalize',
-              { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
-                body: JSON.stringify({ uploadId: init.uploadId, parts }) }
+      let orderedIds = [...editMediaAssetIds];
+
+      for (let fileIndex = 0; fileIndex < files.length; fileIndex += 1) {
+        const file = files[fileIndex];
+        const queueId = queueItems[fileIndex].id;
+        const updateProgress = (percent: number, stage: MediaUploadProgressItem['stage'] = 'uploading') => {
+          updateUploadQueueItem(queueId, { progress: Math.max(0, Math.min(100, Math.round(percent))), stage });
+        };
+
+        try {
+          let res: { asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] };
+
+          if (file.type.startsWith('video/') && file.size > 25 * 1024 * 1024) {
+            const init = await apiRequest<{ uploadId: string; storagePath: string; partSizeBytes: number; totalParts: number }>(
+              '/api/content/media/upload/init',
+              {
+                method: 'POST',
+                headers: { 'X-Organization-Id': effectiveOrgId },
+                body: JSON.stringify({
+                  postId: targetPostId,
+                  fileName: file.name,
+                  mimeType: file.type,
+                  fileSizeBytes: file.size,
+                  title: file.name,
+                  saveToLibrary,
+                }),
+              }
             );
-          } catch (uploadError) {
-            await apiRequest('/api/content/media/upload/abort', {
-              method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
-              body: JSON.stringify({ uploadId: init.uploadId }),
-            }).catch(() => {});
-            throw uploadError;
+            const parts: Array<{ PartNumber: number; ETag: string }> = [];
+            let uploadedBytes = 0;
+            try {
+              for (let partNumber = 1; partNumber <= init.totalParts; partNumber += 1) {
+                const start = (partNumber - 1) * init.partSizeBytes;
+                const chunk = file.slice(start, Math.min(start + init.partSizeBytes, file.size));
+                const signed = await apiRequest<{ url: string }>('/api/content/media/upload/part-url', {
+                  method: 'POST',
+                  headers: { 'X-Organization-Id': effectiveOrgId },
+                  body: JSON.stringify({ uploadId: init.uploadId, partNumber }),
+                });
+                const etag = await uploadBinaryPartWithProgress(signed.url, chunk, (partPercent) => {
+                  updateProgress(((uploadedBytes + (chunk.size * partPercent / 100)) / file.size) * 100);
+                });
+                parts.push({ PartNumber: partNumber, ETag: etag });
+                uploadedBytes += chunk.size;
+                updateProgress((uploadedBytes / file.size) * 100);
+              }
+              updateProgress(99, 'finalizing');
+              res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
+                '/api/content/media/upload/finalize',
+                {
+                  method: 'POST',
+                  headers: { 'X-Organization-Id': effectiveOrgId },
+                  body: JSON.stringify({ uploadId: init.uploadId, parts }),
+                }
+              );
+            } catch (uploadError) {
+              await apiRequest('/api/content/media/upload/abort', {
+                method: 'POST',
+                headers: { 'X-Organization-Id': effectiveOrgId },
+                body: JSON.stringify({ uploadId: init.uploadId }),
+              }).catch(() => {});
+              throw uploadError;
+            }
+          } else {
+            const dataBase64 = await readFileAsDataUrl(file, (percent) => {
+              updateProgress(percent * 0.2, 'preparing');
+            });
+            updateProgress(20, 'uploading');
+            res = await apiRequestWithUploadProgress<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
+              '/api/content/media/upload',
+              {
+                method: 'POST',
+                headers: { 'X-Organization-Id': effectiveOrgId },
+                body: JSON.stringify({
+                  postId: targetPostId,
+                  title: file.name,
+                  fileName: file.name,
+                  mimeType: file.type,
+                  dataBase64,
+                  saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary,
+                }),
+              },
+              (percent) => updateProgress(20 + (percent * 0.8), 'uploading')
+            );
           }
-        } else {
-          const dataBase64 = await readFileAsDataUrl(file);
-          res = await apiRequest<{ asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] }>(
-            '/api/content/media/upload',
-            { method: 'POST', headers: { 'X-Organization-Id': effectiveOrgId },
-              body: JSON.stringify({ postId: targetPostId, title: file.name, fileName: file.name, mimeType: file.type,
-                dataBase64, saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary }) }
-          );
+
+          uploaded.push(res.asset);
+          setLibraryAssets((prev) => [res.asset, ...prev.filter((asset) => asset.id !== res.asset.id)]);
+          if (editFormat === 'carousel') {
+            orderedIds = [...orderedIds, res.asset.id];
+            setEditMediaAssetIds(orderedIds);
+            setEditMediaAssetId(orderedIds[0] || null);
+            setEditCreativeSource('uploaded');
+          }
+          updateProgress(100, 'complete');
+        } catch (fileError: any) {
+          updateUploadQueueItem(queueId, {
+            stage: 'failed',
+            error: String(fileError?.message || 'Upload failed.'),
+          });
+          throw fileError;
         }
-        uploaded.push(res.asset);
-        setLibraryAssets((prev) => [res.asset, ...prev.filter((a) => a.id !== res.asset.id)]);
       }
-      setUploadProgress(0);
+
       if (editFormat === 'carousel') {
-        const nextIds = [...editMediaAssetIds, ...uploaded.map((asset) => asset.id)].filter((id, index, all) => all.indexOf(id) === index);
-        setEditMediaAssetIds(nextIds);
-        setEditMediaAssetId(nextIds[0] || null);
-        setEditCreativeSource('uploaded');
-        await apiRequest(`/api/content/posts/${targetPostId}`, {
-          method: 'PATCH',
-          headers: { 'X-Organization-Id': effectiveOrgId },
-          body: JSON.stringify({ mediaAssetIds: nextIds, mediaAssetId: nextIds[0], creativeSource: 'uploaded' }),
-        });
-        showToast(`${uploaded.length} carousel slide(s) uploaded in selected order.`);
+        setEditMediaAssetIds(orderedIds);
+        setEditMediaAssetId(orderedIds[0] || null);
+        if (orderedIds.length >= 2) {
+          await apiRequest(`/api/content/posts/${targetPostId}`, {
+            method: 'PATCH',
+            headers: { 'X-Organization-Id': effectiveOrgId },
+            body: JSON.stringify({
+              mediaAssetIds: orderedIds,
+              mediaAssetId: orderedIds[0],
+              creativeSource: 'uploaded',
+            }),
+          });
+        }
+        showToast(
+          orderedIds.length >= 2
+            ? `Uploaded ${uploaded.length} slide(s). They are now in the carousel order shown below.`
+            : 'Creative uploaded. Add at least one more slide to complete the carousel.'
+        );
       } else {
         const asset = uploaded[0];
-        setEditMediaAssetId(asset.id);
-        setEditMediaMimeType(asset.mimeType);
-        setEditMediaFileName(asset.fileName);
-        setEditCreativeSource('uploaded');
+        if (asset) {
+          setEditMediaAssetId(asset.id);
+          setEditMediaMimeType(asset.mimeType);
+          setEditMediaFileName(asset.fileName);
+          setEditCreativeSource('uploaded');
+        }
         showToast('Creative uploaded and attached.');
       }
     } catch (err: any) {
