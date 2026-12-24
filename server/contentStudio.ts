@@ -2359,15 +2359,15 @@ STRICT RULES:
 
       // Inspect the actual object header, not the browser-supplied MIME label.
       // Only a small range is read so 500 MB uploads are not buffered in Vercel.
-      const fileHeader = await getR2ObjectRange(session.storage_path, 4096);
-      const detectedMime = detectMagicMimeType(fileHeader);
-      if (detectedMime !== String(session.mime_type || '').toLowerCase()) {
-        await deleteR2Object(session.storage_path).catch(() => {});
-        await db.from('content_media_upload_sessions').update({ status: 'failed' }).eq('id', uploadId).eq('organization_id', orgId);
-        return res.status(415).json({ error: 'Uploaded video signature does not match the selected file format. Please upload a valid MP4, MOV or WebM file.' });
-      }
-
+      let detectedMime: string | null = null;
       try {
+        const fileHeader = await getR2ObjectRange(session.storage_path, 4096);
+        detectedMime = detectMagicMimeType(fileHeader);
+        if (detectedMime !== String(session.mime_type || '').toLowerCase()) {
+          const invalidFile: any = new Error('Uploaded video signature does not match the selected file format. Please upload a valid MP4, MOV or WebM file.');
+          invalidFile.status = 415;
+          throw invalidFile;
+        }
         await scanStoredObject(session.storage_path, detectedMime);
       } catch (scanError) {
         await deleteR2Object(session.storage_path).catch(() => {});
