@@ -357,8 +357,32 @@ export function registerTikTokIntegrationRoutes(
         if (!privacyLevel || !privacyOptions.includes(privacyLevel)) {
           return res.status(422).json({ error: 'Choose a privacy option returned by TikTok for this creator.' });
         }
-        if (process.env.TIKTOK_CONTENT_POSTING_AUDITED?.trim().toLowerCase() !== 'true' && privacyLevel !== 'SELF_ONLY') {
-          return res.status(403).json({ error: 'This TikTok app has not passed the Content Posting API audit. Direct posts are currently restricted to SELF_ONLY.' });
+        if (process.env.TIKTOK_CONTENT_POSTING_AUDITED?.trim().toLowerCase() !== 'true') {
+          if (privacyLevel !== 'SELF_ONLY') {
+            return res.status(403).json({ error: 'This TikTok app has not passed the Content Posting API audit. Direct posts are currently restricted to SELF_ONLY.' });
+          }
+          const creatorOpenId = safeText(creatorInfo.creator_open_id || bundle.open_id, 200);
+          if (!creatorOpenId) {
+            return res.status(502).json({ error: 'TikTok did not return a creator ID. Refresh creator settings before publishing.' });
+          }
+          const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+          const { data: recentDirectPosts, error: capCheckError } = await serviceDb
+            .from('tiktok_publish_jobs')
+            .select('creator_open_id')
+            .not('creator_open_id', 'is', null)
+            .eq('publish_mode', 'direct')
+            .gte('created_at', cutoff);
+          if (capCheckError) {
+            return res.status(503).json({ error: 'DSP SMART could not verify TikTok’s unaudited app posting limit. Please try again later.' });
+          }
+          const activeCreators = new Set(
+            (recentDirectPosts || [])
+              .map((item: any) => safeText(item.creator_open_id, 200))
+              .filter(Boolean)
+          );
+          if (!activeCreators.has(creatorOpenId) && activeCreators.size >= 5) {
+            return res.status(429).json({ error: 'This TikTok app has reached its unaudited limit of five different posting accounts in a rolling 24-hour period. Try again after the limit resets.' });
+          }
         }
         if (creatorInfo.comment_disabled && !disableComment) {
           return res.status(422).json({ error: 'TikTok has disabled comments for this creator account.' });
