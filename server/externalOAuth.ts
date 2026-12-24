@@ -230,7 +230,6 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         status: 'connected',
         account_label: accountLabel,
         external_account_id: provider === 'tiktok_ads' ? advertiserIds[0] || null : null,
-        account_count: provider === 'tiktok_ads' ? advertiserIds.length : 1,
         granted_scopes: scopes,
         token_expires_at: expiresAt,
         last_synced_at: new Date().toISOString(),
