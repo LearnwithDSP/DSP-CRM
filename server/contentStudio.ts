@@ -2172,7 +2172,7 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, 'org.manage'))) return;
-      if (!isR2Configured()) return res.status(503).json({ error: 'Cloudflare R2 is not configured.' });
+      if (!isR2Configured()) return res.status(503).json({ error: 'Media storage is not configured.' });
       const { data: rows, error: listError } = await db.from('brand_creative_assets')
         .select('id,storage_bucket,storage_path,mime_type,file_name')
         .eq('organization_id', orgId).order('created_at', { ascending: true }).limit(1000);
@@ -2209,7 +2209,7 @@ STRICT RULES:
         legacyObjectsPreserved: true,
       });
     } catch (err: any) {
-      return handleError(res, err, 'Unable to migrate legacy workspace media to Cloudflare R2.');
+      return handleError(res, err, 'Unable to migrate legacy workspace media to the configured storage provider.');
     }
   });
 
@@ -2223,7 +2223,7 @@ STRICT RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
-      if (!isR2Configured()) return res.status(503).json({ error: 'Cloudflare R2 is not configured for resumable video uploads.' });
+      if (!isR2Configured()) return res.status(503).json({ error: 'Media storage is not configured for resumable video uploads.' });
       const { postId, fileName, mimeType, fileSizeBytes, saveToLibrary } = req.body || {};
       const size = Number(fileSizeBytes);
       const allowedTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm']);
@@ -2264,7 +2264,7 @@ STRICT RULES:
         totalParts: Math.ceil(size / R2_VIDEO_PART_SIZE),
       });
     } catch (err: any) {
-      return handleError(res, err, 'Unable to initialise Cloudflare R2 video upload.');
+      return handleError(res, err, 'Unable to initialise the video upload.');
     }
   });
 
@@ -2283,7 +2283,7 @@ STRICT RULES:
         .select('id,storage_path,r2_upload_id,expected_size_bytes,status')
         .eq('id', uploadId).eq('organization_id', orgId).maybeSingle();
       if (sessionError || !session || session.status !== 'uploading' || !session.r2_upload_id) {
-        return res.status(404).json({ error: 'Active R2 upload session was not found.' });
+        return res.status(404).json({ error: 'Active media upload session was not found.' });
       }
       const totalParts = Math.ceil(Number(session.expected_size_bytes) / R2_VIDEO_PART_SIZE);
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > totalParts) {
@@ -2292,7 +2292,7 @@ STRICT RULES:
       const url = await signR2UploadPart(session.storage_path, session.r2_upload_id, partNumber, 900);
       return res.json({ url, partNumber, expiresIn: 900 });
     } catch (err: any) {
-      return handleError(res, err, 'Unable to authorize this R2 video upload part.');
+      return handleError(res, err, 'Unable to authorize this video upload part.');
     }
   });
 
@@ -2326,7 +2326,7 @@ STRICT RULES:
       if (!UUID_REGEX.test(uploadId)) return res.status(400).json({ error: 'Invalid upload session.' });
       const { data: session, error: sessionErr } = await db.from('content_media_upload_sessions')
         .select('*').eq('id', uploadId).eq('organization_id', orgId).eq('status', 'uploading').maybeSingle();
-      if (sessionErr || !session || !session.r2_upload_id) return res.status(404).json({ error: 'Active R2 upload session not found. Please restart the video upload.' });
+      if (sessionErr || !session || !session.r2_upload_id) return res.status(404).json({ error: 'Active media upload session not found. Please restart the video upload.' });
       if (new Date(session.expires_at).getTime() < Date.now()) return res.status(410).json({ error: 'Upload session expired. Please upload again.' });
       const expectedParts = Math.ceil(Number(session.expected_size_bytes) / R2_VIDEO_PART_SIZE);
       const submitted = Array.isArray(req.body?.parts) ? req.body.parts : [];
@@ -2391,7 +2391,7 @@ STRICT RULES:
       };
       return res.status(201).json({ asset, post: updatedPost, platformWarnings });
     } catch (err: any) {
-      return handleError(res, err, 'Unable to finalise R2 video upload.');
+      return handleError(res, err, 'Unable to finalise the video upload.');
     }
   });
 
