@@ -119,7 +119,7 @@ export const PlatformAdminModule: React.FC = () => {
           ? 'Your admin session has expired. Sign out and sign in again, then retry.'
           : err?.status === 403
           ? 'Your account is signed in but does not have platform-admin permission.'
-          : err?.message || 'R2 diagnostics could not be completed.'
+          : err?.message || 'Object storage diagnostics could not be completed.'
       );
     } finally {
       setR2DiagnosticLoading(false);
