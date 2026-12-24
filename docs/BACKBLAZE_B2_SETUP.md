@@ -23,6 +23,31 @@ Create a bucket named `dsp-smart-media` (or another unique bucket name of your c
 - Object Lock: **Disabled on the primary media bucket** so application deletions and lifecycle cleanup are not blocked
 - Keep the bucket private; do not enable public access for the production media bucket
 
+## 2a. Configure S3-compatible CORS for browser multipart uploads
+
+DSP SMART uploads large videos using pre-signed S3 multipart part URLs directly from the browser. The B2 bucket therefore needs a CORS rule on its **S3-Compatible API**. Backblaze supports the S3 `PutBucketCors` operation; configure it against the same regional S3 endpoint used by DSP SMART.
+
+Use these values (add any additional trusted production domain only when required):
+
+```json
+{
+  "CORSRules": [
+    {
+      "AllowedOrigins": [
+        "https://dsp-crm-theta.vercel.app",
+        "http://localhost:5173"
+      ],
+      "AllowedMethods": ["GET", "HEAD", "PUT"],
+      "AllowedHeaders": ["*"],
+      "ExposeHeaders": ["ETag"],
+      "MaxAgeSeconds": 3600
+    }
+  ]
+}
+```
+
+Apply this using the AWS CLI S3 API command `aws s3api put-bucket-cors --bucket <bucket-name> --endpoint-url <B2_ENDPOINT> --cors-configuration file://cors.json`. Use a restricted B2 application key in your local AWS CLI profile; do not place its secret in the command, source code or chat. Verify the rule with `aws s3api get-bucket-cors` against the same endpoint. Backblaze's native B2 CORS settings and S3-compatible CORS settings are managed through different APIs, so use the S3-compatible API for the presigned S3 uploads.
+
 Backblaze B2 buckets are versioned. A normal S3 DeleteObject can hide the current version while older versions remain stored. Configure a lifecycle rule to permanently remove older file versions after a recovery window (30 days is a reasonable starting point), and review that rule against your retention requirements before enabling it.
 
 ## 3. Create a restricted application key
