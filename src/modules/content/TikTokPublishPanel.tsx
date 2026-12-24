@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../services/apiClient';
+import { ContentMediaPreview } from './ContentMediaPreview';
 
 interface TikTokCreator {
   openId: string | null;
@@ -17,6 +18,8 @@ interface TikTokPublishPanelProps {
   organizationId: string;
   postId: string;
   mediaAssetId: string | null;
+  mediaMimeType?: string | null;
+  mediaFileName?: string | null;
   status: string;
   canWrite: boolean;
   onPublished?: (message: string) => void;
@@ -34,6 +37,8 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
   organizationId,
   postId,
   mediaAssetId,
+  mediaMimeType,
+  mediaFileName,
   status,
   canWrite,
   onPublished,
@@ -43,6 +48,7 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
   const [canDirectPublish, setCanDirectPublish] = useState(false);
   const [canUploadDraft, setCanUploadDraft] = useState(false);
   const [loadingCreator, setLoadingCreator] = useState(false);
+  const [videoDurationSeconds, setVideoDurationSeconds] = useState<number | null>(null);
   const [mode, setMode] = useState<'direct' | 'draft'>('direct');
   const [privacyLevel, setPrivacyLevel] = useState('');
   const [allowComments, setAllowComments] = useState(false);
@@ -62,6 +68,14 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
 
   const headers = useMemo(() => ({ 'X-Organization-Id': organizationId }), [organizationId]);
   const approved = ['approved', 'scheduled', 'manual_required'].includes(status);
+  const maximumDuration = creator?.maxVideoDurationSeconds || null;
+  const exceedsDurationLimit = Boolean(
+    mode === 'direct' &&
+    maximumDuration &&
+    videoDurationSeconds !== null &&
+    videoDurationSeconds > maximumDuration
+  );
+  const durationCheckPending = Boolean(mode === 'direct' && maximumDuration && videoDurationSeconds === null);
   const visiblePrivacyOptions = useMemo(
     () => audited ? (creator?.privacyOptions || []) : (creator?.privacyOptions || []).filter((option) => option === 'SELF_ONLY'),
     [audited, creator]
@@ -98,6 +112,7 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
 
   useEffect(() => {
     setCreator(null);
+    setVideoDurationSeconds(null);
     setCanDirectPublish(false);
     setCanUploadDraft(false);
     setPrivacyLevel('');
@@ -137,6 +152,14 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
       }
       if (brandContent && privacyLevel === 'SELF_ONLY') {
         setError('Branded content cannot use private-only visibility.');
+        return;
+      }
+      if (durationCheckPending) {
+        setError('Wait for TikTok video duration to be checked before posting.');
+        return;
+      }
+      if (exceedsDurationLimit) {
+        setError(`This video is ${Math.ceil(videoDurationSeconds || 0)} seconds long. TikTok allows up to ${maximumDuration} seconds for this creator account.`);
         return;
       }
     }
@@ -206,6 +229,35 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
           {loadingCreator ? 'Loading account…' : creator ? 'Refresh creator settings' : 'Load TikTok account'}
         </button>
       </div>
+
+      {mediaAssetId && (
+        <div className="space-y-2">
+          <div className="text-[11px] font-semibold text-[#52635a]">Video preview</div>
+          <ContentMediaPreview
+            orgId={organizationId}
+            assetId={mediaAssetId}
+            mimeType={mediaMimeType}
+            fileName={mediaFileName}
+            alt="TikTok video creative preview"
+            className="w-full max-h-64 rounded-lg border border-[#e6ece8] bg-[#f7faf8] object-contain"
+            onVideoMetadataLoaded={(duration) => setVideoDurationSeconds(duration)}
+          />
+          {videoDurationSeconds !== null && (
+            <div className="text-[10px] text-[#718078]">
+              Video duration: {Math.floor(videoDurationSeconds / 60)}:{String(Math.floor(videoDurationSeconds % 60)).padStart(2, '0')}
+              {maximumDuration ? ` · TikTok creator limit: ${maximumDuration}s` : ''}
+            </div>
+          )}
+          {exceedsDurationLimit && (
+            <p className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-800">
+              This video exceeds the maximum duration returned by TikTok for this creator. Trim the video before posting.
+            </p>
+          )}
+          {durationCheckPending && (
+            <p className="text-[10px] text-[#718078]">Checking the creator's maximum allowed video duration…</p>
+          )}
+        </div>
+      )}
 
       {creator && (
         <div className="flex items-center gap-3 rounded-lg border border-[#e8ece9] bg-[#f8faf8] p-3">
@@ -345,7 +397,7 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
       <button
         type="button"
         onClick={() => void publish()}
-        disabled={!canWrite || !approved || !mediaAssetId || !consent || publishing || Boolean(jobId)}
+        disabled={!canWrite || !approved || !mediaAssetId || !consent || publishing || Boolean(jobId) || exceedsDurationLimit || durationCheckPending}
         className="w-full rounded-lg bg-black px-4 py-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         {publishing ? 'Sending to TikTok…' : mode === 'direct' ? 'Publish video to TikTok' : 'Send video to TikTok drafts'}
