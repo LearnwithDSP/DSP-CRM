@@ -128,6 +128,75 @@ export async function apiRequest<T>(
   return data as T;
 }
 
+
+/**
+ * Same-origin JSON API request with browser upload progress events.
+ * Mirrors apiRequest's auth, workspace, redirect and credential protections.
+ */
+export function apiRequestWithUploadProgress<T>(
+  path: string,
+  options: RequestInit = {},
+  onProgress?: (percent: number) => void
+): Promise<T> {
+  const requestPath = resolveSameOriginApiPath(path);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (memoryAuthToken) headers.Authorization = `Bearer ${memoryAuthToken}`;
+  if (memoryOrgId) headers['X-Organization-Id'] = memoryOrgId;
+
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(String(options.method || 'POST'), requestPath, true);
+    xhr.withCredentials = true;
+    xhr.responseType = 'text';
+    Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress?.(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      const contentType = (xhr.getResponseHeader('content-type') || '').toLowerCase();
+      const rawBody = String(xhr.responseText || '');
+      let data: any = rawBody;
+      if (rawBody && (contentType.includes('application/json') || contentType.includes('+json'))) {
+        try {
+          data = JSON.parse(rawBody);
+        } catch {
+          const parseError = new Error(`Invalid JSON response from ${new URL(requestPath, window.location.origin).pathname} (${xhr.status})`) as ApiError;
+          parseError.status = xhr.status;
+          reject(parseError);
+          return;
+        }
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const apiError = new Error(
+          typeof data === 'object' && data?.error ? data.error : `Request failed (${xhr.status})`
+        ) as ApiError;
+        apiError.status = xhr.status;
+        if (typeof data === 'object' && data) {
+          apiError.upgradeRequired = Boolean(data.upgradeRequired);
+          apiError.upgradePrompt = data.upgradePrompt;
+          apiError.payload = data;
+        }
+        reject(apiError);
+        return;
+      }
+      onProgress?.(100);
+      resolve(data as T);
+    };
+
+    xhr.onerror = () => reject(new Error('Network error while uploading media. Check your connection and retry.'));
+    xhr.onabort = () => reject(new Error('Media upload was cancelled.'));
+    xhr.ontimeout = () => reject(new Error('Media upload timed out. Please retry.'));
+    xhr.send((options.body as XMLHttpRequestBodyInit | null | undefined) ?? null);
+  });
+}
+
 export function formatMoneyMinor(
   minor: number,
   currency: 'NGN' | 'GHS' | 'KES' | 'ZAR' | 'USD' = 'NGN'
