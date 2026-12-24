@@ -149,7 +149,7 @@ export function apiRequestWithUploadProgress<T>(
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(String(options.method || 'POST'), requestPath, true);
-    xhr.withCredentials = true;
+    xhr.withCredentials = false;
     xhr.responseType = 'text';
     Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
 
@@ -160,6 +160,10 @@ export function apiRequestWithUploadProgress<T>(
     };
 
     xhr.onload = () => {
+      if (xhr.responseURL && new URL(xhr.responseURL, window.location.origin).origin !== window.location.origin) {
+        reject(new Error('The upload endpoint redirected outside this application. Please retry.'));
+        return;
+      }
       const contentType = (xhr.getResponseHeader('content-type') || '').toLowerCase();
       const rawBody = String(xhr.responseText || '');
       let data: any = rawBody;
