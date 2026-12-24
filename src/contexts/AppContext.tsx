@@ -84,8 +84,6 @@ export interface WorkspaceSnapshot {
 
 interface AuthStatusInfo {
   adminClaimed: boolean;
-  supabaseConfigured: boolean;
-  aiConfigured: boolean;
 }
 
 export interface UpgradePromptContext {

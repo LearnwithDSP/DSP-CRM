@@ -1244,6 +1244,8 @@ test('formatContentStudioError categorizes storage, permission, quota, and AI pr
   assert.equal(storageErr.title, 'Media storage error');
   assert.equal(storageErr.retryable, true);
   assert.equal(storageErr.diagnosticId, 'diag-1');
+  assert.match(storageErr.message, /workspace media library/i);
+  assert.doesNotMatch(storageErr.message, /Cloudflare|Backblaze|\bR2\b|\bB2\b/i);
 
   const permErr = formatContentStudioError({ status: 403, message: 'Missing content.write role.' }, 'image');
   assert.equal(permErr.category, 'permission');

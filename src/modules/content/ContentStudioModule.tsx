@@ -639,9 +639,9 @@ export const ContentStudioModule: React.FC = () => {
                 body: JSON.stringify({ uploadId: init.uploadId, partNumber }),
               });
               const uploadedPart = await fetch(signed.url, { method: 'PUT', body: chunk, headers: { 'Content-Type': 'application/octet-stream' } });
-              if (!uploadedPart.ok) throw new Error(`R2 video part ${partNumber} failed (${uploadedPart.status}). Check the Cloudflare R2 bucket CORS policy and retry.`);
+              if (!uploadedPart.ok) throw new Error(`Media upload part ${partNumber} failed (${uploadedPart.status}). Check your media upload connection and retry.`);
               const etag = uploadedPart.headers.get('ETag') || uploadedPart.headers.get('etag');
-              if (!etag) throw new Error('R2 did not expose the ETag response header. Add ETag to the bucket CORS ExposeHeaders setting, then retry the upload.');
+              if (!etag) throw new Error('The media service did not return the upload confirmation header. Check the media upload connection and retry.');
               parts.push({ PartNumber: partNumber, ETag: etag });
               uploadedBytes += chunk.size;
               setUploadProgress(Math.round((uploadedBytes / file.size) * 100));

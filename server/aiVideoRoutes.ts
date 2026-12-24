@@ -216,10 +216,17 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
       const { data: updated, error: updateError } = await db.from('ai_video_generations').update({
         status: 'SUCCEEDED', output_url: outputUrl, asset_id: assetId, updated_at: new Date().toISOString(),
       }).eq('id', id).select('*').single();
-      if (updateError || !updated) throw new Error('Video saved to R2, but generation history could not be updated.');
+      if (updateError || !updated) throw new Error('Video was saved to the media library, but generation history could not be updated.');
       return res.setHeader('Cache-Control', 'no-store').json({ generation: updated, asset });
     } catch (error: any) {
-      return res.status(error?.status || 502).json({ error: error?.message || 'Could not refresh video generation status.' });
+      const storageFailure = error?.errorCategory === 'storage' ||
+        String(error?.code || '').startsWith('R2_') ||
+        /cloudflare r2|backblaze b2|media storage|object storage/i.test(String(error?.message || ''));
+      return res.status(storageFailure ? 502 : (error?.status || 502)).json({
+        error: storageFailure
+          ? 'The generated video could not be saved to your workspace media library. Please retry.'
+          : (error?.message || 'Could not refresh video generation status.'),
+      });
     }
   });
 }

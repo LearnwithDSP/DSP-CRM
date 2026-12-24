@@ -351,9 +351,22 @@ test('platform admin endpoints enforce consistent authentication, roles, revocat
   };
 
   try {
+    // Public health endpoints must not disclose provider, model or infrastructure configuration.
+    const healthResponse = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthResponse.status, 200);
+    const healthPayload = await healthResponse.json() as Record<string, unknown>;
+    assert.deepEqual(Object.keys(healthPayload).sort(), ['product', 'status']);
+    assert.equal(healthPayload.status, 'ok');
+
+    const authStatusResponse = await fetch(`${baseUrl}/api/auth/status`);
+    assert.equal(authStatusResponse.status, 200);
+    const authStatusPayload = await authStatusResponse.json() as Record<string, unknown>;
+    assert.deepEqual(Object.keys(authStatusPayload), ['adminClaimed']);
+
     // 1. Unauthenticated requests -> 401
     for (const [method, path] of [
       ['POST', '/api/platform-admin/r2-diagnostics'],
+      ['POST', '/api/platform-admin/storage-diagnostics'],
       ['GET', '/api/platform-admin/bootstrap'],
       ['GET', '/api/platform-admin/email-provider'],
     ] as const) {
@@ -364,6 +377,8 @@ test('platform admin endpoints enforce consistent authentication, roles, revocat
     // Invalid token -> 401
     const badTok = await call('/api/platform-admin/r2-diagnostics', 'POST', 'invalid-tok', INTERNAL_ORG_ID);
     assert.equal(badTok.status, 401);
+    const badStorageDiagTok = await call('/api/platform-admin/storage-diagnostics', 'POST', 'invalid-tok', INTERNAL_ORG_ID);
+    assert.equal(badStorageDiagTok.status, 401);
 
     // 2. Valid Super Admin with active internal workspace -> 200
     const superDiag = await call('/api/platform-admin/r2-diagnostics', 'POST', 'tok-super', INTERNAL_ORG_ID);
@@ -394,6 +409,7 @@ test('platform admin endpoints enforce consistent authentication, roles, revocat
     // 5. Ordinary user denied -> 403 across all endpoints
     for (const [method, path] of [
       ['POST', '/api/platform-admin/r2-diagnostics'],
+      ['POST', '/api/platform-admin/storage-diagnostics'],
       ['GET', '/api/platform-admin/bootstrap'],
       ['GET', '/api/platform-admin/email-provider'],
     ] as const) {
@@ -404,6 +420,7 @@ test('platform admin endpoints enforce consistent authentication, roles, revocat
     // 6. Inactive team member denied -> 403 even with stale profile/RPC flags
     for (const [method, path] of [
       ['POST', '/api/platform-admin/r2-diagnostics'],
+      ['POST', '/api/platform-admin/storage-diagnostics'],
       ['GET', '/api/platform-admin/bootstrap'],
       ['GET', '/api/platform-admin/email-provider'],
     ] as const) {

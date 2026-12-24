@@ -24,7 +24,6 @@ export const Topbar: React.FC<TopbarProps> = ({
 }) => {
   const {
     user,
-    platformRole,
     isPlatformAdmin,
     currentSection,
     activeOrganization,
@@ -53,7 +52,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   const pendingCount = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
   const totalBadgeCount = unreadNotifs.length + pendingCount;
   const billingSummary = workspace?.billingSummary;
-  const canOpenPlatformAdmin = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+  const canOpenPlatformAdmin = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin);
   const canSeeWorkspaceShortcuts = Boolean(
     user?.isPlatformSuperAdmin ||
       isPlatformAdmin ||
@@ -166,7 +165,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         <button
           type="button"
           onClick={() => {
-            const isPlatform = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole);
+            const isPlatform = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin);
             const canDashboard = Boolean(workspace?.permissions.includes('*') || workspace?.permissions.some((permission) => ['reports.read','org.manage','dashboard.read'].includes(permission)));
             const section = isPlatform ? 'platform_admin' : canDashboard ? 'dashboard' : 'staff_portal';
             setCurrentSection(section);

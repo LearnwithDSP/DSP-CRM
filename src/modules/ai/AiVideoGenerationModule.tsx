@@ -107,7 +107,7 @@ export const AiVideoGenerationModule: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Paddy AI · Creative production" title="AI Video Generation" subtitle="Create text-to-video clips with your Runway Developer API project. Generated files are saved to the workspace media library in Cloudflare R2."/>
+      <PageHeader eyebrow="Paddy AI · Creative production" title="AI Video Generation" subtitle="Create text-to-video clips with your Runway Developer API project. Generated files are saved to your workspace media library."/>
       <AiOptionalUsageNotice compact description="AI video generation is optional and billed by your Runway API project, not included in your DSP SMART subscription. You can upload and use existing video files in Content Studio without generating new videos." />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <StatCard label="Runway connection" value={connection ? 'Connected' : 'Not connected'} detail={connection?.project_label || 'Connect your API project'}/>
