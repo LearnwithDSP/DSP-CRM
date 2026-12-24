@@ -72,6 +72,53 @@ test('resolveR2EndpointInfo normalizes origin and flags accidental bucket path',
   }
 });
 
+test('Backblaze B2 client signs requests with the configured B2 region and path-style addressing', async () => {
+  const envKeys = ['STORAGE_PROVIDER', 'B2_REGION', 'B2_FORCE_PATH_STYLE'] as const;
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  let snapshot: any = null;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => { res.writeHead(200, { ETag: '"b2-signed-ok"' }); res.end(); });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    process.env.STORAGE_PROVIDER = 'backblaze-b2';
+    process.env.B2_REGION = 'eu-central-003';
+    delete process.env.B2_FORCE_PATH_STYLE;
+
+    const s3 = createR2Client({
+      endpointOverride: endpoint,
+      credentialsOverride: { accessKeyId: TEST_ACCESS_KEY, secretAccessKey: TEST_SECRET_KEY },
+      onSigningSnapshot: (value) => { snapshot = value; },
+    });
+    await s3.send(new PutObjectCommand({
+      Bucket: 'dsp-smart-media',
+      Key: 'tenant-a/private/creative.webp',
+      Body: Buffer.from('x'),
+      ContentType: 'image/webp',
+      ContentLength: 1,
+    }));
+    s3.destroy();
+
+    assert.equal(snapshot.signingRegion, 'eu-central-003');
+    assert.equal(snapshot.signingService, 's3');
+    assert.equal(snapshot.pathStyle, true);
+    assert.equal(snapshot.bucketPathPresent, true);
+    assert.equal(snapshot.host, '127.0.0.1');
+    assert.equal(JSON.stringify(snapshot).includes(TEST_ACCESS_KEY), false);
+    assert.equal(JSON.stringify(snapshot).includes(TEST_SECRET_KEY), false);
+  } finally {
+    for (const key of envKeys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
 test('R2 client captures Cloudflare XML error fields before SDK consumes body and omits default CRC32 headers', async () => {
   let receivedHeaders: Record<string, any> = {};
   const server = http.createServer((req, res) => {

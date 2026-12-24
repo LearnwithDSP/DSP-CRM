@@ -14,15 +14,37 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-const required = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET_NAME'] as const;
+export type StorageProvider = 'r2' | 'backblaze-b2';
+
+export function resolveStorageProvider(): StorageProvider {
+  const value = clean(process.env.STORAGE_PROVIDER).toLowerCase();
+  return value === 'b2' || value === 'backblaze' || value === 'backblaze-b2'
+    ? 'backblaze-b2'
+    : 'r2';
+}
+
+function storageProviderLabel(): string {
+  return resolveStorageProvider() === 'backblaze-b2' ? 'Backblaze B2' : 'Cloudflare R2';
+}
+
 const diagEnvKeys = [
+  'STORAGE_PROVIDER',
+  'B2_REGION',
+  'B2_BUCKET_NAME',
+  'B2_ENDPOINT',
+  'B2_ACCESS_KEY_ID',
+  'B2_SECRET_ACCESS_KEY',
+  'B2_FORCE_PATH_STYLE',
   'R2_ACCOUNT_ID',
   'R2_BUCKET_NAME',
   'R2_ENDPOINT',
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
+  'R2_FORCE_PATH_STYLE',
 ] as const;
 
+// Historical database marker retained for compatibility with existing media rows.
+// It is a logical storage identifier, not the name of the provider's physical bucket.
 export const R2_STORAGE_BUCKET = 'r2-primary';
 const DIAGNOSTIC_PREFIX = '_r2-diagnostics/';
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
@@ -32,7 +54,7 @@ export const DEFAULT_R2_DIAG_TOTAL_TIMEOUT_MS = 18000;
 export const DEFAULT_R2_DIAG_CLEANUP_TIMEOUT_MS = 2500;
 
 // Isolated in-memory adapter for automated tests only. Production and preview
-// deployments always use the real Cloudflare R2 client and credentials.
+// deployments always use the configured S3-compatible object-storage provider.
 const testObjects = new Map<string, { body: Buffer; contentType: string }>();
 const useInMemoryTestStorage = process.env.NODE_ENV === 'test';
 
@@ -90,7 +112,7 @@ export interface R2EndpointInfo {
   endpointHost: string | null;
   endpointHadPath: boolean;
   usesEuJurisdiction: boolean;
-  source: 'R2_ENDPOINT' | 'R2_ACCOUNT_ID' | 'override' | 'missing';
+  source: 'R2_ENDPOINT' | 'R2_ACCOUNT_ID' | 'B2_ENDPOINT' | 'override' | 'missing';
 }
 
 export interface R2EnvFieldInspection {
@@ -126,6 +148,7 @@ export interface R2DiagnosticsSummary {
 
 export interface R2DiagnosticsReport {
   requestId?: string;
+  provider: StorageProvider;
   configured: boolean;
   timestamp: string;
   totalDurationMs: number;
@@ -245,18 +268,29 @@ function inspectEnvVar(raw: string | undefined): R2EnvFieldInspection {
 
 export function inspectR2Env(): Record<(typeof diagEnvKeys)[number], R2EnvFieldInspection> {
   return {
+    STORAGE_PROVIDER: inspectEnvVar(process.env.STORAGE_PROVIDER),
+    B2_REGION: inspectEnvVar(process.env.B2_REGION),
+    B2_BUCKET_NAME: inspectEnvVar(process.env.B2_BUCKET_NAME),
+    B2_ENDPOINT: inspectEnvVar(process.env.B2_ENDPOINT),
+    B2_ACCESS_KEY_ID: inspectEnvVar(process.env.B2_ACCESS_KEY_ID),
+    B2_SECRET_ACCESS_KEY: inspectEnvVar(process.env.B2_SECRET_ACCESS_KEY),
+    B2_FORCE_PATH_STYLE: inspectEnvVar(process.env.B2_FORCE_PATH_STYLE),
     R2_ACCOUNT_ID: inspectEnvVar(process.env.R2_ACCOUNT_ID),
     R2_BUCKET_NAME: inspectEnvVar(process.env.R2_BUCKET_NAME),
     R2_ENDPOINT: inspectEnvVar(process.env.R2_ENDPOINT),
     R2_ACCESS_KEY_ID: inspectEnvVar(process.env.R2_ACCESS_KEY_ID),
     R2_SECRET_ACCESS_KEY: inspectEnvVar(process.env.R2_SECRET_ACCESS_KEY),
+    R2_FORCE_PATH_STYLE: inspectEnvVar(process.env.R2_FORCE_PATH_STYLE),
   };
 }
 
 export function resolveR2EndpointInfo(endpointOverride?: string): R2EndpointInfo {
+  const provider = resolveStorageProvider();
   const overrideValue = clean(endpointOverride);
-  const envEndpoint = clean(process.env.R2_ENDPOINT);
-  const accountId = clean(process.env.R2_ACCOUNT_ID);
+  const envEndpoint = clean(
+    provider === 'backblaze-b2' ? process.env.B2_ENDPOINT : process.env.R2_ENDPOINT
+  );
+  const accountId = provider === 'r2' ? clean(process.env.R2_ACCOUNT_ID) : '';
 
   let raw = '';
   let source: R2EndpointInfo['source'] = 'missing';
@@ -265,7 +299,7 @@ export function resolveR2EndpointInfo(endpointOverride?: string): R2EndpointInfo
     source = 'override';
   } else if (envEndpoint) {
     raw = envEndpoint;
-    source = 'R2_ENDPOINT';
+    source = provider === 'backblaze-b2' ? 'B2_ENDPOINT' : 'R2_ENDPOINT';
   } else if (accountId) {
     raw = `https://${accountId}.r2.cloudflarestorage.com`;
     source = 'R2_ACCOUNT_ID';
@@ -298,13 +332,13 @@ export function resolveR2EndpointInfo(endpointOverride?: string): R2EndpointInfo
       (parsed.pathname !== '' && parsed.pathname !== '/') ||
       Boolean(parsed.search) ||
       Boolean(parsed.hash);
-    const origin = parsed.origin;
     return {
       isValid: true,
-      endpoint: origin,
+      endpoint: parsed.origin,
       endpointHost: parsed.host,
       endpointHadPath,
-      usesEuJurisdiction: parsed.hostname.toLowerCase().includes('.eu.r2.cloudflarestorage.com'),
+      usesEuJurisdiction:
+        provider === 'r2' && parsed.hostname.toLowerCase().includes('.eu.r2.cloudflarestorage.com'),
       source,
     };
   } catch {
@@ -319,17 +353,33 @@ export function resolveR2EndpointInfo(endpointOverride?: string): R2EndpointInfo
   }
 }
 
+function resolveBackblazeSigningRegion(endpointHost: string | null): string {
+  const configuredRegion = clean(process.env.B2_REGION);
+  const endpointRegion = endpointHost?.match(/^s3\.([a-z0-9-]+)\.backblazeb2\.com$/i)?.[1] || '';
+  if (
+    configuredRegion &&
+    endpointRegion &&
+    configuredRegion.toLowerCase() !== endpointRegion.toLowerCase()
+  ) {
+    throw new Error('B2_REGION must match the region in B2_ENDPOINT.');
+  }
+  return configuredRegion || endpointRegion;
+}
+
 function readForcePathStyleEnv(): 'true' | 'false' | 'unset' {
-  const raw = clean(process.env.R2_FORCE_PATH_STYLE).toLowerCase();
+  const raw = clean(
+    resolveStorageProvider() === 'backblaze-b2'
+      ? process.env.B2_FORCE_PATH_STYLE
+      : process.env.R2_FORCE_PATH_STYLE
+  ).toLowerCase();
   if (raw === 'true' || raw === '1' || raw === 'yes') return 'true';
   if (raw === 'false' || raw === '0' || raw === 'no') return 'false';
   return 'unset';
 }
 
 /**
- * Cloudflare R2 (especially with EU jurisdiction endpoints and bucket-scoped tokens)
- * requires path-style addressing (`https://<account>.eu.r2.cloudflarestorage.com/<bucket>/<key>`).
- * Defaults to `true` unless explicitly overridden via options or R2_FORCE_PATH_STYLE=false.
+ * Both Cloudflare R2 and Backblaze B2 support S3 path-style addressing.
+ * Keep path-style as the compatibility default, with a provider-specific environment override.
  */
 export function resolveR2ForcePathStyle(explicit?: boolean): boolean {
   if (typeof explicit === 'boolean') return explicit;
@@ -344,9 +394,24 @@ export function isR2Configured(): boolean {
       ? activeTestHooks.isConfiguredOverride
       : true;
   }
-  return (
-    required.every((key) => Boolean(clean(process.env[key]))) &&
-    resolveR2EndpointInfo().isValid
+  const provider = resolveStorageProvider();
+  const endpointInfo = resolveR2EndpointInfo();
+  if (!endpointInfo.isValid) return false;
+
+  if (provider === 'backblaze-b2') {
+    return Boolean(
+      clean(process.env.B2_BUCKET_NAME) &&
+      clean(process.env.B2_ACCESS_KEY_ID) &&
+      clean(process.env.B2_SECRET_ACCESS_KEY) &&
+      resolveBackblazeSigningRegion(endpointInfo.endpointHost)
+    );
+  }
+
+  return Boolean(
+    clean(process.env.R2_ACCOUNT_ID) &&
+    clean(process.env.R2_BUCKET_NAME) &&
+    clean(process.env.R2_ACCESS_KEY_ID) &&
+    clean(process.env.R2_SECRET_ACCESS_KEY)
   );
 }
 
@@ -620,25 +685,33 @@ export interface CreateR2ClientOptions {
 }
 
 export function createR2Client(options: CreateR2ClientOptions = {}): S3Client {
+  const provider = resolveStorageProvider();
   const endpointInfo = resolveR2EndpointInfo(options.endpointOverride);
   if (!endpointInfo.isValid || !endpointInfo.endpoint) {
-    throw new Error('Cloudflare R2 storage endpoint is not configured.');
+    throw new Error(`${storageProviderLabel()} endpoint is not configured.`);
   }
 
   const accessKeyId = options.credentialsOverride
     ? clean(options.credentialsOverride.accessKeyId)
-    : clean(process.env.R2_ACCESS_KEY_ID);
+    : clean(provider === 'backblaze-b2' ? process.env.B2_ACCESS_KEY_ID : process.env.R2_ACCESS_KEY_ID);
   const secretAccessKey = options.credentialsOverride
     ? clean(options.credentialsOverride.secretAccessKey)
-    : clean(process.env.R2_SECRET_ACCESS_KEY);
+    : clean(provider === 'backblaze-b2' ? process.env.B2_SECRET_ACCESS_KEY : process.env.R2_SECRET_ACCESS_KEY);
 
   if (!accessKeyId || !secretAccessKey) {
-    throw new Error('Cloudflare R2 storage is not configured.');
+    throw new Error(`${storageProviderLabel()} credentials are not configured.`);
+  }
+
+  const signingRegion = provider === 'backblaze-b2'
+    ? resolveBackblazeSigningRegion(endpointInfo.endpointHost)
+    : 'auto';
+  if (!signingRegion) {
+    throw new Error('B2_REGION is required or must be derivable from B2_ENDPOINT.');
   }
 
   const forcePathStyle = resolveR2ForcePathStyle(options.forcePathStyle);
   const s3 = new S3Client({
-    region: 'auto',
+    region: signingRegion,
     endpoint: endpointInfo.endpoint,
     forcePathStyle,
     ...(typeof options.maxAttempts === 'number' ? { maxAttempts: Math.max(1, Math.floor(options.maxAttempts)) } : {}),
@@ -664,13 +737,16 @@ export function createR2Client(options: CreateR2ClientOptions = {}): S3Client {
 }
 
 function client(onErrorSnapshot?: (snapshot: R2SafeErrorSnapshot) => void): S3Client {
-  if (!isR2Configured()) throw new Error('Cloudflare R2 storage is not configured.');
+  if (!isR2Configured()) throw new Error(`${storageProviderLabel()} is not configured.`);
   return createR2Client({ onErrorSnapshot });
 }
 
 function bucket(bucketOverride?: string): string {
-  const value = clean(bucketOverride ?? process.env.R2_BUCKET_NAME);
-  if (!value) throw new Error('Cloudflare R2 bucket is not configured.');
+  const provider = resolveStorageProvider();
+  const value = clean(
+    bucketOverride ?? (provider === 'backblaze-b2' ? process.env.B2_BUCKET_NAME : process.env.R2_BUCKET_NAME)
+  );
+  if (!value) throw new Error(`${storageProviderLabel()} bucket is not configured.`);
   return value;
 }
 
@@ -754,7 +830,7 @@ export function classifyR2Error(
       status: 503,
       code: 'R2_TIMEOUT',
       retryable: true,
-      message: 'Cloudflare R2 media storage timed out while saving the file. Your post draft is safe — please retry shortly.',
+      message: `${storageProviderLabel()} media storage timed out while saving the file. Your post draft is safe — please retry shortly.`,
     });
   }
 
@@ -764,7 +840,7 @@ export function classifyR2Error(
       status: 502,
       code: 'R2_BUCKET_NOT_FOUND',
       retryable: false,
-      message: 'Media storage bucket could not be found. Check R2 bucket name and jurisdiction endpoint configuration. Your post draft is safe.',
+      message: `Media storage bucket could not be found. Check the ${storageProviderLabel()} bucket name and endpoint configuration. Your post draft is safe.`,
     });
   }
 
@@ -778,7 +854,7 @@ export function classifyR2Error(
       status: 502,
       code: 'R2_SIGNATURE_MISMATCH',
       retryable: false,
-      message: `Media storage rejected the signed upload request (${providerCode}). Ask a platform administrator to run R2 diagnostics. Your post draft is safe.`,
+      message: `Media storage rejected the signed upload request (${providerCode}). Ask a platform administrator to run the object storage health check. Your post draft is safe.`,
     });
   }
 
@@ -787,15 +863,18 @@ export function classifyR2Error(
     rawName === 'AccessDenied' ||
     httpStatusCode === 403
   ) {
+    const pathStyleVariable = resolveStorageProvider() === 'backblaze-b2'
+      ? 'B2_FORCE_PATH_STYLE'
+      : 'R2_FORCE_PATH_STYLE';
     const addressingHint = context.alternateAddressingSucceeded
-      ? ' Alternate S3 addressing succeeded during diagnostics — update R2_FORCE_PATH_STYLE accordingly.'
-      : ' Addressing alternatives have not identified a working route; inspect the backend signing scope and R2 bucket authorization using the Cloudflare Ray ID in the server logs.';
+      ? ` Alternate S3 addressing succeeded during diagnostics — update ${pathStyleVariable} accordingly.`
+      : ` Addressing alternatives have not identified a working route; inspect the backend signing scope and ${storageProviderLabel()} bucket authorization using the provider request ID in the server logs.`;
     return new R2StorageError({
       ...baseMeta,
       status: 502,
       code: 'R2_ACCESS_DENIED',
       retryable: true,
-      message: `Media storage (Cloudflare R2) denied the upload request (${providerCode || 'HTTP 403'}). This is a storage access error, not your workspace permission.${addressingHint} Your post draft is safe.`,
+      message: `Media storage (${storageProviderLabel()}) denied the upload request (${providerCode || 'HTTP 403'}). This is a storage access error, not your workspace permission.${addressingHint} Your post draft is safe.`,
     });
   }
 
@@ -809,7 +888,7 @@ export function classifyR2Error(
       status: 503,
       code: 'R2_NETWORK_ERROR',
       retryable: true,
-      message: 'Unable to reach Cloudflare R2 media storage. Verify the endpoint host and try again. Your post draft is safe.',
+      message: `Unable to reach ${storageProviderLabel()} media storage. Verify the endpoint host and try again. Your post draft is safe.`,
     });
   }
 
@@ -909,7 +988,7 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
       capturedPut?.responseHeaders || extractSafeHeaders(err?.$response?.headers);
     // Log strictly allow-listed diagnostic fields; never log raw XML, object key, or credentials.
     console.error(
-      '[r2.put-object] failed',
+      '[object-storage.put-object] failed',
       JSON.stringify({
         operation: 'PutObject',
         endpointHost: endpointInfo.endpointHost,
@@ -917,15 +996,17 @@ export async function putR2Object(key: string, body: Buffer, contentType: string
         usesEuJurisdiction: endpointInfo.usesEuJurisdiction,
         forcePathStyle,
         bucket: configuredBucket,
-        region: 'auto',
+        region: resolveStorageProvider() === 'backblaze-b2'
+          ? resolveBackblazeSigningRegion(endpointInfo.endpointHost)
+          : 'auto',
         signing: signingSnapshot,
         listAccess,
         listErrorCode,
         listHttpStatus,
         listProviderMessage: capturedList?.providerMessage || null,
         listProviderRequestId: capturedList?.providerRequestId || null,
-        hasAccessKeyId: Boolean(clean(process.env.R2_ACCESS_KEY_ID)),
-        hasSecretAccessKey: Boolean(clean(process.env.R2_SECRET_ACCESS_KEY)),
+        hasAccessKeyId: Boolean(clean(resolveStorageProvider() === 'backblaze-b2' ? process.env.B2_ACCESS_KEY_ID : process.env.R2_ACCESS_KEY_ID)),
+        hasSecretAccessKey: Boolean(clean(resolveStorageProvider() === 'backblaze-b2' ? process.env.B2_SECRET_ACCESS_KEY : process.env.R2_SECRET_ACCESS_KEY)),
         errorName: String(err?.name || 'Error').slice(0, 100),
         errorMessage: String(err?.message || 'Unknown error').slice(0, 300),
         providerCode:
@@ -1005,9 +1086,10 @@ export async function runR2Diagnostics(
       options.onLog(safeEntry);
       return;
     }
-    console.log('[r2.diagnostics]', JSON.stringify(safeEntry));
+    console.log('[object-storage.diagnostics]', JSON.stringify(safeEntry));
   };
 
+  const provider = resolveStorageProvider();
   const endpointInfo = resolveR2EndpointInfo(options.endpointOverride);
   const env = inspectR2Env();
   const forcePathStyleEnv = readForcePathStyleEnv();
@@ -1017,9 +1099,16 @@ export async function runR2Diagnostics(
         clean(options.credentialsOverride.accessKeyId) &&
           clean(options.credentialsOverride.secretAccessKey)
       )
-    : env.R2_ACCESS_KEY_ID.present && env.R2_SECRET_ACCESS_KEY.present;
-  const resolvedBucket = clean(options.bucketOverride ?? process.env.R2_BUCKET_NAME);
-  const configured = endpointInfo.isValid && hasCreds && Boolean(resolvedBucket);
+    : provider === 'backblaze-b2'
+      ? env.B2_ACCESS_KEY_ID.present && env.B2_SECRET_ACCESS_KEY.present
+      : env.R2_ACCESS_KEY_ID.present && env.R2_SECRET_ACCESS_KEY.present;
+  const resolvedBucket = clean(
+    options.bucketOverride ?? (provider === 'backblaze-b2' ? process.env.B2_BUCKET_NAME : process.env.R2_BUCKET_NAME)
+  );
+  const signingRegion = provider === 'backblaze-b2'
+    ? resolveBackblazeSigningRegion(endpointInfo.endpointHost)
+    : 'auto';
+  const configured = endpointInfo.isValid && hasCreds && Boolean(resolvedBucket) && Boolean(signingRegion);
 
   const safeEndpointInfo: Omit<R2EndpointInfo, 'endpoint'> = {
     isValid: endpointInfo.isValid,
@@ -1051,6 +1140,7 @@ export async function runR2Diagnostics(
     });
     return {
       requestId,
+      provider,
       configured: false,
       timestamp: new Date().toISOString(),
       totalDurationMs,
@@ -1070,7 +1160,7 @@ export async function runR2Diagnostics(
         primaryAddressingSucceeded: false,
         recommendedForcePathStyle: forcePathStylePrimary,
         likelyCause: 'One or more required R2 environment variables or a valid endpoint URL are missing.',
-        recommendation: 'Set R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_ENDPOINT (origin only, no bucket path), R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY.',
+        recommendation: 'For Backblaze B2 set STORAGE_PROVIDER=backblaze-b2, B2_BUCKET_NAME, B2_ENDPOINT, B2_REGION, B2_ACCESS_KEY_ID and B2_SECRET_ACCESS_KEY. For Cloudflare R2, retain the R2_* variables.',
       },
     };
   }
@@ -1388,20 +1478,20 @@ export async function runR2Diagnostics(
     if (alternateAddressingProbe?.ok) {
       recommendedForcePathStyle = alternateAddressingProbe.forcePathStyle;
       likelyCause = `Addressing mode mismatch: ${forcePathStylePrimary ? 'path-style' : 'virtual-hosted'} failed, while ${alternateAddressingProbe.forcePathStyle ? 'path-style' : 'virtual-hosted'} succeeded.`;
-      recommendation = `Set R2_FORCE_PATH_STYLE=${String(alternateAddressingProbe.forcePathStyle)} in production environment variables and redeploy.`;
+      recommendation = `Set ${provider === 'backblaze-b2' ? 'B2_FORCE_PATH_STYLE' : 'R2_FORCE_PATH_STYLE'}=${String(alternateAddressingProbe.forcePathStyle)} in production environment variables and redeploy.`;
     } else if (anyTimedOut) {
       likelyCause = 'One or more R2 requests timed out before receiving a complete response.';
-      recommendation = 'Verify outbound connectivity to the R2 endpoint host and check Cloudflare status/cf-ray diagnostics.';
+      recommendation = `Verify outbound HTTPS connectivity to the ${storageProviderLabel()} endpoint host.`;
     } else if (
       primaryPut?.providerCode === 'SignatureDoesNotMatch' ||
       primaryPut?.providerCode === 'InvalidAccessKeyId'
     ) {
-      likelyCause = `Cloudflare R2 rejected request signing (${primaryPut.providerCode}).`;
-      recommendation = 'Verify no extra quotes/whitespace exist in R2_ACCESS_KEY_ID or R2_SECRET_ACCESS_KEY and check container clock skew.';
+      likelyCause = `${storageProviderLabel()} rejected request signing (${primaryPut.providerCode}).`;
+      recommendation = `Verify the active provider's access key and secret, the endpoint/region pairing, and container clock skew.`;
     } else if (primaryPut?.httpStatusCode === 403 || primaryList?.httpStatusCode === 403) {
-      likelyCause = `Cloudflare R2 returned HTTP 403 (${primaryPut?.providerCode || primaryList?.providerCode || 'AccessDenied'}) for both addressing modes.`;
+      likelyCause = `${storageProviderLabel()} returned HTTP 403 (${primaryPut?.providerCode || primaryList?.providerCode || 'AccessDenied'}) for both addressing modes.`;
       recommendation =
-        'Inspect providerMessage, providerRegion, and cloudflareRay in results. On EU jurisdiction buckets, compare a temporary account-level R2 token vs bucket-scoped token to isolate Cloudflare jurisdictional scoping behavior.';
+        'Verify the application key is restricted to the selected bucket and includes file list, read, write and delete capabilities; verify the S3 endpoint matches the bucket region.';
     } else {
       likelyCause = `R2 diagnostic failed (${primaryPut?.providerCode || primaryGet?.providerCode || primaryList?.providerCode || primaryDelete?.providerCode || primaryPut?.errorName || 'unknown error'}).`;
       recommendation = 'Review the failed operation details and endpointInfo (origin-only URL, no trailing bucket path).';
@@ -1426,6 +1516,7 @@ export async function runR2Diagnostics(
 
   return {
     requestId,
+    provider,
     configured: true,
     timestamp: new Date().toISOString(),
     totalDurationMs,

@@ -670,18 +670,19 @@ export async function storeBrandAssetDb(
   const safeName = sanitizeFileName(input.fileName || input.title || 'asset', validated.extension);
   const storagePath = `${input.organizationId}/${input.assetRole}/${assetId}_${safeName}`;
 
-  // Prefer private Cloudflare R2. When R2 explicitly denies this write (403 /
-  // AccessDenied) or is not configured, use the existing private Supabase bucket
-  // as a recovery path so Content Studio uploads and AI creatives remain usable.
-  // Other R2 failures are surfaced instead of silently masking network/signing issues.
+  // Prefer the configured private S3-compatible object storage provider. When it
+  // explicitly denies a write (403 / AccessDenied) or is not configured, use the
+  // existing private Supabase bucket as a recovery path so Content Studio uploads
+  // and AI creatives remain usable. Other storage failures are surfaced instead
+  // of silently masking network/signing issues.
   let storageBucket = R2_STORAGE_BUCKET;
   let storageSaved = false;
   if (isR2Configured()) {
     try {
       await putR2Object(storagePath, validated.buffer, validated.mimeType);
       storageSaved = true;
-      console.info('[brand-assets.store] Media stored in Cloudflare R2', JSON.stringify({
-        storageProvider: 'cloudflare-r2',
+      console.info('[brand-assets.store] Media stored in configured object storage', JSON.stringify({
+        storageProvider: 's3-compatible',
         mimeType: validated.mimeType,
         sizeBytes: validated.buffer.length,
       }));
@@ -689,7 +690,7 @@ export async function storeBrandAssetDb(
       const accessDenied = r2Error instanceof R2StorageError &&
         (r2Error.providerCode === 'AccessDenied' || r2Error.httpStatusCode === 403 || r2Error.status === 403);
       if (!accessDenied) throw r2Error;
-      console.warn('[brand-assets.store] R2 denied an upload; retrying via private Supabase Storage.', JSON.stringify({
+      console.warn('[brand-assets.store] Object storage denied an upload; retrying via private Supabase Storage.', JSON.stringify({
         providerCode: r2Error.providerCode || null,
         httpStatusCode: r2Error.httpStatusCode || r2Error.status || null,
       }));
@@ -702,7 +703,7 @@ export async function storeBrandAssetDb(
   if (!storageSaved) {
     const storageApi = (db as any).storage;
     if (!storageApi || typeof storageApi.from !== 'function') {
-      const err: any = new Error('Cloudflare R2 is unavailable and private Supabase Storage cannot be reached. Your post draft is safe.');
+      const err: any = new Error('Primary media storage is unavailable and private Supabase Storage cannot be reached. Your post draft is safe.');
       err.status = 503;
       err.code = 'MEDIA_STORAGE_UNAVAILABLE';
       err.errorCategory = 'storage';
