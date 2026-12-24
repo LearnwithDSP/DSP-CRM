@@ -73,7 +73,6 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const {
     user,
-    platformRole,
     isPlatformAdmin,
     organizations,
     activeOrgId,
@@ -95,7 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const pendingApprovals = workspace?.tasksAndApprovals.filter((t) => t.status === 'pending').length || 0;
   const billingSummary = workspace?.billingSummary;
   const showPlatformAdminLink = Boolean(
-    (user?.isPlatformSuperAdmin || isPlatformAdmin || platformRole) &&
+    (user?.isPlatformSuperAdmin || isPlatformAdmin) &&
     activeOrganization?.organizationType === 'internal'
   );
 
