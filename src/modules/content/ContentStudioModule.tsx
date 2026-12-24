@@ -2588,35 +2588,240 @@ export const ContentStudioModule: React.FC = () => {
             )}
 
             {canWrite && editStatus !== 'published' && editFormat === 'carousel' && (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-[#dfe7e1] bg-white p-3">
-                  <label className="block text-xs font-bold text-[#15221b]">How many graphics?</label>
-                  <select value={carouselSlideCount} onChange={(e) => { const n = Number(e.target.value); setCarouselSlideCount(n); setCarouselSlidePrompts((p) => Array.from({length:n},(_,i)=>p[i]||'')); setEditMediaAssetIds((p)=>p.slice(0,n)); }} className="mt-2 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-sm font-semibold">
-                    {[2,3,4,5,6,7,8,9,10].map((n)=><option key={n} value={n}>{n} graphics</option>)}
-                  </select>
+              <div className="space-y-3 rounded-xl border border-[#dfe7e1] bg-[#fbfdfb] p-3">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h4 className="m-0 text-xs font-extrabold text-[#15221b]">Carousel slide order</h4>
+                    <p className="mt-1 text-[10px] text-[#718078]">Add images from your device or workspace library, then move them into the exact publishing order.</p>
+                  </div>
+                  <label className="text-[11px] font-bold text-[#52635a]">
+                    Slide limit
+                    <select
+                      value={carouselSlideCount}
+                      disabled={uploadingMedia}
+                      onChange={(e) => {
+                        const nextCount = Number(e.target.value);
+                        setCarouselSlideCount(nextCount);
+                        setCarouselSlidePrompts((prev) => Array.from({ length: nextCount }, (_, i) => prev[i] || ''));
+                        setEditMediaAssetIds((prev) => prev.slice(0, nextCount));
+                        setEditMediaAssetId((prev) => editMediaAssetIds.slice(0, nextCount)[0] || prev);
+                      }}
+                      className="ml-2 rounded-lg border border-[#dfe7e1] bg-white px-2.5 py-2 text-xs"
+                    >
+                      {[2,3,4,5,6,7,8,9,10].map((n) => <option key={n} value={n}>{n} slides</option>)}
+                    </select>
+                  </label>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={()=>setCreativeChoice('ai')} className={`rounded-lg border px-3 py-2 text-xs font-bold ${creativeChoice==='ai'?'border-[#16834b] bg-[#effaf2] text-[#145c36]':'border-[#dfe7e1] bg-white text-[#52635a]'}`}>Create with Paddy AI</button>
-                  <button type="button" onClick={()=>setCreativeChoice('upload')} className={`rounded-lg border px-3 py-2 text-xs font-bold ${creativeChoice==='upload'?'border-[#16834b] bg-[#effaf2] text-[#145c36]':'border-[#dfe7e1] bg-white text-[#52635a]'}`}>Upload my graphics</button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingMedia || editMediaAssetIds.length >= carouselSlideCount}
+                    onClick={() => setCreativeChoice('upload')}
+                    className={`rounded-lg border px-3 py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 ${creativeChoice === 'upload' ? 'border-[#16834b] bg-[#effaf2] text-[#145c36]' : 'border-[#dfe7e1] bg-white text-[#52635a]'}`}
+                  >
+                    <Upload className="h-4 w-4" /> Upload new images
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploadingMedia || editMediaAssetIds.length >= carouselSlideCount}
+                    onClick={() => setCreativeChoice('library')}
+                    className={`rounded-lg border px-3 py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 ${creativeChoice === 'library' ? 'border-[#16834b] bg-[#effaf2] text-[#145c36]' : 'border-[#dfe7e1] bg-white text-[#52635a]'}`}
+                  >
+                    <FolderOpen className="h-4 w-4" /> Use existing creative
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploadingMedia || generatingAiCreative || editMediaAssetIds.length >= carouselSlideCount}
+                    onClick={() => setCreativeChoice('ai')}
+                    className={`rounded-lg border px-3 py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 ${creativeChoice === 'ai' ? 'border-[#16834b] bg-[#effaf2] text-[#145c36]' : 'border-[#dfe7e1] bg-white text-[#52635a]'}`}
+                  >
+                    <Wand2 className="h-4 w-4" /> Create with Paddy AI
+                  </button>
                 </div>
-                <div className="space-y-2">
-                  {Array.from({length:carouselSlideCount},(_,i)=>{
-                    const asset=libraryAssets.find(a=>a.id===editMediaAssetIds[i]);
-                    return <div key={i} className="grid grid-cols-1 sm:grid-cols-[88px_1fr] gap-3 rounded-xl border border-[#e1e9e3] bg-white p-3">
-                      <div className="flex h-22 min-h-[88px] items-center justify-center overflow-hidden rounded-lg border border-dashed border-[#cfd9d2] bg-[#f7faf8]">
-                        {asset?<ContentMediaPreview orgId={effectiveOrgId} assetId={asset.id} mimeType={asset.mimeType} fileName={asset.fileName} alt={asset.title} className="h-full w-full object-cover"/>:<span className="px-2 text-center text-[10px] text-[#718078]">Slide {i+1} preview</span>}
+
+                <div className="rounded-xl border border-[#e1e9e3] bg-white p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <b className="text-xs text-[#15221b]">Slides in publishing order</b>
+                    <span className={`text-[10px] font-bold ${editMediaAssetIds.length >= 2 ? 'text-[#16834b]' : 'text-[#a56a17]'}`}>
+                      {editMediaAssetIds.length} of {carouselSlideCount} selected · minimum 2
+                    </span>
+                  </div>
+                  {editMediaAssetIds.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-[#d7e2da] bg-[#f8fbf8] px-4 py-6 text-center">
+                      <Layers className="mx-auto h-6 w-6 text-[#8a9b90]" />
+                      <p className="mt-2 text-xs font-bold text-[#52635a]">No slides added yet</p>
+                      <p className="mt-1 text-[10px] text-[#718078]">Upload several images together or reuse creatives already saved in this workspace.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {editMediaAssetIds.map((assetId, index) => {
+                        const asset = libraryAssets.find((item) => item.id === assetId);
+                        return (
+                          <div key={assetId} className="flex items-center gap-3 rounded-lg border border-[#e6ece8] bg-white p-2.5">
+                            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[#f4f7f5]">
+                              {asset ? (
+                                <ContentMediaPreview
+                                  orgId={effectiveOrgId}
+                                  assetId={asset.id}
+                                  mimeType={asset.mimeType}
+                                  fileName={asset.fileName}
+                                  alt={asset.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <ImageIcon className="h-5 w-5 text-[#8a9b90]" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[10px] font-extrabold uppercase tracking-wide text-[#16834b]">Slide {index + 1}</div>
+                              <div className="mt-0.5 truncate text-xs font-semibold text-[#15221b]">{asset?.title || 'Workspace creative'}</div>
+                              <div className="mt-0.5 truncate text-[10px] text-[#718078]">{asset?.fileName || assetId}</div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                aria-label={`Move slide ${index + 1} up`}
+                                title="Move up"
+                                disabled={uploadingMedia || index === 0}
+                                onClick={() => moveCarouselSlide(index, -1)}
+                                className="rounded-md border border-[#dfe7e1] p-1.5 text-[#52635a] hover:bg-[#f4f8f5] disabled:opacity-30"
+                              ><ChevronUp className="h-4 w-4" /></button>
+                              <button
+                                type="button"
+                                aria-label={`Move slide ${index + 1} down`}
+                                title="Move down"
+                                disabled={uploadingMedia || index === editMediaAssetIds.length - 1}
+                                onClick={() => moveCarouselSlide(index, 1)}
+                                className="rounded-md border border-[#dfe7e1] p-1.5 text-[#52635a] hover:bg-[#f4f8f5] disabled:opacity-30"
+                              ><ChevronDown className="h-4 w-4" /></button>
+                              <button
+                                type="button"
+                                aria-label={`Remove slide ${index + 1}`}
+                                title="Remove slide"
+                                disabled={uploadingMedia}
+                                onClick={() => removeCarouselSlide(assetId)}
+                                className="rounded-md border border-[#f0d2d2] p-1.5 text-[#b42318] hover:bg-[#fff3f2] disabled:opacity-40"
+                              ><X className="h-4 w-4" /></button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {editMediaAssetIds.length > 0 && (
+                    <p className="text-[10px] text-[#718078]">Use the up and down arrows to change order. The first slide becomes the carousel cover. This exact order is saved and used when publishing.</p>
+                  )}
+                </div>
+
+                {creativeChoice === 'upload' && (
+                  <div className="rounded-xl border border-dashed border-[#16834b] bg-[#f4fbf6] p-3 space-y-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#16834b] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#116d3e]">
+                      <Upload className="h-4 w-4" />
+                      {uploadingMedia ? 'Uploading creatives…' : 'Choose images from device'}
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={uploadingMedia || editMediaAssetIds.length >= carouselSlideCount}
+                        onChange={handleFileUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                    <p className="text-[10px] text-[#52635a]">Select multiple PNG, JPG or WebP files. They are added in the order you select them. Each image can be up to 10 MB.</p>
+                  </div>
+                )}
+
+                {creativeChoice === 'library' && (
+                  <div className="rounded-xl border border-[#e1e9e3] bg-white p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <b className="text-xs text-[#15221b]">Choose from this workspace</b>
+                        <p className="mt-0.5 text-[10px] text-[#718078]">Previously uploaded image creatives can be reused without uploading them again.</p>
                       </div>
-                      <div className="min-w-0">
-                        <div className="mb-2 flex justify-between"><b className="text-xs text-[#15221b]">Slide {i+1}</b><span className="text-[10px] text-[#718078]">{asset?'Ready':'Not added yet'}</span></div>
-                        {creativeChoice==='ai'?<textarea rows={2} value={carouselSlidePrompts[i]||''} onChange={e=>setCarouselSlidePrompts(p=>p.map((v,j)=>j===i?e.target.value:v))} placeholder={`Describe graphic ${i+1}…`} className="w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs"/>:<label className="flex cursor-pointer items-center gap-2 rounded-lg border-2 border-dashed border-[#16834b] bg-[#f0faf3] px-3 py-3 text-xs font-extrabold text-[#145c36]"><Upload className="h-4 w-4"/> {asset?'REPLACE FILE':'CHOOSE FILE'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploadingMedia} onChange={handleFileUpload} className="sr-only"/></label>}
-                        {asset&&<p className="mt-1 truncate text-[10px] text-[#718078]">{asset.title}</p>}
+                      <span className="text-[10px] text-[#718078]">{carouselImageAssets.length} images</span>
+                    </div>
+                    {carouselImageAssets.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-[#718078]">No reusable image creatives are available in this workspace yet.</p>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-72 overflow-y-auto">
+                        {carouselImageAssets.map((asset) => {
+                          const selected = editMediaAssetIds.includes(asset.id);
+                          const full = editMediaAssetIds.length >= carouselSlideCount;
+                          return (
+                            <div key={asset.id} className="rounded-lg border border-[#e6ece8] bg-white p-2">
+                              <div className="mb-2 flex h-24 items-center justify-center overflow-hidden rounded-md bg-[#f4f7f5]">
+                                <ContentMediaPreview
+                                  orgId={effectiveOrgId}
+                                  assetId={asset.id}
+                                  mimeType={asset.mimeType}
+                                  fileName={asset.fileName}
+                                  alt={asset.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              </div>
+                              <div className="truncate text-[11px] font-semibold text-[#15221b]" title={asset.title}>{asset.title}</div>
+                              <div className="mt-0.5 text-[10px] text-[#718078]">{selected ? 'Already selected' : 'Workspace image'}</div>
+                              <button
+                                type="button"
+                                disabled={selected || full || uploadingMedia}
+                                onClick={() => addCarouselLibraryAsset(asset)}
+                                className="mt-2 w-full rounded-md border border-[#16834b] bg-[#f1faf3] px-2 py-1.5 text-[10px] font-bold text-[#145c36] disabled:opacity-40"
+                              >{selected ? 'Added' : 'Add to carousel'}</button>
+                            </div>
+                          );
+                        })}
                       </div>
-                    </div>;
-                  })}
-                </div>
-                {creativeChoice==='ai'&&<button type="button" disabled={generatingAiCreative} onClick={handleGenerateCarouselCreatives} className="w-full rounded-lg bg-[#16834b] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{generatingAiCreative?'Creating graphics…':`Generate ${carouselSlideCount} graphics`}</button>}
+                    )}
+                  </div>
+                )}
+
+                {creativeChoice === 'ai' && (
+                  <div className="rounded-xl border border-[#e1e9e3] bg-white p-3 space-y-2">
+                    {Array.from({ length: carouselSlideCount }, (_, index) => (
+                      <label key={index} className="block text-[10px] font-semibold text-[#52635a]">
+                        Optional direction for slide {index + 1}
+                        <textarea
+                          rows={2}
+                          value={carouselSlidePrompts[index] || ''}
+                          onChange={(e) => setCarouselSlidePrompts((prev) => prev.map((value, i) => i === index ? e.target.value : value))}
+                          placeholder={`Describe the content and visual for slide ${index + 1}…`}
+                          className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs font-normal"
+                        />
+                      </label>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={generatingAiCreative}
+                      onClick={handleGenerateCarouselCreatives}
+                      className="w-full rounded-lg bg-[#16834b] px-4 py-3 text-xs font-bold text-white disabled:opacity-50"
+                    >{generatingAiCreative ? 'Creating graphics…' : `Generate ${carouselSlideCount} graphics`}</button>
+                  </div>
+                )}
+
+                {uploadQueue.length > 0 && (
+                  <div className="rounded-xl border border-[#e1e9e3] bg-white p-3 space-y-2" aria-live="polite">
+                    <b className="text-xs text-[#15221b]">Upload activity</b>
+                    {uploadQueue.map((item) => (
+                      <div key={item.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 truncate text-[10px] font-semibold text-[#52635a]" title={item.fileName}>{item.fileName}</span>
+                          <span className={`shrink-0 text-[10px] font-bold ${item.stage === 'failed' ? 'text-[#b42318]' : item.stage === 'complete' ? 'text-[#16834b]' : 'text-[#52635a]'}`}>
+                            {item.stage === 'preparing' ? 'Preparing' : item.stage === 'uploading' ? 'Uploading' : item.stage === 'finalizing' ? 'Finalizing' : item.stage === 'complete' ? 'Uploaded' : 'Failed'}
+                            {item.stage !== 'failed' ? ` · ${item.progress}%` : ''}
+                          </span>
+                        </div>
+                        <div className="h-1.5 overflow-hidden rounded-full bg-[#e7eee9]">
+                          <div className={`h-full rounded-full transition-all ${item.stage === 'failed' ? 'bg-[#b42318]' : 'bg-[#16834b]'}`} style={{ width: `${item.progress}%` }} />
+                        </div>
+                        {item.error && <p className="text-[10px] text-[#b42318]">{item.error}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
+
             {canWrite && editStatus !== 'published' && editFormat !== 'carousel' && (
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2703,10 +2908,21 @@ export const ContentStudioModule: React.FC = () => {
                       />
                       Keep upload reusable in workspace media library
                     </label>
-                    {uploadingMedia && (
-                      <div className="text-[11px] text-[#16834b] font-semibold">
-                        Uploading media… {uploadProgress}%
-                        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e7eee9]"><div className="h-full rounded-full bg-[#16834b] transition-all" style={{ width: `${uploadProgress}%` }} /></div>
+                    {uploadQueue.length > 0 && (
+                      <div className="rounded-lg border border-[#e1e9e3] bg-[#fbfdfb] p-3 space-y-2" aria-live="polite">
+                        {uploadQueue.map((item) => (
+                          <div key={item.id} className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="min-w-0 truncate text-[10px] font-semibold text-[#52635a]" title={item.fileName}>{item.fileName}</span>
+                              <span className={`shrink-0 text-[10px] font-bold ${item.stage === 'failed' ? 'text-[#b42318]' : item.stage === 'complete' ? 'text-[#16834b]' : 'text-[#52635a]'}`}>
+                                {item.stage === 'preparing' ? 'Preparing' : item.stage === 'uploading' ? 'Uploading' : item.stage === 'finalizing' ? 'Finalizing' : item.stage === 'complete' ? 'Uploaded' : 'Failed'}
+                                {item.stage !== 'failed' ? ` · ${item.progress}%` : ''}
+                              </span>
+                            </div>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-[#e7eee9]"><div className={`h-full rounded-full ${item.stage === 'failed' ? 'bg-[#b42318]' : 'bg-[#16834b]'}`} style={{ width: `${item.progress}%` }} /></div>
+                            {item.error && <p className="text-[10px] text-[#b42318]">{item.error}</p>}
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
