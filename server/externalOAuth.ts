@@ -55,6 +55,9 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       if (!config.clientId || !config.clientSecret) {
         return res.status(503).json({ error: `${PROVIDERS[provider].label} OAuth credentials are not configured on the server yet.` });
       }
+      if (provider === 'tiktok_ads' && !text(process.env.TIKTOK_ADS_AUTH_URL, 4000)) {
+        return res.status(503).json({ error: 'Configure the pre-generated TikTok advertiser authorization URL in TIKTOK_ADS_AUTH_URL before connecting an advertiser.' });
+      }
       const redirectUri = callbackUri(provider);
       const state = crypto.randomBytes(32).toString('base64url');
       const verifier = provider === 'google_gmail' ? crypto.randomBytes(48).toString('base64url') : null;
@@ -69,7 +72,7 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         ? 'https://accounts.google.com/o/oauth2/v2/auth'
         : provider === 'tiktok_social'
           ? 'https://www.tiktok.com/v2/auth/authorize/'
-          : 'https://business-api.tiktok.com/portal/auth');
+          : text(process.env.TIKTOK_ADS_AUTH_URL, 4000));
       if (provider === 'google_gmail') {
         url.searchParams.set('client_id', config.clientId);
         url.searchParams.set('redirect_uri', redirectUri);
@@ -90,7 +93,8 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         url.searchParams.set('scope', 'user.info.basic,video.publish,video.upload');
         url.searchParams.set('state', state);
       } else {
-        url.searchParams.set('app_id', config.clientId);
+        // TikTok for Business creates an advertiser authorization URL in the developer portal.
+        // The callback URL is registered there; DSP SMART appends a one-time, tenant-bound state.
         url.searchParams.set('state', state);
       }
       return res.json({ authorizationUrl: url.toString(), redirectUri, provider, status: 'authorization_required' });
@@ -105,7 +109,7 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const provider = providerFrom(req.params.provider);
       if (!provider) return oauthError(res, 'Unknown integration provider.', 404);
       if (text(req.query.error)) return oauthError(res, 'The provider declined or cancelled authorization.');
-      const code = text(req.query.code, 4000);
+      const code = text(req.query.auth_code || req.query.code, 4000);
       const state = text(req.query.state, 500);
       if (!code || !state || state.length < 32) return oauthError(res, 'The authorization response is incomplete.');
       const { data: claimed, error: claimError } = await serviceDb.rpc('claim_integration_oauth_state', { p_state_hash: sha256(state) });
@@ -116,19 +120,17 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const redirectUri = callbackUri(provider);
       if (session.redirect_uri !== redirectUri) return oauthError(res, 'The registered callback URL does not match this authorization.');
 
-      if (provider === 'google_gmail') {
-        // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating
-        // user's active workspace membership before accepting or storing Gmail tokens.
-        const { data: activeMembership, error: membershipError } = await serviceDb
-          .from('organization_members')
-          .select('id')
-          .eq('organization_id', session.organization_id)
-          .eq('user_id', session.user_id)
-          .eq('membership_status', 'active')
-          .maybeSingle();
-        if (membershipError || !activeMembership) {
-          return oauthError(res, 'The initiating user no longer has active access to this workspace.', 403);
-        }
+      // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating
+      // user's active workspace membership for every provider before accepting tokens.
+      const { data: activeMembership, error: membershipError } = await serviceDb
+        .from('organization_members')
+        .select('id')
+        .eq('organization_id', session.organization_id)
+        .eq('user_id', session.user_id)
+        .eq('membership_status', 'active')
+        .maybeSingle();
+      if (membershipError || !activeMembership) {
+        return oauthError(res, 'The initiating user no longer has active access to this workspace.', 403);
       }
 
       const config = credentials(provider);
@@ -139,6 +141,7 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       let expiresAt: string | null = null;
       let accountLabel = '';
       let scopes: string[] = [];
+      let advertiserIds: string[] = [];
       if (provider === 'google_gmail') {
         const body = new URLSearchParams({
           code, client_id: config.clientId, client_secret: config.clientSecret,
@@ -172,24 +175,66 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         if (!tokenRes.ok || !token.data?.access_token) return oauthError(res, 'TikTok did not grant social publishing access.');
         accessToken = token.data.access_token; refreshToken = token.data.refresh_token || '';
         expiresAt = token.data.expires_in ? new Date(Date.now() + Number(token.data.expires_in) * 1000).toISOString() : null;
-        scopes = String(token.data.scope || '').split(',').filter(Boolean);
+        scopes = String(token.data.scope || '').split(',').map((scope: string) => scope.trim()).filter(Boolean);
+        const requiredTikTokScopes = ['user.info.basic', 'video.publish', 'video.upload'];
+        if (!requiredTikTokScopes.every((scope) => scopes.includes(scope))) {
+          return oauthError(res, 'TikTok did not grant the profile, direct-publishing, and draft-upload permissions required by DSP SMART. Reconnect and approve all requested permissions.', 403);
+        }
         const profileRes = await fetchImpl('https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name', { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15000) });
         const profile = await profileRes.json() as any;
         if (!profileRes.ok || !profile.data?.user?.open_id) return oauthError(res, 'Unable to verify the authorized TikTok account.');
         accountLabel = profile.data.user.display_name || profile.data.user.open_id;
       } else {
-        return oauthError(res, 'TikTok Ads authorization requires the advertiser-specific authorization flow and has not been enabled in this release.', 501);
+        const adsTokenRes = await fetchImpl('https://business-api.tiktok.com/open_api/v2.0/oauth2/access_token/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            app_id: config.clientId,
+            secret: config.clientSecret,
+            auth_code: code,
+            is_long_term: true,
+            return_advertiser_ids: true,
+          }),
+          signal: AbortSignal.timeout(20000),
+        });
+        const adsToken = await adsTokenRes.json() as any;
+        if (!adsTokenRes.ok || Number(adsToken?.code) !== 0 || !adsToken?.data?.access_token) {
+          console.error('[TikTok Ads OAuth] advertiser token exchange failed:', {
+            status: adsTokenRes.status,
+            code: adsToken?.code,
+            message: text(adsToken?.message, 180),
+          });
+          return oauthError(res, 'TikTok for Business did not grant advertiser access. Confirm the advertiser authorization and app permissions, then try again.');
+        }
+        accessToken = String(adsToken.data.access_token);
+        refreshToken = String(adsToken.data.refresh_token || '');
+        expiresAt = adsToken.data.expires_in
+          ? new Date(Date.now() + Number(adsToken.data.expires_in) * 1000).toISOString()
+          : null;
+        advertiserIds = Array.isArray(adsToken.data.advertiser_ids)
+          ? adsToken.data.advertiser_ids.map((id: unknown) => String(id)).filter(Boolean)
+          : [];
+        if (!advertiserIds.length) {
+          return oauthError(res, 'TikTok authorized the app but returned no accessible advertiser accounts. Grant the app access to at least one advertiser account and reconnect.', 403);
+        }
+        accountLabel = `TikTok Ads · ${advertiserIds.length} advertiser account(s)`;
       }
       const stored = await serviceDb.rpc('store_provider_secret', {
         p_organization_id: session.organization_id, p_provider_key: provider,
-        p_secret: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken, expires_at: expiresAt, account_label: accountLabel, scopes }),
+        p_secret: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken, expires_at: expiresAt, account_label: accountLabel, scopes, ...(provider === 'tiktok_ads' ? { advertiser_ids: advertiserIds } : {}) }),
         p_name: `dsp-crm-${provider}-${session.organization_id}`,
       });
       if (stored.error) return oauthError(res, 'Secure token storage failed. No connection was activated.', 503);
       const { error: connectionError } = await serviceDb.from('integration_connections').upsert({
         organization_id: session.organization_id, provider_key: provider, category: PROVIDERS[provider].category,
-        status: 'connected', account_label: accountLabel, granted_scopes: scopes,
-        token_expires_at: expiresAt, last_synced_at: new Date().toISOString(), error_detail: null,
+        status: 'connected',
+        account_label: accountLabel,
+        external_account_id: provider === 'tiktok_ads' ? advertiserIds[0] || null : null,
+        account_count: provider === 'tiktok_ads' ? advertiserIds.length : 1,
+        granted_scopes: scopes,
+        token_expires_at: expiresAt,
+        last_synced_at: new Date().toISOString(),
+        error_detail: null,
       }, { onConflict: 'organization_id,provider_key' });
       if (connectionError) return oauthError(res, 'The provider was authorized but the CRM connection record could not be saved.', 503);
       return res.send('<!doctype html><html><body><h2>Account connected</h2><p>You can close this window and return to DSP CRM.</p></body></html>');
@@ -208,17 +253,19 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       .eq('organization_id', orgId).in('provider_key', ['google_gmail','tiktok_social','tiktok_ads']);
     if (error) return res.status(503).json({ error: 'Unable to read integration status.' });
     const tiktokCredentials = credentials('tiktok_social');
+    const tiktokAdsCredentials = credentials('tiktok_ads');
     let tiktokRedirectUri: string | null = null;
-    try {
-      tiktokRedirectUri = callbackUri('tiktok_social');
-    } catch {
-      // Missing APP_URL is reported through the configuration flag below.
-    }
+    let tiktokAdsRedirectUri: string | null = null;
+    try { tiktokRedirectUri = callbackUri('tiktok_social'); } catch { /* APP_URL is missing. */ }
+    try { tiktokAdsRedirectUri = callbackUri('tiktok_ads'); } catch { /* APP_URL is missing. */ }
     return res.json({
       connections: data || [],
       configuration: {
         tiktokSocial: Boolean(tiktokCredentials.clientId && tiktokCredentials.clientSecret && tiktokRedirectUri),
         tiktokRedirectUri,
+        tiktokAds: Boolean(tiktokAdsCredentials.clientId && tiktokAdsCredentials.clientSecret && tiktokAdsRedirectUri),
+        tiktokAdsRedirectUri,
+        tiktokAdsAuthorizationUrl: Boolean(text(process.env.TIKTOK_ADS_AUTH_URL, 4000)),
       },
     });
   });
