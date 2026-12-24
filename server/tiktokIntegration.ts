@@ -249,6 +249,10 @@ async function uploadVideoToTikTok(params: {
     const start = part * chunkSize;
     const endExclusive = Math.min(size, start + chunkSize);
     const chunk = buffer.subarray(start, endExclusive);
+    // Copy into a plain Uint8Array backed by ArrayBuffer so Node Buffer's
+    // ArrayBufferLike generic does not violate the Fetch BodyInit type.
+    const bodyBytes = new Uint8Array(chunk.byteLength);
+    bodyBytes.set(chunk);
     const last = part === count - 1;
     const uploadRes = await fetchImpl(uploadUrl, {
       method: 'PUT',
@@ -256,7 +260,7 @@ async function uploadVideoToTikTok(params: {
         'Content-Type': mimeType,
         'Content-Range': `bytes ${start}-${endExclusive - 1}/${size}`,
       },
-      body: chunk,
+      body: bodyBytes,
       signal: AbortSignal.timeout(120000),
     });
     if (!(uploadRes.ok && (last ? uploadRes.status === 201 || uploadRes.status === 200 : uploadRes.status === 206 || uploadRes.status === 200))) {
