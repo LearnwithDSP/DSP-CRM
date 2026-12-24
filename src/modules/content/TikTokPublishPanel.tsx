@@ -121,7 +121,7 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
     setPublishStatus('');
     setDetail('');
     setError('');
-  }, [postId, organizationId]);
+  }, [postId, organizationId, mediaAssetId]);
 
   const publish = async () => {
     if (!canWrite || publishing || !approved || !mediaAssetId) return;
