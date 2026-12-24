@@ -133,7 +133,7 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
     if (!(await assertOrgAccess(req, res, orgId, 'content.write'))) return;
     const userId = String(req.user?.id || '');
     if (!UUID_REGEX.test(userId)) return res.status(401).json({ error: 'Authentication required.' });
-    if (!isR2Configured()) return res.status(503).json({ error: 'Cloudflare R2 must be configured before generating videos so completed files can be stored securely.' });
+    if (!isR2Configured()) return res.status(503).json({ error: 'A supported media storage provider must be configured before generating videos so completed files can be stored securely.' });
     const prompt = String(req.body?.prompt || '').trim();
     const model = String(req.body?.model || 'seedance2_5_flash');
     const ratio = String(req.body?.ratio || '1280:720');
