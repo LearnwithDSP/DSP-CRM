@@ -723,13 +723,13 @@ export const ContentStudioModule: React.FC = () => {
       progress: 0,
       stage: 'preparing',
     }));
-    setUploadQueue(queueItems);
     setUploadingMedia(true);
     clearModalError();
 
     try {
       const targetPostId = await ensureSavedPostId();
       if (!targetPostId) return;
+      setUploadQueue(queueItems);
 
       const uploaded: BrandCreativeAsset[] = [];
       let orderedIds = [...editMediaAssetIds];
@@ -751,7 +751,7 @@ export const ContentStudioModule: React.FC = () => {
                 method: 'POST',
                 headers: { 'X-Organization-Id': effectiveOrgId },
                 body: JSON.stringify({
-                  postId: targetPostId,
+                  postId: editFormat === 'carousel' ? undefined : targetPostId,
                   fileName: file.name,
                   mimeType: file.type,
                   fileSizeBytes: file.size,
@@ -806,7 +806,7 @@ export const ContentStudioModule: React.FC = () => {
                 method: 'POST',
                 headers: { 'X-Organization-Id': effectiveOrgId },
                 body: JSON.stringify({
-                  postId: targetPostId,
+                  postId: editFormat === 'carousel' ? undefined : targetPostId,
                   title: file.name,
                   fileName: file.name,
                   mimeType: file.type,
