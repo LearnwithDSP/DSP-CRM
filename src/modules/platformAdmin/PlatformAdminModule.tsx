@@ -61,6 +61,9 @@ export const PlatformAdminModule: React.FC = () => {
   const [r2Diagnostic, setR2Diagnostic] = useState<Record<string, any> | null>(null);
   const [r2DiagnosticLoading, setR2DiagnosticLoading] = useState(false);
   const [r2DiagnosticError, setR2DiagnosticError] = useState<string | null>(null);
+  const [browserUploadStatus, setBrowserUploadStatus] = useState<{ verified: boolean; ruleCount: number } | null>(null);
+  const [browserUploadLoading, setBrowserUploadLoading] = useState(false);
+  const [browserUploadError, setBrowserUploadError] = useState<string | null>(null);
 
   // Filters
   const [orgSearch, setOrgSearch] = useState('');
@@ -126,6 +129,25 @@ export const PlatformAdminModule: React.FC = () => {
       setR2DiagnosticLoading(false);
     }
   };
+  const configureBrowserUploadAccess = async () => {
+    setBrowserUploadLoading(true);
+    setBrowserUploadError(null);
+    try {
+      const status = await apiRequest<{ verified: boolean; ruleCount: number }>(
+        '/api/platform-admin/browser-upload-access/configure',
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      setBrowserUploadStatus(status);
+      if (!status.verified) throw new Error('Browser upload access was changed but could not be verified.');
+      showToast('Browser upload access configured and verified.');
+    } catch (err: any) {
+      setBrowserUploadError(err?.message || 'Unable to configure browser upload access.');
+      setBrowserUploadStatus(null);
+    } finally {
+      setBrowserUploadLoading(false);
+    }
+  };
+
 
   if (!hasInternalAccess) {
     return (
@@ -355,6 +377,26 @@ export const PlatformAdminModule: React.FC = () => {
             isPlatformAdmin={Boolean(data.isPlatformAdmin || user?.isPlatformSuperAdmin || isPlatformAdmin)}
             onVerified={() => void fetchBootstrap()}
           />
+
+          <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 space-y-3 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-[14px] font-bold text-[#15221b] m-0">Browser upload access</h3>
+                <p className="text-[11px] text-[#718078] mt-1 mb-0">Configure and verify the secure browser permissions needed for direct media uploads. Existing unrelated access rules are preserved.</p>
+              </div>
+              <button type="button" onClick={() => void configureBrowserUploadAccess()} disabled={browserUploadLoading}
+                className="px-3.5 py-2 rounded-lg bg-[#10251a] hover:bg-[#193827] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                <ShieldCheck className={`w-3.5 h-3.5 ${browserUploadLoading ? 'animate-pulse' : ''}`} />
+                {browserUploadLoading ? 'Configuring…' : 'Configure & verify'}
+              </button>
+            </div>
+            {browserUploadStatus?.verified && (
+              <div role="status" className="rounded-lg border border-[#d5eadb] bg-[#f5fbf6] p-3 text-xs text-[#22643b]">
+                Browser upload permissions are configured and verified. {browserUploadStatus.ruleCount} rule(s) are present.
+              </div>
+            )}
+            {browserUploadError && <div role="alert" className="rounded-lg border border-[#f5c2c2] bg-[#fff7f7] p-3 text-xs text-[#9d3434]">{browserUploadError}</div>}
+          </div>
 
           <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 space-y-3 mb-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
