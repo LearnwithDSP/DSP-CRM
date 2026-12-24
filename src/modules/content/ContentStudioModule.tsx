@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Clock,
   Copy,
   FileText,
@@ -24,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { apiRequest } from '../../services/apiClient';
+import { apiRequest, apiRequestWithUploadProgress } from '../../services/apiClient';
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
 import { ContentMediaPreview } from './ContentMediaPreview';
@@ -45,6 +47,47 @@ type StudioTab = 'calendar' | 'planner' | 'channels';
 type CalendarViewMode = 'month' | 'week' | 'list';
 type CreativeChoice = 'none' | 'upload' | 'library' | 'ai';
 type EditableContentFormat = ContentPost['format'];
+
+interface MediaUploadProgressItem {
+  id: string;
+  fileName: string;
+  progress: number;
+  stage: 'preparing' | 'uploading' | 'finalizing' | 'complete' | 'failed';
+  error?: string;
+}
+
+function uploadBinaryPartWithProgress(
+  url: string,
+  chunk: Blob,
+  onProgress: (percent: number) => void
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url, true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(`Media upload part failed (${xhr.status}). Check your media upload connection and retry.`));
+        return;
+      }
+      const etag = xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag');
+      if (!etag) {
+        reject(new Error('The media service did not return the upload confirmation header. Check the media upload connection and retry.'));
+        return;
+      }
+      onProgress(100);
+      resolve(etag);
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading a media part. Check your connection and retry.'));
+    xhr.onabort = () => reject(new Error('Media upload was cancelled.'));
+    xhr.send(chunk);
+  });
+}
 
 const PLATFORMS: Array<{ value: ContentPost['platform']; label: string }> = [
   { value: 'instagram', label: 'Instagram' },
@@ -157,11 +200,18 @@ function getWeekDates(anchorIso: string): string[] {
   );
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
+function readFileAsDataUrl(file: File, onProgress?: (percent: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress?.(Math.round((event.loaded / event.total) * 100));
+    };
+    reader.onload = () => {
+      onProgress?.(100);
+      resolve(typeof reader.result === 'string' ? reader.result : '');
+    };
     reader.onerror = () => reject(new Error('Unable to read selected file.'));
+    reader.onabort = () => reject(new Error('Reading the selected file was cancelled.'));
     reader.readAsDataURL(file);
   });
 }
@@ -280,7 +330,7 @@ export const ContentStudioModule: React.FC = () => {
   const [creativeChoice, setCreativeChoice] = useState<CreativeChoice>('none');
   const [saveUploadToLibrary, setSaveUploadToLibrary] = useState(true);
   const [uploadingMedia, setUploadingMedia] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadQueue, setUploadQueue] = useState<MediaUploadProgressItem[]>([]);
   const [generatingAiCreative, setGeneratingAiCreative] = useState(false);
   const [aiCreativePrompt, setAiCreativePrompt] = useState('');
   const [carouselSlideCount, setCarouselSlideCount] = useState(3);
@@ -401,6 +451,7 @@ export const ContentStudioModule: React.FC = () => {
     setEditStatus('awaiting_approval');
     setEditMediaAssetId(null);
     setEditMediaAssetIds([]);
+    setUploadQueue([]);
     setCarouselSlideCount(3);
     setCarouselSlidePrompts(Array(3).fill(''));
     setEditMediaMimeType(null);
@@ -438,6 +489,7 @@ export const ContentStudioModule: React.FC = () => {
     setEditStatus(post.status);
     setEditMediaAssetId(post.mediaAssetId || null);
     setEditMediaAssetIds(post.mediaAssetIds?.length ? [...post.mediaAssetIds] : (post.mediaAssetId ? [post.mediaAssetId] : []));
+    setUploadQueue([]);
     setCarouselSlideCount(Math.max(2, Math.min(10, post.mediaAssetIds?.length || 3)));
     setCarouselSlidePrompts(Array(Math.max(2, Math.min(10, post.mediaAssetIds?.length || 3))).fill(''));
     setEditMediaMimeType(post.mediaMimeType || null);
@@ -462,6 +514,45 @@ export const ContentStudioModule: React.FC = () => {
     setSchedChannelIds(post.targetAccountId ? [post.targetAccountId] : []);
     clearModalError();
     setEditorOpen(true);
+  };
+
+  const updateUploadQueueItem = (id: string, updates: Partial<MediaUploadProgressItem>) => {
+    setUploadQueue((current) => current.map((item) => item.id === id ? { ...item, ...updates } : item));
+  };
+
+  const carouselImageAssets = useMemo(
+    () => libraryAssets.filter((asset) => String(asset.mimeType || '').toLowerCase().startsWith('image/')),
+    [libraryAssets]
+  );
+
+  const moveCarouselSlide = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= editMediaAssetIds.length) return;
+    const next = [...editMediaAssetIds];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    setEditMediaAssetIds(next);
+    setEditMediaAssetId(next[0] || null);
+  };
+
+  const removeCarouselSlide = (assetId: string) => {
+    const next = editMediaAssetIds.filter((id) => id !== assetId);
+    setEditMediaAssetIds(next);
+    setEditMediaAssetId(next[0] || null);
+    if (!next.length) setEditCreativeSource('none');
+  };
+
+  const addCarouselLibraryAsset = (asset: BrandCreativeAsset) => {
+    if (editMediaAssetIds.includes(asset.id)) return;
+    if (editMediaAssetIds.length >= carouselSlideCount) {
+      setModalError(`This carousel is set to ${carouselSlideCount} slides. Increase the slide count before adding another creative.`);
+      return;
+    }
+    const next = [...editMediaAssetIds, asset.id];
+    setEditMediaAssetIds(next);
+    setEditMediaAssetId(next[0] || null);
+    setEditCreativeSource('library');
+    showToast(`Added “${asset.title}” as slide ${next.length}.`);
   };
 
   const ensureSavedPostId = async (): Promise<string | null> => {
