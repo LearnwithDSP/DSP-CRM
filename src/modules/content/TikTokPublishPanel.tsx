@@ -79,9 +79,9 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
       setCreator(result.creator);
       setAudited(Boolean(result.audited));
       setPrivacyLevel('');
-      setAllowComments(false);
-      setAllowDuet(false);
-      setAllowStitch(false);
+      setAllowComments(!result.creator.commentDisabled);
+      setAllowDuet(!result.creator.duetDisabled);
+      setAllowStitch(!result.creator.stitchDisabled);
     } catch (err: any) {
       setError(err?.message || 'Unable to load your TikTok account settings. Connect TikTok Social and try again.');
     } finally {
