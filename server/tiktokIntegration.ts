@@ -212,7 +212,7 @@ async function uploadVideoToTikTok(params: {
   } = params;
   const size = buffer.byteLength;
   if (!size || size > MAX_VIDEO_BYTES) throw new Error('TikTok video must be between 1 byte and 500 MB.');
-  if (!mimeType.startsWith('video/')) throw new Error('TikTok direct publishing currently supports video creatives only.');
+  if (!['video/mp4', 'video/quicktime', 'video/webm'].includes(mimeType.toLowerCase())) throw new Error('TikTok accepts MP4, QuickTime or WebM video files for this upload route.');
 
   const { chunkSize, count } = chunkPlan(size);
   const sourceInfo = { source: 'FILE_UPLOAD', video_size: size, chunk_size: chunkSize, total_chunk_count: count };
@@ -283,11 +283,13 @@ export function registerTikTokIntegrationRoutes(
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, 'content.write'))) return;
       const bundle = await providerBundle(serviceDb, orgId, 'tiktok_social', fetchImpl);
-      if (!(bundle.scopes || []).includes('video.publish')) {
-        return res.status(403).json({ error: 'Reconnect TikTok and grant the video.publish permission to publish directly.' });
+      if (!(bundle.scopes || []).includes('user.info.basic')) {
+        return res.status(403).json({ error: 'Reconnect TikTok and grant the user.info.basic permission to load creator settings.' });
       }
       const info = await queryCreatorInfo(fetchImpl, bundle.access_token);
       return res.json({
+        canDirectPublish: (bundle.scopes || []).includes('video.publish'),
+        canUploadDraft: (bundle.scopes || []).includes('video.upload'),
         creator: {
           openId: info.creator_open_id || bundle.open_id || null,
           username: info.creator_username || null,
