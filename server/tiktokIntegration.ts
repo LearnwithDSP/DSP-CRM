@@ -254,7 +254,6 @@ async function uploadVideoToTikTok(params: {
       method: 'PUT',
       headers: {
         'Content-Type': mimeType,
-        'Content-Length': String(chunk.byteLength),
         'Content-Range': `bytes ${start}-${endExclusive - 1}/${size}`,
       },
       body: chunk,
