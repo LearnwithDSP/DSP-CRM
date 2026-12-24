@@ -59,7 +59,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.tiktok_app_posting_creators TO se
 CREATE OR REPLACE FUNCTION public.reserve_tiktok_content_posting_creator(p_creator_open_id text)
 RETURNS boolean
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
