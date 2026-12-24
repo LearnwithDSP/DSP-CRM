@@ -11,7 +11,7 @@ import {
   USER_OTHER_ORG,
   USER_VIEWER,
 } from './paddyTestHarness.ts';
-import { validateUploadedAssetBuffer } from '../server/paddyBrandRepo.ts';
+import { detectMagicMimeType, validateUploadedAssetBuffer } from '../server/paddyBrandRepo.ts';
 
 test('Brand Profile & Asset Library enforce multi-tenant isolation, permissions, and workspace rules', async () => {
   const harness = makePaddyTestHarness();
@@ -157,6 +157,28 @@ test('Brand Profile & Asset Library enforce multi-tenant isolation, permissions,
   } finally {
     await harness.stop();
   }
+});
+
+test('media file signature detection rejects unknown MP4 brands and non-WebM EBML payloads', () => {
+  const validMp4 = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32,
+    0x00, 0x00, 0x00, 0x00, 0x6d, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6f, 0x6d,
+  ]);
+  const unknownBrand = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x65, 0x76, 0x69, 0x6c,
+    0x00, 0x00, 0x00, 0x00, 0x65, 0x76, 0x69, 0x6c, 0x65, 0x76, 0x69, 0x6c,
+  ]);
+  const genericMatroska = Buffer.from([
+    0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01,
+  ]);
+  const webm = Buffer.from([
+    0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84,
+    0x77, 0x65, 0x62, 0x6d,
+  ]);
+  assert.equal(detectMagicMimeType(validMp4), 'video/mp4');
+  assert.equal(detectMagicMimeType(unknownBrand), null);
+  assert.equal(detectMagicMimeType(genericMatroska), null);
+  assert.equal(detectMagicMimeType(webm), 'video/webm');
 });
 
 test('Asset upload validation blocks SVG/HTML spoofing, mismatched MIME headers, and oversized payloads', async () => {
