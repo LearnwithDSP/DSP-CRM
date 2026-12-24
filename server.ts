@@ -23,6 +23,7 @@ import { registerWhatsAppWebhookRoutes } from './server/whatsappWebhook.ts';
 import { registerProviderConnectionRoutes, type ProviderRoutesOptions } from './server/providerConnections.ts';
 import { registerCentralEmailRoutes } from './server/centralEmail.ts';
 import { registerExternalOAuthRoutes } from './server/externalOAuth.ts';
+import { registerTikTokIntegrationRoutes } from './server/tiktokIntegration.ts';
 import { registerGmailMailboxRoutes } from './server/gmailMailbox.ts';
 import { registerEmailCampaignPlanRoutes } from './server/emailCampaignPlans.ts';
 import { registerEmailMarketingPlannerRoutes } from './server/emailMarketingPlanner.ts';
@@ -5557,6 +5558,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   registerExternalOAuthRoutes(app, {
+    serviceDb: metaServiceDb,
+    requireAuth,
+    assertOrgAccess,
+  });
+
+  registerTikTokIntegrationRoutes(app, {
     serviceDb: metaServiceDb,
     requireAuth,
     assertOrgAccess,
