@@ -25,6 +25,7 @@ import { PlatformAdminBillingTab } from './PlatformAdminBillingTab';
 import { PlatformAdminWorkspacePricingTab } from './PlatformAdminWorkspacePricingTab';
 import { KnowledgeBaseAdminTab } from './KnowledgeBaseAdminTab';
 import { PlatformAdminSalesLeadsTab } from './PlatformAdminSalesLeadsTab';
+import { PlatformAdminMfaPanel } from './PlatformAdminMfaPanel';
 import type { AdminTabKey, PlatformAdminBootstrap } from './platformAdminTypes';
 import type { PlatformTeamRole } from '../../types/dspSmart';
 
@@ -208,23 +209,32 @@ export const PlatformAdminModule: React.FC = () => {
 
   if (loading && !data) {
     return (
-      <div className="bg-white border border-[#e6ece8] rounded-[13px] p-8 text-center text-xs text-[#718078]">
-        Loading DSP SMART Super Admin Control Centre…
+      <div className="space-y-4">
+        <PlatformAdminMfaPanel isPlatformAdmin={hasInternalAccess} />
+        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-8 text-center text-xs text-[#718078]">
+          Loading DSP SMART Super Admin Control Centre…
+        </div>
       </div>
     );
   }
 
   if (errorMsg || !data) {
     return (
-      <div className="bg-white border border-[#f5c2c2] rounded-[13px] p-6 text-xs text-[#b34848]">
-        <strong className="block mb-1">Control Centre Error</strong>
-        <p className="m-0 mb-3">{errorMsg || 'Unable to load platform administration records.'}</p>
-        <button
-          onClick={() => void fetchBootstrap()}
-          className="px-3 py-1.5 rounded-lg bg-[#16834b] text-white font-bold cursor-pointer"
-        >
-          Retry
-        </button>
+      <div className="space-y-4">
+        <PlatformAdminMfaPanel
+          isPlatformAdmin={hasInternalAccess}
+          onVerified={() => void fetchBootstrap()}
+        />
+        <div className="bg-white border border-[#f5c2c2] rounded-[13px] p-6 text-xs text-[#b34848]">
+          <strong className="block mb-1">Control Centre Error</strong>
+          <p className="m-0 mb-3">{errorMsg || 'Unable to load platform administration records.'}</p>
+          <button
+            onClick={() => void fetchBootstrap()}
+            className="px-3 py-1.5 rounded-lg bg-[#16834b] text-white font-bold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
@@ -340,6 +350,11 @@ export const PlatformAdminModule: React.FC = () => {
               icon={<Receipt className="w-4 h-4" />}
             />
           </div>
+
+          <PlatformAdminMfaPanel
+            isPlatformAdmin={Boolean(data.isPlatformAdmin || user?.isPlatformSuperAdmin || isPlatformAdmin)}
+            onVerified={() => void fetchBootstrap()}
+          />
 
           <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 space-y-3 mb-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
