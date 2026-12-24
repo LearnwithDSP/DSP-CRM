@@ -410,6 +410,9 @@ export function mapBrandAssetRow(row: any): BrandCreativeAsset {
     width: row.width !== null && row.width !== undefined ? Number(row.width) : null,
     height: row.height !== null && row.height !== undefined ? Number(row.height) : null,
     aspectRatio: row.aspect_ratio || null,
+    // Preserve the logical storage provider marker: external publishers such as
+    // Instagram need it to choose R2 signing instead of the legacy Supabase bucket.
+    storageBucket: row.storage_bucket || null,
     storagePath: row.storage_path,
     fileUrl: `/api/paddy/assets/${row.id}/file`,
     generationPrompt: row.generation_prompt || null,
