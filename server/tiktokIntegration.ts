@@ -582,6 +582,51 @@ export function registerTikTokIntegrationRoutes(
     }
   });
 
+  app.post('/api/integrations/tiktok_ads/campaigns/status', requireAuth, async (req: any, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
+      const { orgId, error } = resolveWorkspace(req);
+      if (error) return res.status(400).json({ error });
+      if (!(await assertOrgAccess(req, res, orgId, 'ads.write'))) return;
+
+      const operationStatus = req.body?.operationStatus === 'DISABLE'
+        ? 'DISABLE'
+        : req.body?.operationStatus === 'ENABLE'
+          ? 'ENABLE'
+          : null;
+      const campaignIds = Array.isArray(req.body?.campaignIds)
+        ? Array.from(new Set(req.body.campaignIds.map((id: unknown) => safeText(id, 100)).filter(Boolean)))
+        : [];
+      if (!operationStatus) return res.status(400).json({ error: 'Choose ENABLE or DISABLE. Campaign deletion is not available here.' });
+      if (!campaignIds.length || campaignIds.length > 20) return res.status(400).json({ error: 'Select between 1 and 20 campaign IDs.' });
+
+      const bundle = await providerBundle(serviceDb, orgId, 'tiktok_ads', fetchImpl);
+      const { data: connection } = await serviceDb.from('integration_connections').select('external_account_id')
+        .eq('organization_id', orgId).eq('provider_key', 'tiktok_ads').maybeSingle();
+      const advertiserId = safeText(req.body?.advertiserId, 100) || safeText(connection?.external_account_id, 100);
+      const ids = Array.isArray((bundle as any).advertiser_ids) ? (bundle as any).advertiser_ids.map((id: unknown) => String(id)) : [];
+      if (!ids.includes(advertiserId)) return res.status(403).json({ error: 'That advertiser is not authorized for this workspace.' });
+
+      const response = await fetchImpl('https://business-api.tiktok.com/open_api/v1.3/smart_plus/campaign/status/update/', {
+        method: 'POST',
+        headers: {
+          'Access-Token': bundle.access_token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ advertiser_id: advertiserId, campaign_ids: campaignIds, operation_status: operationStatus }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const payload = await response.json().catch(() => null) as any;
+      if (!response.ok || payload?.code !== 0) {
+        return res.status(502).json({ error: safeText(payload?.message, 300) || 'TikTok could not update the campaign status.' });
+      }
+      return res.json({ updated: campaignIds, operationStatus, requestId: safeText(payload?.request_id, 120) || null });
+    } catch (error: any) {
+      return res.status(502).json({ error: error?.message || 'Unable to update TikTok campaign status.' });
+    }
+  });
+
   app.get('/api/integrations/tiktok_ads/report', requireAuth, async (req: any, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
@@ -601,16 +646,26 @@ export function registerTikTokIntegrationRoutes(
       if (!datePattern.test(startDate) || !datePattern.test(endDate) || startDate > endDate) {
         return res.status(400).json({ error: 'Provide a valid TikTok reporting date range.' });
       }
-      const url = new URL('https://business-api.tiktok.com/open_api/v2.0/report/integrated/get/');
-      url.searchParams.set('advertiser_ids', JSON.stringify([advertiserId]));
-      url.searchParams.set('dimensions', JSON.stringify(['campaign_id', 'stat_time_day']));
-      url.searchParams.set('metrics', JSON.stringify(['campaign_id', 'campaign_name', 'spend', 'impressions', 'clicks', 'reach', 'conversion']));
-      url.searchParams.set('start_date', startDate);
-      url.searchParams.set('end_date', endDate);
-      url.searchParams.set('page', '1');
-      url.searchParams.set('page_size', '1000');
-      const response = await fetchImpl(url, {
-        headers: { 'Access-Token': bundle.access_token },
+      const start = new Date(`${startDate}T00:00:00.000Z`).getTime();
+      const end = new Date(`${endDate}T00:00:00.000Z`).getTime();
+      const days = Math.floor((end - start) / 86400000) + 1;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || days > 30) {
+        return res.status(400).json({ error: 'TikTok daily campaign reports support a maximum 30-day date range.' });
+      }
+      const response = await fetchImpl('https://business-api.tiktok.com/open_api/v2.0/report/integrated/get/', {
+        method: 'POST',
+        headers: {
+          'Access-Token': bundle.access_token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          advertiser_ids: [advertiserId],
+          dimensions: ['campaign_id', 'stat_time_day'],
+          metrics: ['campaign_name', 'spend', 'impressions', 'clicks', 'reach', 'conversion', 'cost_per_conversion', 'ctr'],
+          start_date: startDate,
+          end_date: endDate,
+          query_in_utc0: true,
+        }),
         signal: AbortSignal.timeout(30000),
       });
       const payload = await response.json().catch(() => null) as any;
