@@ -283,23 +283,33 @@ export function registerTikTokIntegrationRoutes(
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, 'content.write'))) return;
       const bundle = await providerBundle(serviceDb, orgId, 'tiktok_social', fetchImpl);
-      if (!(bundle.scopes || []).includes('user.info.basic')) {
+      const scopes = bundle.scopes || [];
+      if (!scopes.includes('user.info.basic')) {
         return res.status(403).json({ error: 'Reconnect TikTok and grant the user.info.basic permission to load creator settings.' });
       }
-      const info = await queryCreatorInfo(fetchImpl, bundle.access_token);
+      const profile = await tiktokJson<any>(
+        fetchImpl,
+        'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url',
+        bundle.access_token
+      );
+      const canDirectPublish = scopes.includes('video.publish');
+      const canUploadDraft = scopes.includes('video.upload');
+      // TikTok's creator-info endpoint itself requires video.publish. Draft-only
+      // connections use the profile endpoint and do not request direct-post metadata.
+      const info = canDirectPublish ? await queryCreatorInfo(fetchImpl, bundle.access_token) : null;
       return res.json({
-        canDirectPublish: (bundle.scopes || []).includes('video.publish'),
-        canUploadDraft: (bundle.scopes || []).includes('video.upload'),
+        canDirectPublish,
+        canUploadDraft,
         creator: {
-          openId: info.creator_open_id || bundle.open_id || null,
-          username: info.creator_username || null,
-          nickname: info.creator_nickname || bundle.account_label || 'TikTok creator',
-          avatarUrl: info.creator_avatar_url || null,
-          privacyOptions: info.privacy_level_options || [],
-          commentDisabled: Boolean(info.comment_disabled),
-          duetDisabled: Boolean(info.duet_disabled),
-          stitchDisabled: Boolean(info.stitch_disabled),
-          maxVideoDurationSeconds: info.max_video_post_duration_sec || null,
+          openId: info?.creator_open_id || profile?.user?.open_id || bundle.open_id || null,
+          username: info?.creator_username || profile?.user?.username || null,
+          nickname: info?.creator_nickname || profile?.user?.display_name || bundle.account_label || 'TikTok creator',
+          avatarUrl: info?.creator_avatar_url || profile?.user?.avatar_url || null,
+          privacyOptions: info?.privacy_level_options || [],
+          commentDisabled: Boolean(info?.comment_disabled),
+          duetDisabled: Boolean(info?.duet_disabled),
+          stitchDisabled: Boolean(info?.stitch_disabled),
+          maxVideoDurationSeconds: info?.max_video_post_duration_sec || null,
         },
         audited: process.env.TIKTOK_CONTENT_POSTING_AUDITED?.trim().toLowerCase() === 'true',
       });
