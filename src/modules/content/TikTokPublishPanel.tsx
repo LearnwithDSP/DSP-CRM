@@ -40,6 +40,8 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
 }) => {
   const [creator, setCreator] = useState<TikTokCreator | null>(null);
   const [audited, setAudited] = useState(false);
+  const [canDirectPublish, setCanDirectPublish] = useState(false);
+  const [canUploadDraft, setCanUploadDraft] = useState(false);
   const [loadingCreator, setLoadingCreator] = useState(false);
   const [mode, setMode] = useState<'direct' | 'draft'>('direct');
   const [privacyLevel, setPrivacyLevel] = useState('');
@@ -72,12 +74,17 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
     setLoadingCreator(true);
     setError('');
     try {
-      const result = await apiRequest<{ creator: TikTokCreator; audited: boolean }>(
-        '/api/integrations/tiktok_social/creator-info',
-        { headers }
-      );
+      const result = await apiRequest<{
+        creator: TikTokCreator;
+        audited: boolean;
+        canDirectPublish: boolean;
+        canUploadDraft: boolean;
+      }>('/api/integrations/tiktok_social/creator-info', { headers });
       setCreator(result.creator);
       setAudited(Boolean(result.audited));
+      setCanDirectPublish(Boolean(result.canDirectPublish));
+      setCanUploadDraft(Boolean(result.canUploadDraft));
+      setMode(result.canDirectPublish ? 'direct' : 'draft');
       setPrivacyLevel('');
       setAllowComments(!result.creator.commentDisabled);
       setAllowDuet(!result.creator.duetDisabled);
@@ -91,6 +98,8 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
 
   useEffect(() => {
     setCreator(null);
+    setCanDirectPublish(false);
+    setCanUploadDraft(false);
     setPrivacyLevel('');
     setConsent(false);
     setJobId('');
@@ -101,6 +110,14 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
 
   const publish = async () => {
     if (!canWrite || publishing || !approved || !mediaAssetId) return;
+    if (mode === 'direct' && !canDirectPublish) {
+      setError('This TikTok connection does not include video.publish. Reconnect with direct-post permission or choose TikTok drafts.');
+      return;
+    }
+    if (mode === 'draft' && !canUploadDraft) {
+      setError('This TikTok connection does not include video.upload. Reconnect with draft-upload permission.');
+      return;
+    }
     if (!consent) {
       setError('Confirm that you have reviewed the content and agree to send it to TikTok.');
       return;
@@ -209,18 +226,20 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
         <button
           type="button"
           onClick={() => { setMode('direct'); setConsent(false); }}
-          className={`rounded-lg border px-3 py-2.5 text-left ${mode === 'direct' ? 'border-[#111] bg-[#f6f6f6]' : 'border-[#e3e9e5]'}`}
+          disabled={Boolean(creator && !canDirectPublish)}
+          className={`rounded-lg border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-40 ${mode === 'direct' ? 'border-[#111] bg-[#f6f6f6]' : 'border-[#e3e9e5]'}`}
         >
           <div className="text-xs font-bold text-[#17271d]">Publish directly</div>
-          <div className="mt-1 text-[10px] text-[#718078]">Post to the profile from DSP SMART.</div>
+          <div className="mt-1 text-[10px] text-[#718078]">{creator && !canDirectPublish ? 'Reconnect with video.publish to enable.' : 'Post to the profile from DSP SMART.'}</div>
         </button>
         <button
           type="button"
           onClick={() => { setMode('draft'); setConsent(false); }}
-          className={`rounded-lg border px-3 py-2.5 text-left ${mode === 'draft' ? 'border-[#111] bg-[#f6f6f6]' : 'border-[#e3e9e5]'}`}
+          disabled={Boolean(creator && !canUploadDraft)}
+          className={`rounded-lg border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-40 ${mode === 'draft' ? 'border-[#111] bg-[#f6f6f6]' : 'border-[#e3e9e5]'}`}
         >
           <div className="text-xs font-bold text-[#17271d]">Send as TikTok draft</div>
-          <div className="mt-1 text-[10px] text-[#718078]">Finish editing and publish inside TikTok.</div>
+          <div className="mt-1 text-[10px] text-[#718078]">{creator && !canUploadDraft ? 'Reconnect with video.upload to enable.' : 'Finish editing and publish inside TikTok.'}</div>
         </button>
       </div>
 
