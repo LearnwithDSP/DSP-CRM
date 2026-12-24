@@ -1640,6 +1640,21 @@ export async function getR2Object(key: string): Promise<Buffer> {
   if (!result.Body) throw new Error('Stored media is unavailable.');
   return Buffer.from(await result.Body.transformToByteArray());
 }
+export async function getR2ObjectRange(key: string, maxBytes = 4096): Promise<Buffer> {
+  const safeBytes = Math.max(16, Math.min(64 * 1024, Math.floor(maxBytes)));
+  if (useInMemoryTestStorage) {
+    const stored = testObjects.get(key);
+    if (!stored) throw new Error('Stored media is unavailable.');
+    return Buffer.from(stored.body.subarray(0, safeBytes));
+  }
+  const result = await client().send(new GetObjectCommand({
+    Bucket: bucket(),
+    Key: key,
+    Range: `bytes=0-${safeBytes - 1}`,
+  }));
+  if (!result.Body) throw new Error('Stored media header is unavailable.');
+  return Buffer.from(await result.Body.transformToByteArray()).subarray(0, safeBytes);
+}
 export async function deleteR2Object(key: string): Promise<void> {
   if (useInMemoryTestStorage) {
     if (activeTestHooks?.onDeleteObject) {
