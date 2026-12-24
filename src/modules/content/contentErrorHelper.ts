@@ -47,10 +47,9 @@ export function formatContentStudioError(
 
   const isStorage =
     rawCategory === 'storage' ||
-    stage === 'r2_upload' ||
-    stage === 'r2_upload_and_asset_record' ||
-    Boolean(code && code.startsWith('R2_')) ||
-    /cloudflare r2|media storage|r2 storage|putobject/i.test(rawMessage);
+    stage === 'media_upload' ||
+    code === 'MEDIA_STORAGE_ERROR' ||
+    /media storage|media service/i.test(rawMessage);
 
   const isQuota =
     !isStorage &&

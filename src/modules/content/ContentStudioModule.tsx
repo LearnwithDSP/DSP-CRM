@@ -619,8 +619,8 @@ export const ContentStudioModule: React.FC = () => {
       for (const file of files) {
         let res: { asset: BrandCreativeAsset; post: ContentPost | null; platformWarnings: string[] };
         // Small videos use the regular authenticated upload endpoint so that
-        // R2 AccessDenied can fall back to the private Supabase media bucket.
-        // Larger videos retain the resumable R2 multipart path (up to 500 MB).
+        // access-denied uploads can fall back to the private workspace media bucket.
+        // Larger videos use the resumable multipart path (up to 500 MB).
         if (file.type.startsWith('video/') && file.size > 25 * 1024 * 1024) {
           const init = await apiRequest<{ uploadId: string; storagePath: string; partSizeBytes: number; totalParts: number }>(
             '/api/content/media/upload/init',
