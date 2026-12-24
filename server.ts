@@ -34,7 +34,7 @@ import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRout
 import { registerKnowledgeBaseRoutes } from './server/knowledgeBaseRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
 import { registerAiVideoRoutes } from './server/aiVideoRoutes.ts';
-import { runR2Diagnostics } from './server/r2Storage.ts';
+import { runR2Diagnostics, getStorageBrowserCorsStatus, configureStorageBrowserCors } from './server/r2Storage.ts';
 import { resolvePlatformAdminAuthorization, type PlatformTeamAuthRow } from './server/platformAdminAuth.ts';
 import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
@@ -4490,6 +4490,38 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         error: 'Object storage diagnostic failed unexpectedly.',
         requestId,
         totalDurationMs,
+      });
+    }
+  });
+
+  app.get('/api/platform-admin/browser-upload-access', requireAuth, requirePlatformAdmin, async (_req: AuthedRequest, res) => {
+    try {
+      const status = await getStorageBrowserCorsStatus();
+      return res.setHeader('Cache-Control', 'no-store').json(status);
+    } catch (error: any) {
+      console.warn('[platform-admin/browser-upload-access] status check failed:', error?.name || 'Error');
+      return res.status(502).json({
+        error: error?.name === 'AccessDenied'
+          ? 'The storage account cannot read bucket browser-upload permissions. Review its bucket CORS permissions.'
+          : 'Unable to verify secure browser upload access.',
+      });
+    }
+  });
+
+  app.post('/api/platform-admin/browser-upload-access/configure', requireAuth, requirePlatformAdmin, async (_req: AuthedRequest, res) => {
+    try {
+      const status = await configureStorageBrowserCors();
+      console.info('[platform-admin/browser-upload-access] rules configured and verified', {
+        ruleCount: status.ruleCount,
+        originCount: status.allowedOrigins.length,
+      });
+      return res.setHeader('Cache-Control', 'no-store').json(status);
+    } catch (error: any) {
+      console.warn('[platform-admin/browser-upload-access] configuration failed:', error?.name || 'Error');
+      return res.status(502).json({
+        error: error?.name === 'AccessDenied'
+          ? 'The storage account cannot update bucket browser-upload permissions. Grant the bucket key permission to read and write CORS settings, then retry.'
+          : 'Browser upload access could not be configured and verified.',
       });
     }
   });
