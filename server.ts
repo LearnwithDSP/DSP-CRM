@@ -1043,30 +1043,15 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // PUBLIC HEALTH & AUTH STATUS
   // ---------------------------------------------------------------------------
   app.get('/api/health', (_req, res) => {
-    const orchestratorCfg = resolveOrchestratorTextModelConfig();
-    const paddyCfg = resolvePaddyTextModelConfig();
-    const imageCfg = resolveOpenAiImageModelsConfig();
-    res.json({
-      status: 'ok',
-      product: 'DSP SMART',
-      supabaseConfigured: isSupabaseServerConfigured,
-      aiProviders: {
-        openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
-        openaiModel: orchestratorCfg.model,
-        openaiPaddyModel: paddyCfg.model,
-        openaiImageModel: imageCfg.standardModel,
-        openaiImageProModel: imageCfg.proModel,
-        configuredModelWarning: Boolean(orchestratorCfg.warning || paddyCfg.warning),
-      },
-    });
+    // Public health checks intentionally reveal service availability only.
+    // Provider configuration, model identifiers and infrastructure details stay server-side.
+    res.json({ status: 'ok', product: 'DSP SMART' });
   });
 
   app.get('/api/auth/status', (_req, res) => {
-    res.json({
-      adminClaimed: isSupabaseServerConfigured || dbStore.adminClaimed,
-      supabaseConfigured: isSupabaseServerConfigured,
-      aiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
-    });
+    // The client only needs to know whether the first-admin setup has been claimed.
+    // Do not disclose backend or AI-provider configuration to unauthenticated callers.
+    res.json({ adminClaimed: isSupabaseServerConfigured || dbStore.adminClaimed });
   });
 
   const authAttemptLimiter = createRateLimit({ windowMs: 15 * 60 * 1000, max: 12, message: 'Too many authentication attempts. Please wait 15 minutes before trying again.' });
