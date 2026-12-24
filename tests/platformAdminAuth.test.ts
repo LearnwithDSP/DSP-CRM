@@ -351,6 +351,18 @@ test('platform admin endpoints enforce consistent authentication, roles, revocat
   };
 
   try {
+    // Public health endpoints must not disclose provider, model or infrastructure configuration.
+    const healthResponse = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthResponse.status, 200);
+    const healthPayload = await healthResponse.json() as Record<string, unknown>;
+    assert.deepEqual(Object.keys(healthPayload).sort(), ['product', 'status']);
+    assert.equal(healthPayload.status, 'ok');
+
+    const authStatusResponse = await fetch(`${baseUrl}/api/auth/status`);
+    assert.equal(authStatusResponse.status, 200);
+    const authStatusPayload = await authStatusResponse.json() as Record<string, unknown>;
+    assert.deepEqual(Object.keys(authStatusPayload), ['adminClaimed']);
+
     // 1. Unauthenticated requests -> 401
     for (const [method, path] of [
       ['POST', '/api/platform-admin/r2-diagnostics'],
