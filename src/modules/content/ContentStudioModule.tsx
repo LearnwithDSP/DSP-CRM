@@ -595,6 +595,10 @@ export const ContentStudioModule: React.FC = () => {
       setModalError('Post title is required.');
       return;
     }
+    if (editFormat === 'carousel' && editMediaAssetIds.length === 1) {
+      setModalError('A carousel needs at least two selected slides. Add another image or remove the remaining slide before saving.');
+      return;
+    }
     setSavingPost(true);
     setModalError(null);
     try {
@@ -752,7 +756,7 @@ export const ContentStudioModule: React.FC = () => {
                   mimeType: file.type,
                   fileSizeBytes: file.size,
                   title: file.name,
-                  saveToLibrary,
+                  saveToLibrary: editFormat === 'carousel' ? true : saveUploadToLibrary,
                 }),
               }
             );
@@ -965,6 +969,7 @@ export const ContentStudioModule: React.FC = () => {
         body: JSON.stringify({ removeCreative: true }),
       });
       setEditMediaAssetId(null);
+      setEditMediaAssetIds([]);
       setEditMediaMimeType(null);
       setEditMediaFileName(null);
       setEditCreativeSource('none');
