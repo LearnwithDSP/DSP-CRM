@@ -73,7 +73,7 @@ async function checkSharedAiRateLimit(
   supabase: SupabaseClient | null,
   key: string
 ): Promise<{ allowed: boolean; retryAfterSec: number }> {
-  if (process.env.NODE_ENV === 'test') return checkAiRateLimit(key);
+  if (process.env.NODE_ENV !== 'production') return checkAiRateLimit(key);
   if (!supabase) {
     const error: any = new Error('Shared AI request protection is unavailable. Please retry shortly.');
     error.status = 503;
