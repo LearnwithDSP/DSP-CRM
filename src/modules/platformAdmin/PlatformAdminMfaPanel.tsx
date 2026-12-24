@@ -20,8 +20,8 @@ type PendingEnrollment = {
 
 type AssuranceState = {
   configured: boolean;
-  currentLevel?: 'aal1' | 'aal2' | null;
-  nextLevel?: 'aal1' | 'aal2' | null;
+  currentLevel?: string | null;
+  nextLevel?: string | null;
   requiredForPlatformAdmins?: boolean;
   isPlatformAdmin?: boolean;
 };
