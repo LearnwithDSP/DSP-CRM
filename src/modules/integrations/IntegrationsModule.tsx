@@ -142,6 +142,25 @@ export const IntegrationsModule: React.FC = () => {
     }
   };
 
+  const updateTikTokCampaign = async (campaignId: string, operationStatus: 'ENABLE' | 'DISABLE') => {
+    if (activeOrgId === 'all' || !selectedTikTokAdvertiserId) return;
+    try {
+      await apiRequest('/api/integrations/tiktok_ads/campaigns/status', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({
+          advertiserId: selectedTikTokAdvertiserId,
+          campaignIds: [campaignId],
+          operationStatus,
+        }),
+      });
+      showToast(operationStatus === 'DISABLE' ? 'TikTok campaign paused.' : 'TikTok campaign resumed.');
+      await loadTikTokCampaigns();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to update TikTok campaign status.');
+    }
+  };
+
   const loadTikTokReport = async () => {
     if (activeOrgId === 'all' || !selectedTikTokAdvertiserId || loadingTikTokReport) return;
     setLoadingTikTokReport(true);
@@ -450,12 +469,26 @@ export const IntegrationsModule: React.FC = () => {
                 {tiktokCampaigns.length > 0 && (
                   <div className="space-y-2">
                     <h5 className="m-0 text-xs font-bold text-[#15221b]">TikTok campaigns</h5>
-                    {tiktokCampaigns.slice(0, 10).map((campaign, index) => (
-                      <div key={campaign.campaign_id || index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e6ece8] bg-white px-3 py-2 text-[11px]">
-                        <span className="font-semibold text-[#293b2f]">{campaign.campaign_name || campaign.campaign_id}</span>
-                        <span className="text-[#718078]">{campaign.operation_status || campaign.secondary_status || 'Status unavailable'}</span>
-                      </div>
-                    ))}
+                    {tiktokCampaigns.slice(0, 10).map((campaign, index) => {
+                      const campaignId = String(campaign.campaign_id || '');
+                      const operationStatus = String(campaign.operation_status || '').toUpperCase();
+                      const isEnabled = operationStatus === 'ENABLE';
+                      const canToggle = Boolean(campaignId) && ['ENABLE', 'DISABLE'].includes(operationStatus);
+                      return (
+                        <div key={campaignId || index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e6ece8] bg-white px-3 py-2 text-[11px]">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-[#293b2f]">{campaign.campaign_name || campaignId}</div>
+                            <div className="mt-0.5 text-[10px] text-[#718078]">{campaign.operation_status || campaign.secondary_status || 'Status unavailable'}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void updateTikTokCampaign(campaignId, isEnabled ? 'DISABLE' : 'ENABLE')}
+                            disabled={!canManageIntegrations || !canToggle}
+                            className="shrink-0 rounded-lg border border-[#dce5df] px-3 py-1.5 text-[10px] font-semibold text-[#304b39] disabled:opacity-40"
+                          >{isEnabled ? 'Pause' : operationStatus === 'DISABLE' ? 'Resume' : 'Unavailable'}</button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
