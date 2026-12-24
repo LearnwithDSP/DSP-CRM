@@ -400,6 +400,14 @@ function handleError(
     retryable = true;
   }
 
+  if (errorCategory === 'storage') {
+    // Keep provider and signing details in server logs/admin diagnostics, never tenant API responses.
+    status = 502;
+    message = 'The media file could not be saved to your workspace. Please retry.';
+    code = 'MEDIA_STORAGE_ERROR';
+    stage = 'media_upload';
+  }
+
   const finalStatus = status >= 400 && status < 600 ? status : 500;
   const payload: Record<string, any> = {
     error: message,
@@ -409,9 +417,11 @@ function handleError(
   if (code) payload.code = code;
   if (stage) payload.stage = stage;
   if (meta.diagnosticId) payload.diagnosticId = meta.diagnosticId;
-  if (err?.providerCode) payload.providerCode = String(err.providerCode).slice(0, 100);
-  if (Number.isFinite(Number(err?.httpStatusCode))) payload.providerHttpStatus = Number(err.httpStatusCode);
-  if (err?.cloudflareRay) payload.cloudflareRay = String(err.cloudflareRay).slice(0, 120);
+  if (errorCategory !== 'storage') {
+    if (err?.providerCode) payload.providerCode = String(err.providerCode).slice(0, 100);
+    if (Number.isFinite(Number(err?.httpStatusCode))) payload.providerHttpStatus = Number(err.httpStatusCode);
+    if (err?.cloudflareRay) payload.cloudflareRay = String(err.cloudflareRay).slice(0, 120);
+  }
   if (err?.upgradeRequired) {
     payload.upgradeRequired = true;
     payload.upgradePrompt = err.upgradePrompt;
