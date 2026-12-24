@@ -69,7 +69,7 @@ export function checkAiRateLimit(key: string): { allowed: boolean; retryAfterSec
   return { allowed: true, retryAfterSec: 0 };
 }
 
-async function checkSharedAiRateLimit(
+export async function checkSharedAiRateLimit(
   supabase: SupabaseClient | null,
   key: string
 ): Promise<{ allowed: boolean; retryAfterSec: number }> {
