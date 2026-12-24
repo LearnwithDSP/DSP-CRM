@@ -108,7 +108,7 @@ export const PlatformAdminModule: React.FC = () => {
     setR2DiagnosticError(null);
     setR2Diagnostic(null);
     try {
-      const report = await apiRequest<Record<string, any>>('/api/platform-admin/r2-diagnostics', {
+      const report = await apiRequest<Record<string, any>>('/api/platform-admin/storage-diagnostics', {
         method: 'POST',
         body: JSON.stringify({}),
       });
