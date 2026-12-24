@@ -4444,7 +4444,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         totalDurationMs,
       });
       res.status(504).json({
-        error: 'Cloudflare R2 diagnostic timed out before completing.',
+        error: 'Object storage diagnostic timed out before completing.',
         requestId,
         timedOut: true,
         lastPhase: req.r2DiagPhase,
@@ -4470,7 +4470,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     next();
   };
 
-  app.post('/api/platform-admin/r2-diagnostics', r2DiagWatchdog, requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
+  app.post(['/api/platform-admin/r2-diagnostics', '/api/platform-admin/storage-diagnostics'], r2DiagWatchdog, requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
     const requestId = req.r2DiagRequestId || crypto.randomUUID();
     const startedAt = req.r2DiagStartMs || Date.now();
     req.r2DiagPhase = 'r2_diagnostics';
@@ -4499,7 +4499,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         totalDurationMs,
       });
       res.status(502).json({
-        error: 'Cloudflare R2 diagnostic failed unexpectedly.',
+        error: 'Object storage diagnostic failed unexpectedly.',
         requestId,
         totalDurationMs,
       });
