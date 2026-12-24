@@ -34,14 +34,14 @@ import { registerPaddyRoutes, type PaddyRoutesOptions } from './server/paddyRout
 import { registerKnowledgeBaseRoutes } from './server/knowledgeBaseRoutes.ts';
 import { registerContentStudioRoutes, type ContentStudioRoutesOptions } from './server/contentStudio.ts';
 import { registerAiVideoRoutes } from './server/aiVideoRoutes.ts';
-import { runR2Diagnostics } from './server/r2Storage.ts';
+import { runR2Diagnostics, getStorageBrowserCorsStatus, configureStorageBrowserCors } from './server/r2Storage.ts';
 import { resolvePlatformAdminAuthorization, type PlatformTeamAuthRow } from './server/platformAdminAuth.ts';
 import { registerOkrRoutes, type OkrRoutesOptions } from './server/okrRoutes.ts';
 import { registerStaffPortalRoutes } from './server/staffPortalRoutes.ts';
 import { registerWorkspaceTeamRoutes } from './server/workspaceTeams.ts';
 import { registerAutomationRoutes, type AutomationRoutesOptions } from './server/automationRoutes.ts';
 import { emitWorkflowEvent, processDueWorkflowJobs } from './server/automationEngine.ts';
-import { applyBaselineSecurityHeaders, createRateLimit } from './server/securityMiddleware.ts';
+import { applyBaselineSecurityHeaders } from './server/securityMiddleware.ts';
 import {
   resolveOpenAiImageModelsConfig,
   resolveOrchestratorTextModelConfig,
@@ -521,7 +521,14 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
     }
     // MFA enforcement is explicitly staged until the administrator enrollment UI is enabled.
     // When enabled, verify AAL2 against Supabase Auth using the presented JWT; never trust client claims.
-    if (process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' && activeSupabase) {
+    if (process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true') {
+      // Fail closed: never silently bypass administrator MFA if Auth is unavailable.
+      if (!activeSupabase) {
+        return res.status(503).json({
+          code: 'PLATFORM_ADMIN_MFA_UNAVAILABLE',
+          error: 'Administrator MFA verification is temporarily unavailable.',
+        });
+      }
       const authHeader = req.headers.authorization || '';
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
       if (!token) return res.status(401).json({ error: 'Authentication required.' });
@@ -752,12 +759,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   // Public demo enquiries are captured directly as CRM contacts and opportunities
   // in the DSP Academy-owned internal agency workspace (never in a customer tenant).
-  const publicDemoRequestLimiter = createRateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 8,
-    message: 'Too many demo requests from this connection. Please try again later.',
-  });
-  app.post('/api/public/demo-requests', publicDemoRequestLimiter, async (req, res) => {
+  // Vercel Firewall enforces the shared edge limit for this public endpoint.
+  // Do not rely on a per-instance in-memory counter in serverless functions.
+  app.post('/api/public/demo-requests', async (req, res) => {
     try {
       const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim().replace(/\s+/g, ' ') : '';
       const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
@@ -1054,15 +1058,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     res.json({ adminClaimed: isSupabaseServerConfigured || dbStore.adminClaimed });
   });
 
-  const authAttemptLimiter = createRateLimit({ windowMs: 15 * 60 * 1000, max: 12, message: 'Too many authentication attempts. Please wait 15 minutes before trying again.' });
-
-  app.post('/api/auth/claim-admin', authAttemptLimiter, (_req, res) => {
+  // Legacy local-auth endpoints are permanently disabled; Supabase Auth owns login.
+  app.post('/api/auth/claim-admin', (_req, res) => {
     return res.status(410).json({
       error: 'Authentication is managed through Supabase Auth. Sign in with your verified administrator credentials.',
     });
   });
 
-  app.post('/api/auth/login', authAttemptLimiter, (_req, res) => {
+  app.post('/api/auth/login', (_req, res) => {
     return res.status(410).json({
       error: 'Direct local login is disabled when Supabase Auth is active. Sign in via Supabase Auth.',
     });
@@ -4487,6 +4490,38 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         error: 'Object storage diagnostic failed unexpectedly.',
         requestId,
         totalDurationMs,
+      });
+    }
+  });
+
+  app.get('/api/platform-admin/browser-upload-access', requireAuth, requirePlatformAdmin, async (_req: AuthedRequest, res) => {
+    try {
+      const status = await getStorageBrowserCorsStatus();
+      return res.setHeader('Cache-Control', 'no-store').json(status);
+    } catch (error: any) {
+      console.warn('[platform-admin/browser-upload-access] status check failed:', error?.name || 'Error');
+      return res.status(502).json({
+        error: error?.name === 'AccessDenied'
+          ? 'The storage account cannot read bucket browser-upload permissions. Review its bucket CORS permissions.'
+          : 'Unable to verify secure browser upload access.',
+      });
+    }
+  });
+
+  app.post('/api/platform-admin/browser-upload-access/configure', requireAuth, requirePlatformAdmin, async (_req: AuthedRequest, res) => {
+    try {
+      const status = await configureStorageBrowserCors();
+      console.info('[platform-admin/browser-upload-access] rules configured and verified', {
+        ruleCount: status.ruleCount,
+        originCount: status.allowedOrigins.length,
+      });
+      return res.setHeader('Cache-Control', 'no-store').json(status);
+    } catch (error: any) {
+      console.warn('[platform-admin/browser-upload-access] configuration failed:', error?.name || 'Error');
+      return res.status(502).json({
+        error: error?.name === 'AccessDenied'
+          ? 'The storage account cannot update bucket browser-upload permissions. Grant the bucket key permission to read and write CORS settings, then retry.'
+          : 'Browser upload access could not be configured and verified.',
       });
     }
   });

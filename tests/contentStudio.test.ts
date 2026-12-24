@@ -35,6 +35,7 @@ const SAMPLE_MP4_DATA_URL = `data:video/mp4;base64,${SAMPLE_MP4_BUFFER.toString(
 // Minimal valid WebM EBML header bytes
 const SAMPLE_WEBM_BUFFER = Buffer.from([
   0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01,
+  0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d,
 ]);
 const SAMPLE_WEBM_DATA_URL = `data:video/webm;base64,${SAMPLE_WEBM_BUFFER.toString('base64')}`;
 

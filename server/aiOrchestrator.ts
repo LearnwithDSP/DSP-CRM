@@ -49,23 +49,52 @@ export interface AiOrchestrationResult {
   persistenceWarning?: string;
 }
 
-// Per-user/scope sliding window rate limiter: 20 requests per 60 seconds
-const rateLimitBuckets = new Map<string, number[]>();
+// Deterministic in-memory fallback is used by unit tests only. Production calls use
+// the Supabase RPC backed by an atomic row update shared across all Vercel instances.
+const testRateLimitBuckets = new Map<string, number[]>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 20;
 
 export function checkAiRateLimit(key: string): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
-  const prev = (rateLimitBuckets.get(key) || []).filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  const prev = (testRateLimitBuckets.get(key) || []).filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
   if (prev.length >= RATE_LIMIT_MAX) {
     const oldest = prev[0];
     const retryAfterSec = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000));
-    rateLimitBuckets.set(key, prev);
+    testRateLimitBuckets.set(key, prev);
     return { allowed: false, retryAfterSec };
   }
   prev.push(now);
-  rateLimitBuckets.set(key, prev);
+  testRateLimitBuckets.set(key, prev);
   return { allowed: true, retryAfterSec: 0 };
+}
+
+export async function checkSharedAiRateLimit(
+  supabase: SupabaseClient | null,
+  key: string
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  if (process.env.NODE_ENV !== 'production') return checkAiRateLimit(key);
+  if (!supabase) {
+    const error: any = new Error('Shared AI request protection is unavailable. Please retry shortly.');
+    error.status = 503;
+    throw error;
+  }
+  const { data, error } = await supabase.rpc('consume_rate_limit_bucket', {
+    p_bucket_key: key,
+    p_window_seconds: 60,
+    p_max_requests: RATE_LIMIT_MAX,
+  });
+  const row = Array.isArray(data) ? data[0] : data;
+  if (error || !row || typeof row.allowed !== 'boolean') {
+    console.error('[ai-rate-limit] shared limiter unavailable:', error?.message || 'invalid response');
+    const failure: any = new Error('Shared AI request protection is unavailable. Please retry shortly.');
+    failure.status = 503;
+    throw failure;
+  }
+  return {
+    allowed: row.allowed,
+    retryAfterSec: Math.max(0, Number(row.retry_after_seconds || 0)),
+  };
 }
 
 export function estimateOpenAiCostUsd(model: string, promptTokens: number, completionTokens: number): number {
@@ -400,8 +429,8 @@ export async function runAiOrchestrator(input: AiOrchestrationInput): Promise<Ai
     throw new Error('Organization workspace is required for organization-scoped AI execution.');
   }
 
-  const rateKey = `${user.id}:${scope}:${organization?.id || 'platform'}`;
-  const rateCheck = checkAiRateLimit(rateKey);
+  const rateKey = `ai-orchestrator:${user.id}:${scope}:${organization?.id || 'platform'}`;
+  const rateCheck = await checkSharedAiRateLimit(supabase, rateKey);
   if (!rateCheck.allowed) {
     const err: any = new Error(`AI rate limit exceeded. Please wait ${rateCheck.retryAfterSec}s before sending another request.`);
     err.status = 429;

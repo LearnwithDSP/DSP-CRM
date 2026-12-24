@@ -11,6 +11,8 @@ import {
   CompleteMultipartUploadCommand,
   AbortMultipartUploadCommand,
   ListObjectsV2Command,
+  GetBucketCorsCommand,
+  PutBucketCorsCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -749,6 +751,89 @@ function bucket(bucketOverride?: string): string {
   if (!value) throw new Error(`${storageProviderLabel()} bucket is not configured.`);
   return value;
 }
+export interface BrowserCorsStatus {
+  configured: boolean;
+  verified: boolean;
+  ruleCount: number;
+  allowedOrigins: string[];
+  requiredOrigin: string;
+}
+
+const DSP_BROWSER_CORS_RULE_ID = 'DSP-SMART-BROWSER-UPLOADS';
+const DSP_BROWSER_UPLOAD_ORIGIN = 'https://dsp-crm-theta.vercel.app';
+
+function isMissingCorsConfiguration(error: any): boolean {
+  return String(error?.name || error?.Code || error?.code || '') === 'NoSuchCORSConfiguration';
+}
+
+export async function getStorageBrowserCorsStatus(): Promise<BrowserCorsStatus> {
+  if (resolveStorageProvider() !== 'backblaze-b2') {
+    throw new Error('The configured media service does not support this browser-upload verification flow.');
+  }
+  const s3 = client();
+  let rules: any[] = [];
+  try {
+    const response = await s3.send(new GetBucketCorsCommand({ Bucket: bucket() }));
+    rules = response.CORSRules || [];
+  } catch (error: any) {
+    if (!isMissingCorsConfiguration(error)) throw error;
+  }
+  const rule = rules.find((item) => item.ID === DSP_BROWSER_CORS_RULE_ID) || null;
+  const allowedOrigins = Array.isArray(rule?.AllowedOrigins) ? rule.AllowedOrigins : [];
+  const allowedMethods = Array.isArray(rule?.AllowedMethods) ? rule.AllowedMethods : [];
+  const allowedHeaders = Array.isArray(rule?.AllowedHeaders) ? rule.AllowedHeaders : [];
+  const exposedHeaders = Array.isArray(rule?.ExposeHeaders) ? rule.ExposeHeaders : [];
+  const verified = Boolean(
+    rule &&
+    allowedOrigins.includes(DSP_BROWSER_UPLOAD_ORIGIN) &&
+    ['GET', 'HEAD', 'PUT'].every((method) => allowedMethods.includes(method)) &&
+    allowedHeaders.includes('*') &&
+    exposedHeaders.some((header: string) => header.toLowerCase() === 'etag')
+  );
+  return {
+    configured: Boolean(rule),
+    verified,
+    ruleCount: rules.length,
+    allowedOrigins,
+    requiredOrigin: DSP_BROWSER_UPLOAD_ORIGIN,
+  };
+}
+
+export async function configureStorageBrowserCors(): Promise<BrowserCorsStatus> {
+  if (resolveStorageProvider() !== 'backblaze-b2') {
+    throw new Error('The configured media service does not support this browser-upload configuration flow.');
+  }
+  const s3 = client();
+  let existingRules: any[] = [];
+  try {
+    const response = await s3.send(new GetBucketCorsCommand({ Bucket: bucket() }));
+    existingRules = response.CORSRules || [];
+  } catch (error: any) {
+    if (!isMissingCorsConfiguration(error)) throw error;
+  }
+
+  // Preserve unrelated S3 CORS rules and replace only the rule owned by DSP SMART.
+  const preserved = existingRules.filter((item) => item.ID !== DSP_BROWSER_CORS_RULE_ID);
+  const desiredRule = {
+    ID: DSP_BROWSER_CORS_RULE_ID,
+    AllowedOrigins: [DSP_BROWSER_UPLOAD_ORIGIN],
+    AllowedMethods: ['GET', 'HEAD', 'PUT'],
+    AllowedHeaders: ['*'],
+    ExposeHeaders: ['ETag'],
+    MaxAgeSeconds: 3600,
+  };
+  await s3.send(new PutBucketCorsCommand({
+    Bucket: bucket(),
+    CORSConfiguration: { CORSRules: [...preserved, desiredRule] },
+  }));
+
+  const verification = await getStorageBrowserCorsStatus();
+  if (!verification.verified) {
+    throw new Error('Browser upload CORS was updated but the read-back verification did not match the required rules.');
+  }
+  return verification;
+}
+
 
 function mergeErrorDetails(
   operation: R2DiagnosticOperationResult['operation'],
@@ -1554,6 +1639,21 @@ export async function getR2Object(key: string): Promise<Buffer> {
   const result = await client().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
   if (!result.Body) throw new Error('Stored media is unavailable.');
   return Buffer.from(await result.Body.transformToByteArray());
+}
+export async function getR2ObjectRange(key: string, maxBytes = 4096): Promise<Buffer> {
+  const safeBytes = Math.max(16, Math.min(64 * 1024, Math.floor(maxBytes)));
+  if (useInMemoryTestStorage) {
+    const stored = testObjects.get(key);
+    if (!stored) throw new Error('Stored media is unavailable.');
+    return Buffer.from(stored.body.subarray(0, safeBytes));
+  }
+  const result = await client().send(new GetObjectCommand({
+    Bucket: bucket(),
+    Key: key,
+    Range: `bytes=0-${safeBytes - 1}`,
+  }));
+  if (!result.Body) throw new Error('Stored media header is unavailable.');
+  return Buffer.from(await result.Body.transformToByteArray()).subarray(0, safeBytes);
 }
 export async function deleteR2Object(key: string): Promise<void> {
   if (useInMemoryTestStorage) {

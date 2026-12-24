@@ -1,49 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
 
-interface WindowEntry { count: number; resetAt: number; }
-export interface RateLimitOptions {
-  windowMs: number;
-  max: number;
-  message?: string;
-  keyGenerator?: (req: Request) => string;
-}
-const buckets = new Map<string, WindowEntry>();
-let lastCleanupAt = 0;
-
-/**
- * Small dependency-free limiter for low-volume sensitive endpoints.
- * For multi-instance production deployments, replace the in-memory store with
- * a shared atomic Redis/Upstash store before relying on global limits.
- */
-export function createRateLimit(options: RateLimitOptions) {
-  const { windowMs, max } = options;
-  const message = options.message || 'Too many attempts. Please wait and try again.';
-  return (req: Request, res: Response, next: NextFunction) => {
-    const now = Date.now();
-    if (now - lastCleanupAt > Math.min(windowMs, 60_000)) {
-      lastCleanupAt = now;
-      for (const [key, entry] of buckets) if (entry.resetAt <= now) buckets.delete(key);
-    }
-    const ip = (options.keyGenerator?.(req) || req.ip || req.socket.remoteAddress || 'unknown').slice(0, 160);
-    const key = ip;
-    let entry = buckets.get(key);
-    if (!entry || entry.resetAt <= now) {
-      entry = { count: 0, resetAt: now + windowMs };
-      buckets.set(key, entry);
-    }
-    entry.count += 1;
-    const remaining = Math.max(0, max - entry.count);
-    res.setHeader('RateLimit-Limit', String(max));
-    res.setHeader('RateLimit-Remaining', String(remaining));
-    res.setHeader('RateLimit-Reset', String(Math.ceil(entry.resetAt / 1000)));
-    if (entry.count > max) {
-      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.resetAt - now) / 1000))));
-      return res.status(429).json({ error: message });
-    }
-    return next();
-  };
-}
-
 export function applyBaselineSecurityHeaders(req: Request, res: Response, next: NextFunction) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');

@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { resolveTrustedActiveWorkspaceOrgId, UUID_REGEX } from './paddyBrandRepo.ts';
+import { resolveTrustedActiveWorkspaceOrgId, UUID_REGEX, detectMagicMimeType, ALLOWED_VIDEO_MIME_TYPES } from './paddyBrandRepo.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { isR2Configured, putR2Object, R2_STORAGE_BUCKET } from './r2Storage.ts';
+import { scanUploadedBuffer } from './malwareScanner.ts';
 
 type Auth = (req: any, res: Response, next: NextFunction) => any;
 type Authorize = (req: any, res: Response, orgId: string, permission?: string | string[]) => Promise<boolean>;
@@ -195,9 +196,17 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
       const sizeMb = Math.max(0.01, buffer.length / (1024 * 1024));
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'storage_mb', sizeMb);
       if (!gate.allowed) throw new Error(gate.reason || 'Workspace storage allowance is insufficient for this generated video.');
+      const detectedMime = detectMagicMimeType(buffer);
+      if (!detectedMime || !ALLOWED_VIDEO_MIME_TYPES.has(detectedMime)) {
+        throw new Error('Generated video was rejected because its file signature is not a supported video format.');
+      }
       const responseMimeType = outputResponse.headers.get('content-type')?.split(';')[0] || '';
-      const mimeType = responseMimeType.startsWith('video/') ? responseMimeType : 'video/mp4';
-      const extension = mimeType.includes('webm') ? 'webm' : 'mp4';
+      if (responseMimeType.startsWith('video/') && responseMimeType !== detectedMime) {
+        throw new Error('Generated video content type did not match the actual file signature.');
+      }
+      const mimeType = detectedMime;
+      await scanUploadedBuffer(buffer, mimeType);
+      const extension = mimeType === 'video/webm' ? 'webm' : mimeType === 'video/quicktime' ? 'mov' : 'mp4';
       const assetId = crypto.randomUUID();
       const storagePath = orgId + '/ai-video/' + assetId + '.' + extension;
       await putR2Object(storagePath, buffer, mimeType);
