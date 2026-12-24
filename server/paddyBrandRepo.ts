@@ -12,6 +12,7 @@ import type {
 import { incrementUsageCounterLive, checkMutationAllowedAndQuotaLive } from './trialEngine.ts';
 import { recordAuditLogDb } from './supabaseRepo.ts';
 import { deleteR2Object, getR2Object, isR2Configured, putR2Object, R2_STORAGE_BUCKET, R2StorageError } from './r2Storage.ts';
+import { scanUploadedBuffer } from './malwareScanner.ts';
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PADDY_ASSET_BUCKET = 'paddy-brand-assets';
@@ -126,9 +127,7 @@ export function detectMagicMimeType(buffer: Buffer): string | null {
     buffer[5] === 0x0a &&
     buffer[6] === 0x1a &&
     buffer[7] === 0x0a
-  ) {
-    return 'image/png';
-  }
+  ) return 'image/png';
 
   // JPEG: FF D8 FF
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
@@ -139,26 +138,28 @@ export function detectMagicMimeType(buffer: Buffer): string | null {
   if (
     buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return 'image/webp';
-  }
+  ) return 'image/webp';
 
-  // MP4 / QuickTime MOV: ....ftyp
+  // ISO Base Media File Format / QuickTime: a bounded ftyp file-type atom.
   if (buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const atomSize = buffer.readUInt32BE(0);
     const brand = buffer.subarray(8, 12).toString('ascii');
-    if (brand === 'qt  ') return 'video/quicktime';
-    return 'video/mp4';
+    const supportedBrands = new Set([
+      'isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42',
+      'avc1', 'M4V ', 'dash', '3gp4', '3gp5', '3gp6', 'MSNV', 'qt  ',
+    ]);
+    if (atomSize < 16 || !supportedBrands.has(brand)) return null;
+    return brand === 'qt  ' ? 'video/quicktime' : 'video/mp4';
   }
 
-  // WebM / Matroska EBML header: 1A 45 DF A3
+  // WebM must be an EBML document that declares the WebM DocType.
   if (
     buffer[0] === 0x1a &&
     buffer[1] === 0x45 &&
     buffer[2] === 0xdf &&
-    buffer[3] === 0xa3
-  ) {
-    return 'video/webm';
-  }
+    buffer[3] === 0xa3 &&
+    buffer.subarray(0, Math.min(buffer.length, 512)).includes(Buffer.from('webm', 'ascii'))
+  ) return 'video/webm';
 
   return null;
 }
@@ -653,6 +654,10 @@ export async function storeBrandAssetDb(
       throw new Error(error?.message?.includes('safely') ? error.message : 'Image rejected: file is corrupt, malformed, or not a safe supported image.');
     }
   }
+  // Scan the exact normalized bytes that will be stored. The scanner is optional
+  // during rollout, but MALWARE_SCAN_REQUIRED=true makes any unavailable or
+  // non-clean verdict block the upload.
+  await scanUploadedBuffer(validated.buffer, validated.mimeType);
   const sizeMb = Math.max(0.1, Number((validated.buffer.length / (1024 * 1024)).toFixed(2)));
 
   if (!input.skipQuotaCheck) {
