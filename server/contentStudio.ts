@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { abortR2MultipartUpload, completeR2MultipartUpload, createR2MultipartUpload, headR2Object, isR2Configured, R2_STORAGE_BUCKET, R2StorageError, signR2DownloadUrl, signR2UploadPart, putR2Object, deleteR2Object } from './r2Storage.ts';
+import { abortR2MultipartUpload, completeR2MultipartUpload, createR2MultipartUpload, getR2ObjectRange, headR2Object, isR2Configured, R2_STORAGE_BUCKET, R2StorageError, signR2DownloadUrl, signR2UploadPart, putR2Object, deleteR2Object } from './r2Storage.ts';
+import { scanStoredObject } from './malwareScanner.ts';
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -16,6 +17,7 @@ import {
   getBrandProfileDb,
   listBrandAssetsDb,
   loadAssetBinaryForOrgDb,
+  detectMagicMimeType,
   PADDY_ASSET_BUCKET,
   resolveTrustedActiveWorkspaceOrgId,
   storeBrandAssetDb,
@@ -2350,8 +2352,29 @@ STRICT RULES:
       const storedObject = await headR2Object(session.storage_path);
       const actualSize = Number(storedObject.ContentLength || 0);
       if (!actualSize || actualSize !== Number(session.expected_size_bytes)) {
+        await deleteR2Object(session.storage_path).catch(() => {});
+        await db.from('content_media_upload_sessions').update({ status: 'failed' }).eq('id', uploadId).eq('organization_id', orgId);
         return res.status(409).json({ error: 'Uploaded file size does not match the upload request. Please retry.' });
       }
+
+      // Inspect the actual object header, not the browser-supplied MIME label.
+      // Only a small range is read so 500 MB uploads are not buffered in Vercel.
+      const fileHeader = await getR2ObjectRange(session.storage_path, 4096);
+      const detectedMime = detectMagicMimeType(fileHeader);
+      if (detectedMime !== String(session.mime_type || '').toLowerCase()) {
+        await deleteR2Object(session.storage_path).catch(() => {});
+        await db.from('content_media_upload_sessions').update({ status: 'failed' }).eq('id', uploadId).eq('organization_id', orgId);
+        return res.status(415).json({ error: 'Uploaded video signature does not match the selected file format. Please upload a valid MP4, MOV or WebM file.' });
+      }
+
+      try {
+        await scanStoredObject(session.storage_path, detectedMime);
+      } catch (scanError) {
+        await deleteR2Object(session.storage_path).catch(() => {});
+        await db.from('content_media_upload_sessions').update({ status: 'failed' }).eq('id', uploadId).eq('organization_id', orgId);
+        throw scanError;
+      }
+
       const actor = req.user as UserProfile;
       const assetId = crypto.randomUUID();
       const assetPath = session.storage_path;
