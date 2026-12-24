@@ -344,13 +344,13 @@ export const PlatformAdminModule: React.FC = () => {
           <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 space-y-3 mb-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-[14px] font-bold text-[#15221b] m-0">Cloudflare R2 storage health</h3>
-                <p className="text-[11px] text-[#718078] mt-1 mb-0">Secure server-side checks for upload, read, list and delete permissions.</p>
+                <h3 className="text-[14px] font-bold text-[#15221b] m-0">Object storage health</h3>
+                <p className="text-[11px] text-[#718078] mt-1 mb-0">Secure server-side checks for upload, read, list and delete permissions on the active storage provider.</p>
               </div>
               <button type="button" onClick={() => void runR2Diagnostics()} disabled={r2DiagnosticLoading}
                 className="px-3.5 py-2 rounded-lg bg-[#16834b] hover:bg-[#116d3e] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
                 <RefreshCw className={`w-3.5 h-3.5 ${r2DiagnosticLoading ? 'animate-spin' : ''}`} />
-                {r2DiagnosticLoading ? 'Checking R2…' : 'Run R2 health check'}
+                {r2DiagnosticLoading ? 'Checking storage…' : 'Run storage health check'}
               </button>
             </div>
             {r2DiagnosticError && <div role="alert" className="rounded-lg border border-[#f5c2c2] bg-[#fff7f7] p-3 text-xs text-[#9d3434]">{r2DiagnosticError}</div>}
