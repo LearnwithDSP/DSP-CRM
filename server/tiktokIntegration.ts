@@ -377,22 +377,14 @@ export function registerTikTokIntegrationRoutes(
           if (!creatorOpenId) {
             return res.status(502).json({ error: 'TikTok did not return a creator ID. Refresh creator settings before publishing.' });
           }
-          const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-          const { data: recentDirectPosts, error: capCheckError } = await serviceDb
-            .from('tiktok_publish_jobs')
-            .select('creator_open_id')
-            .not('creator_open_id', 'is', null)
-            .eq('publish_mode', 'direct')
-            .gte('created_at', cutoff);
+          const { data: slotReserved, error: capCheckError } = await serviceDb.rpc(
+            'reserve_tiktok_content_posting_creator',
+            { p_creator_open_id: creatorOpenId }
+          );
           if (capCheckError) {
             return res.status(503).json({ error: 'DSP SMART could not verify TikTok’s unaudited app posting limit. Please try again later.' });
           }
-          const activeCreators = new Set(
-            (recentDirectPosts || [])
-              .map((item: any) => safeText(item.creator_open_id, 200))
-              .filter(Boolean)
-          );
-          if (!activeCreators.has(creatorOpenId) && activeCreators.size >= 5) {
+          if (slotReserved !== true) {
             return res.status(429).json({ error: 'This TikTok app has reached its unaudited limit of five different posting accounts in a rolling 24-hour period. Try again after the limit resets.' });
           }
         }
