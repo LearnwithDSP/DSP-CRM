@@ -1000,86 +1000,115 @@ async function publishPostToMetaSocial(params: {
     };
   }
 
-  // Attempt signed storage URL from private bucket for Meta Graph API ingestion
+  const isVideo = loadedMedia.asset.mimeType.startsWith('video/');
   let signedPublicUrl: string | null = null;
+  let temporaryImagePath: string | null = null;
   try {
-    if (loadedMedia.asset.storageBucket === R2_STORAGE_BUCKET) {
-      signedPublicUrl = await signR2DownloadUrl(loadedMedia.asset.storagePath, 600);
-    } else {
-      const storageApi = (db as any).storage;
-      if (storageApi && typeof storageApi.from === 'function') {
-        const { data: signedData } = await storageApi
-          .from(loadedMedia.asset.storageBucket || PADDY_ASSET_BUCKET)
-          .createSignedUrl(loadedMedia.asset.storagePath, 600);
-        if (signedData?.signedUrl && /^https?:\/\//i.test(signedData.signedUrl)) signedPublicUrl = signedData.signedUrl;
+    if (isVideo) {
+      // Reels can use the original video object URL.
+      if (loadedMedia.asset.storageBucket === R2_STORAGE_BUCKET) {
+        signedPublicUrl = await signR2DownloadUrl(loadedMedia.asset.storagePath, 3600);
+      } else {
+        const storageApi = (db as any).storage;
+        if (storageApi && typeof storageApi.from === 'function') {
+          const { data: signedData } = await storageApi
+            .from(loadedMedia.asset.storageBucket || PADDY_ASSET_BUCKET)
+            .createSignedUrl(loadedMedia.asset.storagePath, 3600);
+          if (signedData?.signedUrl && /^https:\/\//i.test(signedData.signedUrl)) signedPublicUrl = signedData.signedUrl;
+        }
       }
+    } else {
+      // Static image assets are normalized to WebP in the library, but the
+      // Instagram Content Publishing API only accepts JPEG image media.
+      const temporaryImage = await createTemporaryInstagramImageSource(post.organization_id, loadedMedia.buffer);
+      signedPublicUrl = temporaryImage.signedUrl;
+      temporaryImagePath = temporaryImage.storagePath;
     }
-  } catch {
-    signedPublicUrl = null;
+  } catch (error: any) {
+    console.error('[content-studio] Instagram media URL preparation failed.', {
+      postId: post.id,
+      organizationId: post.organization_id,
+      storageBucket: loadedMedia.asset.storageBucket || null,
+      isVideo,
+      errorName: error?.name || 'Error',
+      errorMessage: String(error?.message || 'Unable to prepare temporary media URL.').slice(0, 240),
+    });
   }
 
   if (!signedPublicUrl) {
+    if (temporaryImagePath) await deleteR2Object(temporaryImagePath).catch(() => {});
     return {
       outcome: 'manual_required',
-      detail:
-        'Instagram Graph API requires a short-lived HTTPS media URL for ingestion. Download the attached creative and publish manually via Instagram.',
+      detail: isVideo
+        ? 'Instagram could not obtain a temporary HTTPS URL for the video. Download it and publish manually via Instagram.'
+        : 'Instagram could not prepare a temporary public JPEG URL for the image. No media was published.',
     };
   }
 
-  const isVideo = loadedMedia.asset.mimeType.startsWith('video/');
-  const containerPayload: Record<string, any> = {
-    caption: captionBody,
-    access_token: igTokenInfo.pageToken,
-  };
-  if (isVideo) {
-    containerPayload.media_type = 'REELS';
-    containerPayload.video_url = signedPublicUrl;
-  } else {
-    containerPayload.image_url = signedPublicUrl;
-  }
-
-  const containerRes = await fetchImpl(
-    `https://graph.facebook.com/${version}/${selectedIg.instagramBusinessAccountId}/media`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(containerPayload),
-      signal: AbortSignal.timeout(30_000),
+  try {
+    const containerPayload: Record<string, any> = {
+      caption: captionBody,
+      access_token: igTokenInfo.pageToken,
+    };
+    if (isVideo) {
+      containerPayload.media_type = 'REELS';
+      containerPayload.video_url = signedPublicUrl;
+    } else {
+      containerPayload.image_url = signedPublicUrl;
     }
-  );
-  const containerJson: any = await containerRes.json().catch(() => null);
-  if (!containerRes.ok || !containerJson?.id) {
-    return {
-      outcome: 'failed',
-      detail: containerJson?.error?.message || `Instagram media container creation failed (${containerRes.status}).`,
-    };
-  }
 
-  const publishRes = await fetchImpl(
-    `https://graph.facebook.com/${version}/${selectedIg.instagramBusinessAccountId}/media_publish`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        creation_id: containerJson.id,
-        access_token: igTokenInfo.pageToken,
-      }),
-      signal: AbortSignal.timeout(30_000),
+    const containerRes = await fetchImpl(
+      `https://graph.facebook.com/${version}/${selectedIg.instagramBusinessAccountId}/media`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(containerPayload),
+        signal: AbortSignal.timeout(30_000),
+      }
+    );
+    const containerJson: any = await containerRes.json().catch(() => null);
+    if (!containerRes.ok || !containerJson?.id) {
+      return {
+        outcome: 'failed',
+        detail: containerJson?.error?.message || `Instagram media container creation failed (${containerRes.status}).`,
+      };
     }
-  );
-  const publishJson: any = await publishRes.json().catch(() => null);
-  if (!publishRes.ok || !publishJson?.id) {
-    return {
-      outcome: 'failed',
-      detail: publishJson?.error?.message || `Instagram media publish failed (${publishRes.status}).`,
-    };
-  }
 
-  return {
-    outcome: 'published',
-    externalPostId: String(publishJson.id),
-    detail: `Published to ${selectedIg.label}.`,
-  };
+    const publishRes = await fetchImpl(
+      `https://graph.facebook.com/${version}/${selectedIg.instagramBusinessAccountId}/media_publish`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          creation_id: containerJson.id,
+          access_token: igTokenInfo.pageToken,
+        }),
+        signal: AbortSignal.timeout(30_000),
+      }
+    );
+    const publishJson: any = await publishRes.json().catch(() => null);
+    if (!publishRes.ok || !publishJson?.id) {
+      return {
+        outcome: 'failed',
+        detail: publishJson?.error?.message || `Instagram media publish failed (${publishRes.status}).`,
+      };
+    }
+
+    return {
+      outcome: 'published',
+      externalPostId: String(publishJson.id),
+      detail: `Published to ${selectedIg.label}.`,
+    };
+  } finally {
+    if (temporaryImagePath) {
+      await deleteR2Object(temporaryImagePath).catch((error: any) => {
+        console.warn('[content-studio] Temporary Instagram image cleanup failed.', {
+          postId: post.id,
+          errorName: error?.name || 'Error',
+        });
+      });
+    }
+  }
 }
 
 export async function processDueContentPosts(params: {
