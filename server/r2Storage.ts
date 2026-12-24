@@ -854,7 +854,7 @@ export function classifyR2Error(
       status: 502,
       code: 'R2_SIGNATURE_MISMATCH',
       retryable: false,
-      message: `Media storage rejected the signed upload request (${providerCode}). Ask a platform administrator to run R2 diagnostics. Your post draft is safe.`,
+      message: `Media storage rejected the signed upload request (${providerCode}). Ask a platform administrator to run the object storage health check. Your post draft is safe.`,
     });
   }
 
