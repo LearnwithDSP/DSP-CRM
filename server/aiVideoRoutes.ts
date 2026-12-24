@@ -1,10 +1,9 @@
 import crypto from 'node:crypto';
 import type { Express, NextFunction, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { resolveTrustedActiveWorkspaceOrgId, UUID_REGEX } from './paddyBrandRepo.ts';
+import { resolveTrustedActiveWorkspaceOrgId, UUID_REGEX, detectMagicMimeType, ALLOWED_VIDEO_MIME_TYPES } from './paddyBrandRepo.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { isR2Configured, putR2Object, R2_STORAGE_BUCKET } from './r2Storage.ts';
-import { detectMagicMimeType, ALLOWED_VIDEO_MIME_TYPES } from './paddyBrandRepo.ts';
 import { scanUploadedBuffer } from './malwareScanner.ts';
 
 type Auth = (req: any, res: Response, next: NextFunction) => any;
