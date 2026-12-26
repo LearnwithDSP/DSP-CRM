@@ -50,6 +50,18 @@ function providerFrom(value: unknown): ProviderKey | null {
 function oauthError(res: Response, message: string, status = 400) {
   return res.status(status).send(`<!doctype html><html><body><h2>Connection not completed</h2><p>${message.replace(/[<>&"]/g, '')}</p><p>You can close this window and return to DSP CRM.</p></body></html>`);
 }
+
+export function normalizeTikTokTokenResponse(response: unknown): Record<string, unknown> {
+  if (!response || typeof response !== 'object' || Array.isArray(response)) return {};
+  const payload = response as Record<string, unknown>;
+  const nested = payload.data;
+  // TikTok's documented OAuth response is flat. Accept a data envelope too for
+  // compatibility with gateways or older test fixtures.
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    return nested as Record<string, unknown>;
+  }
+  return payload;
+}
 export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAuth, assertOrgAccess, fetchImpl = fetch }: Options): void {
   app.get('/api/integrations/:provider/oauth/start', requireAuth, async (req: any, res: Response) => {
     try {
@@ -179,11 +191,21 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
           body: new URLSearchParams({ client_key: config.clientId, client_secret: config.clientSecret, code, grant_type: 'authorization_code', redirect_uri: redirectUri }),
           signal: AbortSignal.timeout(15000),
         });
-        const token = await tokenRes.json() as any;
-        if (!tokenRes.ok || !token.data?.access_token) return oauthError(res, 'TikTok did not grant social publishing access.');
-        accessToken = token.data.access_token; refreshToken = token.data.refresh_token || '';
-        expiresAt = token.data.expires_in ? new Date(Date.now() + Number(token.data.expires_in) * 1000).toISOString() : null;
-        scopes = String(token.data.scope || '').split(',').map((scope: string) => scope.trim()).filter(Boolean);
+        const tokenResponse = await tokenRes.json() as unknown;
+        const token = normalizeTikTokTokenResponse(tokenResponse);
+        if (!tokenRes.ok || !text(token.access_token, 4000)) {
+          console.error('[TikTok Social OAuth] user token exchange failed:', {
+            status: tokenRes.status,
+            error: text(token.error, 100) || undefined,
+            errorDescription: text(token.error_description, 240) || undefined,
+            logId: text(token.log_id, 100) || undefined,
+          });
+          return oauthError(res, 'TikTok did not grant social publishing access.');
+        }
+        accessToken = text(token.access_token, 4000);
+        refreshToken = text(token.refresh_token, 4000);
+        expiresAt = token.expires_in ? new Date(Date.now() + Number(token.expires_in) * 1000).toISOString() : null;
+        scopes = String(token.scope || '').split(',').map((scope: string) => scope.trim()).filter(Boolean);
         const hasProfileScope = scopes.includes('user.info.basic');
         const hasPostingScope = scopes.includes('video.publish') || scopes.includes('video.upload');
         if (!hasProfileScope || !hasPostingScope) {
