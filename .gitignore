@@ -1,12 +1,49 @@
+# Generated build and dependency output
 node_modules/
 build/
 dist/
 coverage/
-.DS_Store
 *.log
-.vercel
+.DS_Store
+Thumbs.db
+
+# Environment files: only the placeholder template is allowed in Git.
 .env
-.env.local
-.env.*.local
-.env*
+.env.*
+*.env
+*.env.*
 !.env.example
+
+# Hidden machine-specific files are ignored by default.
+# Re-allow only repository metadata and the GitHub automation directory.
+.*
+!.gitignore
+!.vercelignore
+!.env.example
+!.github/
+!.github/**
+
+# Private credentials, certificates, and key material
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.cer
+*.crt
+id_rsa*
+id_ed25519*
+credentials*.json
+service-account*.json
+secrets/
+private/
+
+# Local tool state and credentials
+.vercel/
+.supabase/
+.vscode/
+.idea/
+.ssh/
+.aws/
+.gcloud/
