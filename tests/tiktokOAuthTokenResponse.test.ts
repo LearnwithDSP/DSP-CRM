@@ -32,8 +32,9 @@ test('safely rejects non-object token responses', () => {
 });
 
 test('OAuth success page notifies its same-origin opener and closes the popup', () => {
-  const html = oauthSuccessPage('tiktok_social');
+  const html = oauthSuccessPage('tiktok_social', 'unit-test-nonce');
   assert.match(html, /dsp-smart-oauth-result/);
+  assert.match(html, /<script nonce="unit-test-nonce">/);
   assert.match(html, /postMessage\(result, window\.location\.origin\)/);
   assert.match(html, /window\.close\(\)/);
   assert.match(html, /attempts < 4/);
