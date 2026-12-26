@@ -63,13 +63,13 @@ export function normalizeTikTokTokenResponse(response: unknown): Record<string, 
   return payload;
 }
 
-export function oauthSuccessPage(provider: ProviderKey): string {
+export function oauthSuccessPage(provider: ProviderKey, nonce: string): string {
   const message = JSON.stringify({ type: 'dsp-smart-oauth-result', provider, status: 'connected' });
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
     <h2>Account connected</h2>
     <p id="status" role="status">Returning to DSP SMART…</p>
     <p><a id="return-link" href="/" style="display:none">Return to DSP SMART</a></p>
-    <script>
+    <script nonce="${nonce}">
       (() => {
         const result = ${message};
         const status = document.getElementById('status');
@@ -312,7 +312,16 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         error_detail: null,
       }, { onConflict: 'organization_id,provider_key' });
       if (connectionError) return oauthError(res, 'The provider was authorized but the CRM connection record could not be saved.', 503);
-      return res.type('html').send(oauthSuccessPage(provider));
+      // Keep the app-wide strict CSP. Authorize only this one-time callback script
+      // with a cryptographically random nonce so the browser can run the popup handoff.
+      const scriptNonce = crypto.randomBytes(24).toString('base64');
+      const existingCspHeader = res.getHeader('Content-Security-Policy');
+      const existingCsp = typeof existingCspHeader === 'string' ? existingCspHeader : "default-src 'self'; object-src 'none'; base-uri 'self'";
+      const nonceCsp = /(^|;\\s*)script-src\\b/.test(existingCsp)
+        ? existingCsp.replace(/(^|;\\s*)script-src([^;]*)/, `$1script-src$2 'nonce-${scriptNonce}'`)
+        : `${existingCsp}; script-src 'self' 'nonce-${scriptNonce}'`;
+      res.setHeader('Content-Security-Policy', nonceCsp);
+      return res.type('html').send(oauthSuccessPage(provider, scriptNonce));
     } catch {
       return oauthError(res, 'The provider authorization could not be completed safely.', 500);
     }
