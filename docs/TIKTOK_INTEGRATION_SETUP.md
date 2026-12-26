@@ -8,14 +8,16 @@ In the TikTok for Developers portal:
 
 1. Create or select a developer app.
 2. Add Login Kit and the Content Posting API product.
-3. Configure the redirect URL to exactly match:
-   `{APP_URL}/api/integrations/tiktok_social/oauth/callback`
+3. Configure the Login Kit redirect URL to exactly match:
+   `https://www.dsp-smart.com.ng/api/integrations/tiktok_social/oauth/callback`
+   DSP SMART uses this verified custom production origin through `TIKTOK_REDIRECT_BASE_URL`; it does not change the existing Gmail or Meta OAuth origins.
 4. Request the scopes `user.info.basic`, `video.publish`, and `video.upload`.
 5. Add the production app origin to the app's allowed domains and complete the TikTok review flow.
 
 Set these variables in the canonical Vercel project `dsp-crm` (Production; add Preview too only when testing):
 - `TIKTOK_CLIENT_KEY`
 - `TIKTOK_CLIENT_SECRET`
+- `TIKTOK_REDIRECT_BASE_URL=https://www.dsp-smart.com.ng`
 
 Do not set `TIKTOK_CONTENT_POSTING_AUDITED=true` until TikTok has approved the app's Content Posting API audit.
 
@@ -36,7 +38,7 @@ In the TikTok for Business developer portal:
 
 1. Create or select a TikTok for Business developer app with Marketing API access.
 2. Configure the advertiser redirect URL to exactly match:
-   `{APP_URL}/api/integrations/tiktok_ads/oauth/callback`
+   `https://www.dsp-smart.com.ng/api/integrations/tiktok_ads/oauth/callback`
 3. Request the permissions needed for advertiser access, Smart+ campaign read/status management, and reporting.
 4. Generate the app's **Advertiser authorization URL** after the redirect URL and permissions have been saved.
 
@@ -44,6 +46,7 @@ Set these variables in the canonical Vercel project `dsp-crm`:
 - `TIKTOK_ADS_APP_ID`
 - `TIKTOK_ADS_APP_SECRET`
 - `TIKTOK_ADS_AUTH_URL` — the complete, pre-generated Advertiser authorization URL from TikTok for Business. Keep it server-side.
+- `TIKTOK_ADS_REDIRECT_BASE_URL=https://www.dsp-smart.com.ng`
 
 The advertiser opens the authorization URL and approves access. TikTok redirects to the registered callback with a one-time `auth_code`; DSP SMART exchanges it server-side for a long-term advertiser token and stores it in Vault.
 
@@ -59,8 +62,9 @@ Creating a new campaign, ad group, and ad is not included in this first integrat
 
 ## 3. Production checklist
 
-- Apply migration `20261224000001_tiktok_content_posting_jobs.sql` to the **Supabase project actually connected to DSP SMART**. Do not apply it to an unrelated DSP Academy or other project.
-- Confirm the production `APP_URL` matches the callback origins registered in both TikTok portals.
+- Confirm migration `20261224200445_tiktok_content_posting_jobs.sql` is applied to the Supabase project actually connected to DSP SMART (project ref `uulppgpftsccuvwbtftq`).
+- Add the TikTok callback base URL overrides above in Vercel Production, and register the exact callback URLs in their respective TikTok portals.
+- Verify `dsp-smart.com.ng` in TikTok URL properties; the production app is served at `https://www.dsp-smart.com.ng`.
 - Add the TikTok secrets only in Vercel Environment Variables. Never commit them or paste them into a chat.
 - Connect TikTok Social and TikTok Ads separately in the workspace.
 - Test draft delivery first with an authorized TikTok test creator.
