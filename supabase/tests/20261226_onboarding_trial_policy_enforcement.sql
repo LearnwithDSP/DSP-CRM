@@ -47,7 +47,7 @@ BEGIN
   IF v_trial_starts IS NULL OR v_trial_ends IS NULL OR NOT v_eligible_verified THEN
     RAISE EXCEPTION 'Expected a verified trial subscription for the first test user.';
   END IF;
-  IF pg_catalog.abs(pg_catalog.extract(EPOCH FROM (v_trial_ends - v_trial_starts)) - 604800) > 1 THEN
+  IF pg_catalog.abs(EXTRACT(EPOCH FROM (v_trial_ends - v_trial_starts)) - 604800) > 1 THEN
     RAISE EXCEPTION 'Caller-supplied trial duration was not constrained to the configured 7 days.';
   END IF;
 
@@ -73,7 +73,7 @@ BEGIN
       'Technology', 'Nigeria', 'Africa/Lagos', 'NGN', 'growth', 3650, '{}'::jsonb
     );
   EXCEPTION WHEN OTHERS THEN
-    v_rejected := pg_catalog.position('email domain has reached' IN SQLERRM) > 0;
+    v_rejected := pg_catalog.strpos(SQLERRM, 'email domain has reached') > 0;
   END;
   IF NOT v_rejected THEN
     RAISE EXCEPTION 'Expected the third trial on one email domain to be rejected.';
@@ -91,7 +91,7 @@ BEGIN
       'Technology', 'Nigeria', 'Africa/Lagos', 'NGN', 'growth', 3650, '{}'::jsonb
     );
   EXCEPTION WHEN OTHERS THEN
-    v_rejected := pg_catalog.position('Verify your email address' IN SQLERRM) > 0;
+    v_rejected := pg_catalog.strpos(SQLERRM, 'Verify your email address') > 0;
   END;
   IF NOT v_rejected THEN
     RAISE EXCEPTION 'Expected an unverified email address to be rejected for a free trial.';
@@ -109,7 +109,7 @@ BEGIN
       'Technology', 'Nigeria', 'Africa/Lagos', 'NGN', 'pro', 3650, '{}'::jsonb
     );
   EXCEPTION WHEN OTHERS THEN
-    v_rejected := pg_catalog.position('not eligible for a free trial' IN SQLERRM) > 0;
+    v_rejected := pg_catalog.strpos(SQLERRM, 'not eligible for a free trial') > 0;
   END;
   IF NOT v_rejected THEN
     RAISE EXCEPTION 'Expected a non-eligible plan to be rejected for a free trial.';
