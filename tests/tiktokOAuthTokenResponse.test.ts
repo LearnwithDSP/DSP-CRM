@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { normalizeTikTokTokenResponse } from '../server/externalOAuth.ts';
+
+test('reads TikTok documented flat OAuth token responses', () => {
+  const response = {
+    access_token: 'access-token',
+    refresh_token: 'refresh-token',
+    expires_in: 7200,
+    scope: 'user.info.basic,video.publish,video.upload',
+    open_id: 'creator-open-id',
+    token_type: 'Bearer',
+  };
+
+  assert.deepEqual(normalizeTikTokTokenResponse(response), response);
+});
+
+test('continues to accept a nested token data envelope', () => {
+  const data = {
+    access_token: 'access-token',
+    refresh_token: 'refresh-token',
+    expires_in: 7200,
+    scope: 'user.info.basic,video.upload',
+  };
+
+  assert.deepEqual(normalizeTikTokTokenResponse({ data }), data);
+});
+
+test('safely rejects non-object token responses', () => {
+  assert.deepEqual(normalizeTikTokTokenResponse(null), {});
+  assert.deepEqual(normalizeTikTokTokenResponse('invalid'), {});
+});
