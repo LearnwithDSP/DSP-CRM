@@ -65,17 +65,47 @@ export function normalizeTikTokTokenResponse(response: unknown): Record<string, 
 
 export function oauthSuccessPage(provider: ProviderKey): string {
   const message = JSON.stringify({ type: 'dsp-smart-oauth-result', provider, status: 'connected' });
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h2>Account connected</h2><p id="status">Returning to DSP SMART…</p><script>
-    (() => {
-      const result = ${message};
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(result, window.location.origin);
-        window.close();
-      } else {
-        document.getElementById('status').textContent = 'You can close this window and return to DSP SMART.';
-      }
-    })();
-  </script></body></html>`;
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+    <h2>Account connected</h2>
+    <p id="status" role="status">Returning to DSP SMART…</p>
+    <p><a id="return-link" href="/" style="display:none">Return to DSP SMART</a></p>
+    <script>
+      (() => {
+        const result = ${message};
+        const status = document.getElementById('status');
+        const returnLink = document.getElementById('return-link');
+        const opener = window.opener;
+
+        if (!opener || opener.closed) {
+          status.textContent = 'Your TikTok account is connected. Return to the DSP SMART tab; you can close this window.';
+          returnLink.style.display = 'inline';
+          return;
+        }
+
+        try {
+          // Only a connection result is sent; OAuth tokens never leave the server.
+          opener.postMessage(result, window.location.origin);
+          try { opener.focus(); } catch { /* Focus can be blocked by the browser. */ }
+
+          let attempts = 0;
+          const closePopup = () => {
+            attempts += 1;
+            try { window.close(); } catch { /* Some browsers block scripted closing. */ }
+            if (!window.closed && attempts < 4) {
+              window.setTimeout(closePopup, 300);
+            } else if (!window.closed) {
+              status.textContent = 'Your account is connected. Return to the DSP SMART tab; your browser blocked automatic closing.';
+              returnLink.style.display = 'inline';
+            }
+          };
+          window.setTimeout(closePopup, 100);
+        } catch {
+          status.textContent = 'Your account is connected. Return to the DSP SMART tab; you can close this window.';
+          returnLink.style.display = 'inline';
+        }
+      })();
+    </script>
+  </body></html>`;
 }
 export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAuth, assertOrgAccess, fetchImpl = fetch }: Options): void {
   app.get('/api/integrations/:provider/oauth/start', requireAuth, async (req: any, res: Response) => {
