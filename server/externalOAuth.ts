@@ -62,6 +62,21 @@ export function normalizeTikTokTokenResponse(response: unknown): Record<string, 
   }
   return payload;
 }
+
+export function oauthSuccessPage(provider: ProviderKey): string {
+  const message = JSON.stringify({ type: 'dsp-smart-oauth-result', provider, status: 'connected' });
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h2>Account connected</h2><p id="status">Returning to DSP SMART…</p><script>
+    (() => {
+      const result = ${message};
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(result, window.location.origin);
+        window.close();
+      } else {
+        document.getElementById('status').textContent = 'You can close this window and return to DSP SMART.';
+      }
+    })();
+  </script></body></html>`;
+}
 export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAuth, assertOrgAccess, fetchImpl = fetch }: Options): void {
   app.get('/api/integrations/:provider/oauth/start', requireAuth, async (req: any, res: Response) => {
     try {
@@ -267,7 +282,7 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         error_detail: null,
       }, { onConflict: 'organization_id,provider_key' });
       if (connectionError) return oauthError(res, 'The provider was authorized but the CRM connection record could not be saved.', 503);
-      return res.send('<!doctype html><html><body><h2>Account connected</h2><p>You can close this window and return to DSP CRM.</p></body></html>');
+      return res.type('html').send(oauthSuccessPage(provider));
     } catch {
       return oauthError(res, 'The provider authorization could not be completed safely.', 500);
     }
