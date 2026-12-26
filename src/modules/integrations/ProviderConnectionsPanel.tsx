@@ -94,6 +94,14 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | 'tiktok' | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const tiktokPopupRef = useRef<Window | null>(null);
+  const tiktokPopupPollRef = useRef<number | null>(null);
+
+  const stopTikTokPopupPolling = () => {
+    if (tiktokPopupPollRef.current !== null) {
+      window.clearInterval(tiktokPopupPollRef.current);
+      tiktokPopupPollRef.current = null;
+    }
+  };
 
   const load = async () => {
     if (!organizationId || organizationId === 'all') return;
@@ -151,6 +159,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
       const result = event.data;
       if (result?.type !== 'dsp-smart-oauth-result' || result.provider !== 'tiktok_social') return;
 
+      stopTikTokPopupPolling();
       tiktokPopupRef.current = null;
       setConnectingProvider(null);
       if (result.status === 'connected') {
@@ -164,7 +173,10 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
     };
 
     window.addEventListener('message', handleOAuthMessage);
-    return () => window.removeEventListener('message', handleOAuthMessage);
+    return () => {
+      window.removeEventListener('message', handleOAuthMessage);
+      stopTikTokPopupPolling();
+    };
   }, [organizationId, canViewConnections, canManageEmailProfile, area, showToast]);
 
   const connectionFor = (key: string) =>
@@ -224,6 +236,16 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
       popup = window.open('about:blank', 'dsp-smart-tiktok-oauth', 'popup,width=560,height=760');
       if (!popup) throw new Error('Please allow pop-ups for DSP SMART, then try connecting TikTok again.');
       tiktokPopupRef.current = popup;
+      stopTikTokPopupPolling();
+      tiktokPopupPollRef.current = window.setInterval(() => {
+        const currentPopup = tiktokPopupRef.current;
+        if (!currentPopup || !currentPopup.closed) return;
+        stopTikTokPopupPolling();
+        tiktokPopupRef.current = null;
+        setConnectingProvider(null);
+        showToast('TikTok authorization finished. Refreshing the connected account status.');
+        void load();
+      }, 500);
 
       const start = await apiRequest<{ authorizationUrl: string }>('/api/integrations/tiktok_social/oauth/start', {
         headers: { 'X-Organization-Id': organizationId },
@@ -234,6 +256,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
       popup.location.href = start.authorizationUrl;
       popup.focus();
     } catch (error: any) {
+      stopTikTokPopupPolling();
       if (popup && !popup.closed) popup.close();
       tiktokPopupRef.current = null;
       const msg = error?.message || 'Unable to start TikTok authorization.';
