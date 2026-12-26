@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeTikTokTokenResponse } from '../server/externalOAuth.ts';
+import { normalizeTikTokTokenResponse, oauthSuccessPage } from '../server/externalOAuth.ts';
 
 test('reads TikTok documented flat OAuth token responses', () => {
   const response = {
@@ -29,4 +29,12 @@ test('continues to accept a nested token data envelope', () => {
 test('safely rejects non-object token responses', () => {
   assert.deepEqual(normalizeTikTokTokenResponse(null), {});
   assert.deepEqual(normalizeTikTokTokenResponse('invalid'), {});
+});
+
+test('OAuth success page notifies its same-origin opener and closes the popup', () => {
+  const html = oauthSuccessPage('tiktok_social');
+  assert.match(html, /dsp-smart-oauth-result/);
+  assert.match(html, /postMessage\(result, window\.location\.origin\)/);
+  assert.match(html, /window\.close\(\)/);
+  assert.match(html, /"provider":"tiktok_social"/);
 });
