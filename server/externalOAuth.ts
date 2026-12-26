@@ -317,9 +317,10 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const scriptNonce = crypto.randomBytes(24).toString('base64');
       const existingCspHeader = res.getHeader('Content-Security-Policy');
       const existingCsp = typeof existingCspHeader === 'string' ? existingCspHeader : "default-src 'self'; object-src 'none'; base-uri 'self'";
-      const nonceCsp = /(^|;\\s*)script-src\\b/.test(existingCsp)
-        ? existingCsp.replace(/(^|;\\s*)script-src([^;]*)/, `$1script-src$2 'nonce-${scriptNonce}'`)
-        : `${existingCsp}; script-src 'self' 'nonce-${scriptNonce}'`;
+      const nonceSuffix = " 'nonce-" + scriptNonce + "'";
+      const nonceCsp = /(^|;\s*)script-src\b/.test(existingCsp)
+        ? existingCsp.replace(/(^|;\s*)script-src([^;]*)/, "$1script-src$2" + nonceSuffix)
+        : existingCsp + "; script-src 'self'" + nonceSuffix;
       res.setHeader('Content-Security-Policy', nonceCsp);
       return res.type('html').send(oauthSuccessPage(provider, scriptNonce));
     } catch {
