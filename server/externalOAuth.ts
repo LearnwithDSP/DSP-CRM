@@ -15,8 +15,13 @@ const PROVIDERS: Record<ProviderKey, { category: string; label: string }> = {
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 const text = (value: unknown, max = 500) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 
-function baseUrl(): string {
-  const raw = (process.env.APP_URL || process.env.FRONTEND_URL || '').trim();
+function baseUrl(provider: ProviderKey): string {
+  const providerOverride = provider === 'tiktok_social'
+    ? process.env.TIKTOK_REDIRECT_BASE_URL
+    : provider === 'tiktok_ads'
+      ? process.env.TIKTOK_ADS_REDIRECT_BASE_URL
+      : '';
+  const raw = (providerOverride || process.env.APP_URL || process.env.FRONTEND_URL || '').trim();
   if (!raw) throw new Error('APP_URL must be configured before external OAuth can start.');
   const url = new URL(raw);
   if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') {
@@ -33,8 +38,11 @@ function credentials(provider: ProviderKey) {
   }
   return { clientId: text(process.env.TIKTOK_ADS_APP_ID), clientSecret: text(process.env.TIKTOK_ADS_APP_SECRET) };
 }
+export function externalOAuthRedirectUri(provider: ProviderKey): string {
+  return baseUrl(provider) + '/api/integrations/' + provider + '/oauth/callback';
+}
 function callbackUri(provider: ProviderKey): string {
-  return baseUrl() + '/api/integrations/' + provider + '/oauth/callback';
+  return externalOAuthRedirectUri(provider);
 }
 function providerFrom(value: unknown): ProviderKey | null {
   return value === 'google_gmail' || value === 'tiktok_social' || value === 'tiktok_ads' ? value : null;
