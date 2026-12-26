@@ -36,5 +36,8 @@ test('OAuth success page notifies its same-origin opener and closes the popup', 
   assert.match(html, /dsp-smart-oauth-result/);
   assert.match(html, /postMessage\(result, window\.location\.origin\)/);
   assert.match(html, /window\.close\(\)/);
+  assert.match(html, /attempts < 4/);
+  assert.match(html, /browser blocked automatic closing/);
+  assert.match(html, /Return to DSP SMART/);
   assert.match(html, /"provider":"tiktok_social"/);
 });
