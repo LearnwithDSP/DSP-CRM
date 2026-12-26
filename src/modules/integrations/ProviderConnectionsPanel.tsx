@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -93,6 +93,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const [savingResend, setSavingResend] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | 'tiktok' | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const tiktokPopupRef = useRef<Window | null>(null);
 
   const load = async () => {
     if (!organizationId || organizationId === 'all') return;
@@ -143,6 +144,29 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
     void load();
   }, [organizationId, canViewConnections, canManageEmailProfile]);
 
+  useEffect(() => {
+    const handleOAuthMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source !== tiktokPopupRef.current) return;
+      const result = event.data;
+      if (result?.type !== 'dsp-smart-oauth-result' || result.provider !== 'tiktok_social') return;
+
+      tiktokPopupRef.current = null;
+      setConnectingProvider(null);
+      if (result.status === 'connected') {
+        showToast('TikTok account connected successfully.');
+        void load();
+      } else {
+        const message = typeof result.message === 'string' ? result.message : 'TikTok connection was not completed.';
+        setOauthError(message);
+        showToast(message);
+      }
+    };
+
+    window.addEventListener('message', handleOAuthMessage);
+    return () => window.removeEventListener('message', handleOAuthMessage);
+  }, [organizationId, canViewConnections, canManageEmailProfile, area, showToast]);
+
   const connectionFor = (key: string) =>
     connections.find((item) => item.provider_key === key);
 
@@ -186,22 +210,32 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const startTikTok = async () => {
     if (connectingProvider) return;
     if (!configuration.tiktokSocial) {
-      const msg = 'TikTok is not ready: configure TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in Vercel Production, then register the callback URL shown on this card in your TikTok developer app.';
+      const msg = 'TikTok is not ready: configure TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in the server environment, then register the callback URL shown on this card in your TikTok developer app.';
       setOauthError(msg);
       showToast(msg);
       return;
     }
+
     setConnectingProvider('tiktok');
     setOauthError(null);
+    let popup: Window | null = null;
     try {
+      // Open synchronously from the button click so the browser does not block the OAuth popup.
+      popup = window.open('about:blank', 'dsp-smart-tiktok-oauth', 'popup,width=560,height=760');
+      if (!popup) throw new Error('Please allow pop-ups for DSP SMART, then try connecting TikTok again.');
+      tiktokPopupRef.current = popup;
+
       const start = await apiRequest<{ authorizationUrl: string }>('/api/integrations/tiktok_social/oauth/start', {
         headers: { 'X-Organization-Id': organizationId },
       });
       if (!start.authorizationUrl || !start.authorizationUrl.startsWith('https://www.tiktok.com/v2/auth/authorize/')) {
         throw new Error('TikTok returned an invalid authorization destination.');
       }
-      window.location.assign(start.authorizationUrl);
+      popup.location.href = start.authorizationUrl;
+      popup.focus();
     } catch (error: any) {
+      if (popup && !popup.closed) popup.close();
+      tiktokPopupRef.current = null;
       const msg = error?.message || 'Unable to start TikTok authorization.';
       setOauthError(msg);
       showToast(msg);
