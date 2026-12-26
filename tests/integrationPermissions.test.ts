@@ -510,7 +510,7 @@ const CONN_META_A = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
       }
 
       const billingTables = new Set([
-        'organization_subscriptions', 'subscription_plans', 'platform_settings',
+        'organization_subscriptions', 'additional_workspace_subscriptions', 'subscription_plans', 'platform_settings',
         'organization_usage_counters', 'contacts', 'workflows', 'marketing_campaigns',
         'ad_campaigns', 'programmatic_campaigns', 'business_goals', 'brand_creative_assets',
         'subscription_events', 'invoices',
