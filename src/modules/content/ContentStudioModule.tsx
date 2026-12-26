@@ -30,6 +30,7 @@ import { apiRequest, apiRequestWithUploadProgress } from '../../services/apiClie
 import { ModalShell, PageHeader, StatCard, StatusLabel } from '../../components/ui/DataPrimitives';
 import { ProviderConnectionsPanel } from '../integrations/ProviderConnectionsPanel';
 import { ContentMediaPreview } from './ContentMediaPreview';
+import { TikTokPublishPanel } from './TikTokPublishPanel';
 import { AiOptionalUsageNotice } from '../../components/ai/AiOptionalUsageNotice';
 import { formatContentStudioError, type FormattedContentError } from './contentErrorHelper';
 import type {
@@ -3034,6 +3035,22 @@ export const ContentStudioModule: React.FC = () => {
               </>
             )}
           </div>
+
+          {editingPostId && editPlatform === 'tiktok' && (
+            <TikTokPublishPanel
+              organizationId={effectiveOrgId}
+              postId={editingPostId}
+              mediaAssetId={editMediaAssetId}
+              mediaMimeType={editMediaMimeType}
+              mediaFileName={editMediaFileName}
+              status={editStatus}
+              canWrite={canWrite}
+              onPublished={(message) => {
+                showToast(message);
+                void loadContext();
+              }}
+            />
+          )}
 
           {/* INDIVIDUAL SCHEDULING SECTION */}
           {editingPostId && editStatus !== 'published' && (

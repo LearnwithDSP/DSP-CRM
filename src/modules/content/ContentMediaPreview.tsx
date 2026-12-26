@@ -10,6 +10,7 @@ interface ContentMediaPreviewProps {
   alt: string;
   className?: string;
   showDownload?: boolean;
+  onVideoMetadataLoaded?: (durationSeconds: number) => void;
 }
 
 export const ContentMediaPreview: React.FC<ContentMediaPreviewProps> = ({
@@ -20,6 +21,7 @@ export const ContentMediaPreview: React.FC<ContentMediaPreviewProps> = ({
   alt,
   className = 'w-full max-h-64 rounded-lg border border-[#e6ece8] bg-[#f7faf8] object-contain',
   showDownload = false,
+  onVideoMetadataLoaded,
 }) => {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [resolvedMime, setResolvedMime] = useState<string>(mimeType || '');
@@ -100,6 +102,10 @@ export const ContentMediaPreview: React.FC<ContentMediaPreviewProps> = ({
           playsInline
           preload="metadata"
           aria-label={alt}
+          onLoadedMetadata={(event) => {
+            const duration = event.currentTarget.duration;
+            if (Number.isFinite(duration) && duration > 0) onVideoMetadataLoaded?.(duration);
+          }}
           className={className}
         />
       ) : (

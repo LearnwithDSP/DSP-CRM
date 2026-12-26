@@ -1121,6 +1121,8 @@ export interface BrandCreativeAsset {
   width: number | null;
   height: number | null;
   aspectRatio: string | null;
+  /** Logical storage marker (for example "r2-primary" or a legacy Supabase bucket). */
+  storageBucket?: string | null;
   storagePath: string;
   fileUrl: string;
   generationPrompt: string | null;

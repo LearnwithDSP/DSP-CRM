@@ -23,6 +23,17 @@ export const IntegrationsModule: React.FC = () => {
   const [savingAccount, setSavingAccount] = useState(false);
   const [metaAccounts, setMetaAccounts] = useState<{ accountId: string; name: string; currency: string | null; timezone: string | null; selected: boolean }[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [connectingTikTokAds, setConnectingTikTokAds] = useState(false);
+  const [loadingTikTokAdvertisers, setLoadingTikTokAdvertisers] = useState(false);
+  const [savingTikTokAdvertiser, setSavingTikTokAdvertiser] = useState(false);
+  const [tiktokAdvertisers, setTikTokAdvertisers] = useState<{ advertiserId: string; selected: boolean }[]>([]);
+  const [selectedTikTokAdvertiserId, setSelectedTikTokAdvertiserId] = useState('');
+  const [loadingTikTokCampaigns, setLoadingTikTokCampaigns] = useState(false);
+  const [tiktokCampaigns, setTikTokCampaigns] = useState<any[]>([]);
+  const [loadingTikTokReport, setLoadingTikTokReport] = useState(false);
+  const [tiktokReport, setTikTokReport] = useState<any[]>([]);
+  const [tiktokStartDate, setTikTokStartDate] = useState(() => new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10));
+  const [tiktokEndDate, setTikTokEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const canManageIntegrations = hasPermission('integrations.write');
 
   const connectMeta = async () => {
@@ -56,6 +67,118 @@ export const IntegrationsModule: React.FC = () => {
     } catch (error: any) {
       showToast(error?.message || 'Unable to start Gmail connection.');
       setConnectingGmail(false);
+    }
+  };
+
+  const connectTikTokAds = async () => {
+    if (activeOrgId === 'all' || !canManageIntegrations || connectingTikTokAds) return;
+    setConnectingTikTokAds(true);
+    try {
+      const result = await apiRequest<{ authorizationUrl: string }>(
+        `/api/integrations/tiktok_ads/oauth/start?organizationId=${encodeURIComponent(activeOrgId)}`,
+        { headers: { 'X-Organization-Id': activeOrgId } }
+      );
+      const authorization = new URL(result.authorizationUrl);
+      if (authorization.protocol !== 'https:' || !authorization.hostname.endsWith('tiktok.com')) {
+        throw new Error('TikTok returned an invalid advertiser authorization URL.');
+      }
+      window.location.assign(authorization.toString());
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to start TikTok Ads authorization.');
+      setConnectingTikTokAds(false);
+    }
+  };
+
+  const loadTikTokAdvertisers = async () => {
+    if (activeOrgId === 'all' || !canManageIntegrations || loadingTikTokAdvertisers) return;
+    setLoadingTikTokAdvertisers(true);
+    try {
+      const result = await apiRequest<{
+        advertisers: { advertiserId: string; selected: boolean }[];
+        selectedAdvertiserId: string | null;
+      }>('/api/integrations/tiktok_ads/advertisers', { headers: { 'X-Organization-Id': activeOrgId } });
+      setTikTokAdvertisers(result.advertisers || []);
+      setSelectedTikTokAdvertiserId(result.selectedAdvertiserId || result.advertisers?.find((item) => item.selected)?.advertiserId || result.advertisers?.[0]?.advertiserId || '');
+      if (!result.advertisers?.length) showToast('No TikTok advertiser accounts are authorized for this workspace.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to load TikTok advertiser accounts.');
+    } finally {
+      setLoadingTikTokAdvertisers(false);
+    }
+  };
+
+  const saveTikTokAdvertiser = async () => {
+    if (!selectedTikTokAdvertiserId || activeOrgId === 'all' || !canManageIntegrations || savingTikTokAdvertiser) return;
+    setSavingTikTokAdvertiser(true);
+    try {
+      await apiRequest('/api/integrations/tiktok_ads/advertisers/select', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({ advertiserId: selectedTikTokAdvertiserId }),
+      });
+      showToast('TikTok advertiser account selected for this workspace.');
+      await refreshWorkspace();
+      await loadTikTokAdvertisers();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to select this TikTok advertiser.');
+    } finally {
+      setSavingTikTokAdvertiser(false);
+    }
+  };
+
+  const loadTikTokCampaigns = async () => {
+    if (activeOrgId === 'all' || !selectedTikTokAdvertiserId || loadingTikTokCampaigns) return;
+    setLoadingTikTokCampaigns(true);
+    try {
+      const result = await apiRequest<{ campaigns: any[] }>(
+        `/api/integrations/tiktok_ads/campaigns?advertiserId=${encodeURIComponent(selectedTikTokAdvertiserId)}`,
+        { headers: { 'X-Organization-Id': activeOrgId } }
+      );
+      setTikTokCampaigns(result.campaigns || []);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to retrieve TikTok campaigns.');
+    } finally {
+      setLoadingTikTokCampaigns(false);
+    }
+  };
+
+  const updateTikTokCampaign = async (campaignId: string, operationStatus: 'ENABLE' | 'DISABLE') => {
+    if (activeOrgId === 'all' || !selectedTikTokAdvertiserId) return;
+    try {
+      await apiRequest('/api/integrations/tiktok_ads/campaigns/status', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': activeOrgId },
+        body: JSON.stringify({
+          advertiserId: selectedTikTokAdvertiserId,
+          campaignIds: [campaignId],
+          operationStatus,
+        }),
+      });
+      showToast(operationStatus === 'DISABLE' ? 'TikTok campaign paused.' : 'TikTok campaign resumed.');
+      await loadTikTokCampaigns();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to update TikTok campaign status.');
+    }
+  };
+
+  const loadTikTokReport = async () => {
+    if (activeOrgId === 'all' || !selectedTikTokAdvertiserId || loadingTikTokReport) return;
+    setLoadingTikTokReport(true);
+    try {
+      const query = new URLSearchParams({
+        advertiserId: selectedTikTokAdvertiserId,
+        startDate: tiktokStartDate,
+        endDate: tiktokEndDate,
+      });
+      const result = await apiRequest<{ rows: any[] }>(
+        `/api/integrations/tiktok_ads/report?${query.toString()}`,
+        { headers: { 'X-Organization-Id': activeOrgId } }
+      );
+      setTikTokReport(result.rows || []);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to retrieve TikTok Ads reporting.');
+    } finally {
+      setLoadingTikTokReport(false);
     }
   };
 
@@ -119,6 +242,8 @@ export const IntegrationsModule: React.FC = () => {
   const metaAdsCanDisconnect = Boolean(
     metaAdsIntegration && ['connected', 'needs_setup', 'expired'].includes(metaAdsIntegration.status)
   );
+  const tiktokAdsIntegration = integrations.find((item) => item.providerKey === 'tiktok_ads');
+  const tiktokAdsConnected = tiktokAdsIntegration?.status === 'connected';
   const scopeName =
     activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Active Workspace';
 
@@ -249,6 +374,127 @@ export const IntegrationsModule: React.FC = () => {
               : 'Connect Meta Ads'}
           </button>
         </div>
+      </div>
+
+      <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-4">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h3 className="m-0 text-sm font-bold text-[#15221b]">TikTok Ads account</h3>
+              <StatusLabel
+                label={tiktokAdsIntegration?.status ? tiktokAdsIntegration.status.replace('_', ' ') : 'Not connected'}
+                tone={tiktokAdsConnected ? 'success' : tiktokAdsIntegration?.status === 'expired' ? 'danger' : 'warning'}
+              />
+            </div>
+            <p className="mb-0 mt-1 text-xs text-[#718078]">
+              {tiktokAdsIntegration?.accountLabel || 'Authorize a TikTok for Business advertiser account for campaign access and performance reporting.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={connectTikTokAds}
+            disabled={activeOrgId === 'all' || !canManageIntegrations || connectingTikTokAds || tiktokAdsConnected}
+            className="shrink-0 rounded-lg bg-black px-4 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {connectingTikTokAds ? 'Opening TikTok…' : tiktokAdsConnected ? 'Advertiser connected' : 'Connect TikTok Ads'}
+          </button>
+        </div>
+        {tiktokAdsConnected && (
+          <div className="mt-4 space-y-3 border-t border-[#edf2ee] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="m-0 text-xs font-bold text-[#15221b]">Authorized advertiser accounts</h4>
+                <p className="mb-0 mt-1 text-[11px] text-[#718078]">Select the advertiser this workspace can report on and manage.</p>
+              </div>
+              <button type="button" onClick={loadTikTokAdvertisers} disabled={!canManageIntegrations || loadingTikTokAdvertisers}
+                className="rounded-lg border border-[#dce5df] px-3 py-2 text-[11px] font-semibold text-[#304b39] disabled:opacity-50">
+                {loadingTikTokAdvertisers ? 'Loading…' : 'Load advertiser accounts'}
+              </button>
+            </div>
+            {tiktokAdvertisers.length > 0 && (
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <select value={selectedTikTokAdvertiserId} onChange={(event) => setSelectedTikTokAdvertiserId(event.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border border-[#dce5df] bg-white px-3 py-2.5 text-xs text-[#15221b]">
+                  {tiktokAdvertisers.map((account) => <option key={account.advertiserId} value={account.advertiserId}>{account.advertiserId}</option>)}
+                </select>
+                <button type="button" onClick={saveTikTokAdvertiser} disabled={!selectedTikTokAdvertiserId || savingTikTokAdvertiser || !canManageIntegrations}
+                  className="rounded-lg bg-[#16834b] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">
+                  {savingTikTokAdvertiser ? 'Saving…' : 'Use this advertiser'}
+                </button>
+              </div>
+            )}
+            {selectedTikTokAdvertiserId && (
+              <div className="space-y-3 rounded-lg border border-[#e8ece9] bg-[#f9fbf9] p-3">
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="text-[10px] font-semibold text-[#52635a]">
+                    Start date
+                    <input type="date" value={tiktokStartDate} onChange={(event) => setTikTokStartDate(event.target.value)}
+                      className="mt-1 block rounded-lg border border-[#dfe7e1] bg-white px-2 py-2 text-xs" />
+                  </label>
+                  <label className="text-[10px] font-semibold text-[#52635a]">
+                    End date
+                    <input type="date" value={tiktokEndDate} onChange={(event) => setTikTokEndDate(event.target.value)}
+                      className="mt-1 block rounded-lg border border-[#dfe7e1] bg-white px-2 py-2 text-xs" />
+                  </label>
+                  <button type="button" onClick={loadTikTokReport} disabled={loadingTikTokReport || !tiktokStartDate || !tiktokEndDate}
+                    className="rounded-lg bg-black px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">
+                    {loadingTikTokReport ? 'Loading report…' : 'Load performance report'}
+                  </button>
+                  <button type="button" onClick={loadTikTokCampaigns} disabled={loadingTikTokCampaigns}
+                    className="rounded-lg border border-[#dce5df] px-3 py-2.5 text-xs font-semibold text-[#304b39] disabled:opacity-50">
+                    {loadingTikTokCampaigns ? 'Loading campaigns…' : 'Load campaigns'}
+                  </button>
+                </div>
+                {tiktokReport.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[600px] border-collapse text-left text-[11px]">
+                      <thead><tr className="border-b border-[#e0e8e2] text-[#66766c]"><th className="py-2 pr-3">Campaign</th><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Spend</th><th className="py-2 pr-3">Impressions</th><th className="py-2 pr-3">Clicks</th><th className="py-2 pr-3">Conversions</th></tr></thead>
+                      <tbody>
+                        {tiktokReport.map((row, index) => {
+                          const dims = row.dimensions || {};
+                          const metrics = row.metrics || row;
+                          return <tr key={`${dims.campaign_id || row.campaign_id || index}-${dims.stat_time_day || index}`} className="border-b border-[#edf2ee] text-[#34473a]">
+                            <td className="py-2 pr-3 font-semibold">{metrics.campaign_name || row.campaign_name || dims.campaign_id || row.campaign_id || 'Campaign'}</td>
+                            <td className="py-2 pr-3">{dims.stat_time_day || row.stat_time_day || '—'}</td>
+                            <td className="py-2 pr-3">{metrics.spend || row.spend || '0'}</td>
+                            <td className="py-2 pr-3">{metrics.impressions || row.impressions || '0'}</td>
+                            <td className="py-2 pr-3">{metrics.clicks || row.clicks || '0'}</td>
+                            <td className="py-2 pr-3">{metrics.conversion || row.conversion || '0'}</td>
+                          </tr>;
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {tiktokCampaigns.length > 0 && (
+                  <div className="space-y-2">
+                    <h5 className="m-0 text-xs font-bold text-[#15221b]">TikTok campaigns</h5>
+                    {tiktokCampaigns.slice(0, 10).map((campaign, index) => {
+                      const campaignId = String(campaign.campaign_id || '');
+                      const operationStatus = String(campaign.operation_status || '').toUpperCase();
+                      const isEnabled = operationStatus === 'ENABLE';
+                      const canToggle = Boolean(campaignId) && ['ENABLE', 'DISABLE'].includes(operationStatus);
+                      return (
+                        <div key={campaignId || index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e6ece8] bg-white px-3 py-2 text-[11px]">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-[#293b2f]">{campaign.campaign_name || campaignId}</div>
+                            <div className="mt-0.5 text-[10px] text-[#718078]">{campaign.operation_status || campaign.secondary_status || 'Status unavailable'}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void updateTikTokCampaign(campaignId, isEnabled ? 'DISABLE' : 'ENABLE')}
+                            disabled={!canManageIntegrations || !canToggle}
+                            className="shrink-0 rounded-lg border border-[#dce5df] px-3 py-1.5 text-[10px] font-semibold text-[#304b39] disabled:opacity-40"
+                          >{isEnabled ? 'Pause' : operationStatus === 'DISABLE' ? 'Resume' : 'Unavailable'}</button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {integrations.some((item) => item.providerKey === 'meta_ads' && ['connected', 'needs_setup'].includes(item.status)) && (
