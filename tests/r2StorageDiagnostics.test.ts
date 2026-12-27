@@ -5,6 +5,7 @@ import test from 'node:test';
 import { createApiApp } from '../server.ts';
 import {
   classifyR2Error,
+  isMissingCorsConfiguration,
   DSP_BROWSER_UPLOAD_ORIGINS,
   supportsBrowserCorsConfiguration,
   createR2Client,
@@ -14,6 +15,14 @@ import {
   type R2SafeErrorSnapshot,
 } from '../server/r2Storage.ts';
 import { GetObjectCommand, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
+
+test('missing bucket CORS is recognized across Backblaze and AWS SDK error-name casing', () => {
+  assert.equal(isMissingCorsConfiguration({ name: 'NoSuchCorsConfiguration' }), true);
+  assert.equal(isMissingCorsConfiguration({ Code: 'NoSuchCORSConfiguration' }), true);
+  assert.equal(isMissingCorsConfiguration({ code: 'NoSuchCorsConfiguration' }), true);
+  assert.equal(isMissingCorsConfiguration({ name: 'AccessDenied' }), false);
+  assert.equal(isMissingCorsConfiguration(null), false);
+});
 
 test('browser multipart CORS configuration supports both Backblaze B2 and Cloudflare R2', () => {
   assert.equal(supportsBrowserCorsConfiguration('backblaze-b2'), true);
