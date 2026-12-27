@@ -561,6 +561,79 @@ export function registerProviderConnectionRoutes(
     };
   }
 
+  app.delete('/api/provider-connections/meta-social', requireAuth, async (req: any, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { orgId, error: orgError } = resolveActiveProviderOrg(req);
+    if (!orgId) return res.status(400).json({ error: orgError || 'Select one active workspace.' });
+    if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+    if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
+
+    // Revoke the Meta user grant where possible. Local credentials are removed even
+    // when Meta reports an expired token, so publishing cannot continue from DSP SMART.
+    let accessToken = '';
+    try {
+      accessToken = await providerSecret(serviceDb, orgId, 'meta_social');
+    } catch {
+      // A missing or expired token must not prevent local disconnection.
+    }
+
+    let providerRevoked = false;
+    if (accessToken) {
+      const graphVersion = safeText(process.env.META_GRAPH_API_VERSION, 20) || 'v24.0';
+      const revoke = await safeGraphJson<{ success?: boolean }>(
+        `https://graph.facebook.com/${graphVersion}/me/permissions`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      providerRevoked = revoke.ok && (revoke.payload === true || revoke.payload?.success === true);
+    }
+
+    const { error: deleteError } = await serviceDb.rpc('delete_provider_secret', {
+      p_organization_id: orgId,
+      p_provider_key: 'meta_social',
+    });
+    if (deleteError) {
+      console.error('[Meta Social disconnect] secure token deletion failed');
+      return res.status(503).json({ error: 'Meta could not be disconnected safely. The stored credential was not changed.' });
+    }
+
+    const { error: connectionError } = await serviceDb.from('integration_connections').upsert({
+      organization_id: orgId,
+      provider_key: 'meta_social',
+      category: 'social',
+      status: 'disconnected',
+      account_label: null,
+      account_count: 0,
+      external_account_id: null,
+      granted_scopes: [],
+      token_expires_at: null,
+      last_synced_at: new Date().toISOString(),
+      error_detail: null,
+    }, { onConflict: 'organization_id,provider_key' });
+    if (connectionError) {
+      console.error('[Meta Social disconnect] connection status update failed');
+      return res.status(503).json({ error: 'The Meta token was removed, but the connection status could not be updated. Refresh the page.' });
+    }
+
+    const actor = req.user as UserProfile | undefined;
+    await recordAuditLog(serviceDb, {
+      organizationId: orgId,
+      actorUserId: actor?.id || 'system',
+      actorName: actor?.fullName || 'Workspace User',
+      action: 'META_SOCIAL_DISCONNECTED',
+      entityType: 'integration_connections',
+      entityId: 'meta_social',
+      details: 'Disconnected the Meta Facebook and Instagram publishing connection.',
+    });
+
+    return res.json({
+      disconnected: true,
+      providerRevoked,
+      message: providerRevoked
+        ? 'Meta disconnected and provider permissions revoked.'
+        : 'Meta disconnected in DSP SMART. Provider-side revocation could not be confirmed.',
+    });
+  });
+
   app.get('/api/provider-connections', requireAuth, async (req: any, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const { orgId, error: orgError } = resolveActiveProviderOrg(req);
