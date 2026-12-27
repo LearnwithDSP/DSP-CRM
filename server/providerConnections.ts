@@ -580,11 +580,14 @@ export function registerProviderConnectionRoutes(
     let providerRevoked = false;
     if (accessToken) {
       const graphVersion = safeText(process.env.META_GRAPH_API_VERSION, 20) || 'v24.0';
-      const revoke = await safeGraphJson<{ success?: boolean }>(
+      const revoke = await safeGraphJson<boolean | { success?: boolean }>(
         `https://graph.facebook.com/${graphVersion}/me/permissions`,
         { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } }
       );
-      providerRevoked = revoke.ok && (revoke.payload === true || revoke.payload?.success === true);
+      providerRevoked = revoke.ok && (
+        revoke.payload === true ||
+        (typeof revoke.payload === 'object' && revoke.payload?.success === true)
+      );
     }
 
     const { error: deleteError } = await serviceDb.rpc('delete_provider_secret', {
