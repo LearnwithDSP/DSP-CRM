@@ -34,6 +34,8 @@ Use these values (add any additional trusted production domain only when require
   "CORSRules": [
     {
       "AllowedOrigins": [
+        "https://app.dsp-smart.com.ng",
+        "https://sandbox-app.dsp-smart.com.ng",
         "https://dsp-crm-theta.vercel.app",
         "http://localhost:5173"
       ],
@@ -46,7 +48,7 @@ Use these values (add any additional trusted production domain only when require
 }
 ```
 
-Apply this using the AWS CLI S3 API command `aws s3api put-bucket-cors --bucket <bucket-name> --endpoint-url <B2_ENDPOINT> --cors-configuration file://cors.json`. Use a restricted B2 application key in your local AWS CLI profile; do not place its secret in the command, source code or chat. Verify the rule with `aws s3api get-bucket-cors` against the same endpoint. Backblaze's native B2 CORS settings and S3-compatible CORS settings are managed through different APIs, so use the S3-compatible API for the presigned S3 uploads.
+DSP SMART's canonical browser origins are `https://app.dsp-smart.com.ng` (Production) and `https://sandbox-app.dsp-smart.com.ng` (Sandbox). Both must be listed because large videos are uploaded directly from the browser to B2. The former `dsp-crm-theta.vercel.app` alias is retained during migration. The Platform Admin → Object storage health → Browser upload access → **Configure & verify** action manages the application-owned rule and preserves unrelated bucket rules.\n\nApply this using the AWS CLI S3 API command `aws s3api put-bucket-cors --bucket <bucket-name> --endpoint-url <B2_ENDPOINT> --cors-configuration file://cors.json`. Use a restricted B2 application key in your local AWS CLI profile; do not place its secret in the command, source code or chat. Verify the rule with `aws s3api get-bucket-cors` against the same endpoint. Backblaze's native B2 CORS settings and S3-compatible CORS settings are managed through different APIs, so use the S3-compatible API for the presigned S3 uploads.
 
 Backblaze B2 buckets are versioned. A normal S3 DeleteObject can hide the current version while older versions remain stored. Configure a lifecycle rule to permanently remove older file versions after a recovery window (30 days is a reasonable starting point), and review that rule against your retention requirements before enabling it.
 
