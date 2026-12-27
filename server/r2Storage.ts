@@ -756,11 +756,26 @@ export interface BrowserCorsStatus {
   verified: boolean;
   ruleCount: number;
   allowedOrigins: string[];
+  /** All browser origins that must be allowed for the current app and its Sandbox. */
+  requiredOrigins: string[];
+  /** Backwards-compatible first required origin for existing admin clients. */
   requiredOrigin: string;
 }
 
 const DSP_BROWSER_CORS_RULE_ID = 'DSP-SMART-BROWSER-UPLOADS';
-const DSP_BROWSER_UPLOAD_ORIGIN = 'https://dsp-crm-theta.vercel.app';
+
+/**
+ * Exact trusted browser origins for direct-to-B2 multipart uploads.
+ * Keep these in sync with the canonical app and Sandbox domains. Never use
+ * a wildcard origin: signed upload URLs are short-lived but still grant write access.
+ */
+export const DSP_BROWSER_UPLOAD_ORIGINS = [
+  'https://app.dsp-smart.com.ng',
+  'https://sandbox-app.dsp-smart.com.ng',
+  // Retained for the former Vercel app alias during the migration window.
+  'https://dsp-crm-theta.vercel.app',
+  'http://localhost:5173',
+] as const;
 
 function isMissingCorsConfiguration(error: any): boolean {
   return String(error?.name || error?.Code || error?.code || '') === 'NoSuchCORSConfiguration';
@@ -783,9 +798,10 @@ export async function getStorageBrowserCorsStatus(): Promise<BrowserCorsStatus> 
   const allowedMethods = Array.isArray(rule?.AllowedMethods) ? rule.AllowedMethods : [];
   const allowedHeaders = Array.isArray(rule?.AllowedHeaders) ? rule.AllowedHeaders : [];
   const exposedHeaders = Array.isArray(rule?.ExposeHeaders) ? rule.ExposeHeaders : [];
+  const requiredOrigins = [...DSP_BROWSER_UPLOAD_ORIGINS];
   const verified = Boolean(
     rule &&
-    allowedOrigins.includes(DSP_BROWSER_UPLOAD_ORIGIN) &&
+    requiredOrigins.every((origin) => allowedOrigins.includes(origin)) &&
     ['GET', 'HEAD', 'PUT'].every((method) => allowedMethods.includes(method)) &&
     allowedHeaders.includes('*') &&
     exposedHeaders.some((header: string) => header.toLowerCase() === 'etag')
@@ -795,7 +811,8 @@ export async function getStorageBrowserCorsStatus(): Promise<BrowserCorsStatus> 
     verified,
     ruleCount: rules.length,
     allowedOrigins,
-    requiredOrigin: DSP_BROWSER_UPLOAD_ORIGIN,
+    requiredOrigins,
+    requiredOrigin: DSP_BROWSER_UPLOAD_ORIGINS[0],
   };
 }
 
@@ -816,7 +833,7 @@ export async function configureStorageBrowserCors(): Promise<BrowserCorsStatus> 
   const preserved = existingRules.filter((item) => item.ID !== DSP_BROWSER_CORS_RULE_ID);
   const desiredRule = {
     ID: DSP_BROWSER_CORS_RULE_ID,
-    AllowedOrigins: [DSP_BROWSER_UPLOAD_ORIGIN],
+    AllowedOrigins: [...DSP_BROWSER_UPLOAD_ORIGINS],
     AllowedMethods: ['GET', 'HEAD', 'PUT'],
     AllowedHeaders: ['*'],
     ExposeHeaders: ['ETag'],
