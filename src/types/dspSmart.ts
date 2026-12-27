@@ -236,6 +236,8 @@ export interface ContentPost {
   mediaFileName?: string | null;
   targetAccountId?: string | null;
   targetAccountLabel?: string | null;
+  /** Connected destinations selected in the central Content Studio composer. */
+  targetAccounts?: SocialChannelTarget[];
   externalPostId?: string | null;
   publishedAt?: string | null;
   cancelledAt?: string | null;
@@ -281,13 +283,17 @@ export interface ContentBrainstormResult {
 }
 
 export interface SocialChannelTarget {
+  /** Stable provider account identifier, scoped to the current workspace. */
   id: string;
-  platform: 'facebook' | 'instagram';
+  platform: 'facebook' | 'instagram' | 'tiktok';
   label: string;
   username?: string | null;
-  pageId: string;
+  pageId?: string;
   instagramBusinessAccountId?: string | null;
   canPublishDirectly: boolean;
+  canUploadDraft?: boolean;
+  /** Formats that the current DSP SMART adapter can actually publish to this channel. */
+  supportedFormats: Array<ContentPost['format']>;
 }
 
 export interface AdCampaign {
