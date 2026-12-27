@@ -369,7 +369,13 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
           }),
           signal: AbortSignal.timeout(15000),
         });
-        providerRevoked = revokeRes.ok;
+        let revokePayload: Record<string, unknown> = {};
+        try {
+          revokePayload = await revokeRes.json() as Record<string, unknown>;
+        } catch {
+          // TikTok documents an empty JSON response on successful revocation.
+        }
+        providerRevoked = revokeRes.ok && !text(revokePayload.error, 120);
       } catch {
         providerRevoked = false;
       }
