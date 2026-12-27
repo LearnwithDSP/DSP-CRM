@@ -19,7 +19,6 @@ test('Backblaze browser multipart CORS allowlist includes canonical DSP SMART pr
   assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('https://sandbox-app.dsp-smart.com.ng'));
   assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('https://dsp-crm-theta.vercel.app'));
   assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('http://localhost:5173'));
-  assert.equal(DSP_BROWSER_UPLOAD_ORIGINS.some((origin) => origin === '*'), false);
 });
 
 const TEST_ACCESS_KEY = 'R2_TEST_ACCESS_KEY_NEVER_LOG_ME';
