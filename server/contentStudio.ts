@@ -594,6 +594,7 @@ async function fetchConnectedSocialPublishingChannels(
         platform: 'tiktok',
         label: `TikTok · ${String(tiktokConnection.account_label || 'Connected account')}`,
         username: null,
+        pageId: '',
         canPublishDirectly,
         canUploadDraft,
         supportedFormats: ['video', 'short'],
