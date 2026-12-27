@@ -15,9 +15,10 @@ async function listFiles(directory) {
 }
 
 function isSensitiveEnvironmentName(name) {
-  if (/^VITE_/i.test(name)) return false;
-  if (/(^|_)(ANON|PUBLISHABLE|PUBLIC|CLIENT_ID|URL)(_|$)/i.test(name)) return false;
-  return /(SECRET|TOKEN|API_KEY|SERVICE_ROLE|ACCESS_KEY|PRIVATE_KEY|PASSWORD|ENCRYPTION_KEY|WEBHOOK_KEY)/i.test(name);
+  // Never exempt all VITE_ variables: an accidentally prefixed server secret
+  // would be injected into the browser bundle by Vite.
+  // Public Supabase URL/anon/publishable keys do not match this sensitive-name policy.
+  return /(SECRET|TOKEN|API[_-]?KEY|SERVICE[_-]?ROLE|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|PASSWORD|ENCRYPTION[_-]?KEY|WEBHOOK[_-]?KEY|CLIENT[_-]?SECRET|APP[_-]?SECRET|SIGNING[_-]?SECRET|CONNECTION[_-]?STRING|DATABASE[_-]?URL|POSTGRES[_-]?URL|REDIS[_-]?URL|CREDENTIAL)/i.test(name);
 }
 
 const environmentSecrets = Object.entries(process.env)
@@ -30,6 +31,9 @@ const credentialPatterns = [
   { name: 'Resend API credential pattern', regex: /\bre_[A-Za-z0-9_]{20,}\b/g },
   { name: 'AWS access key identifier pattern', regex: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'Supabase secret key pattern', regex: /\bsb_secret_[A-Za-z0-9_-]{20,}\b/g },
+  { name: 'GitHub token pattern', regex: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,})\b/g },
+  { name: 'Stripe or Paystack secret key pattern', regex: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g },
+  { name: 'Slack token pattern', regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
   { name: 'Private key block pattern', regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
 ];
 

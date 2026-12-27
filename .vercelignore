@@ -1,0 +1,22 @@
+# Keep all hidden files and local environment configuration out of deployments.
+.*
+# Also exclude environment files with non-hidden names.
+*.env
+*.env.*
+# Private keys, certificates and credential artifacts.
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.cer
+*.crt
+credentials*.json
+service-account*.json
+secrets/
+private/
+# Repository-only files are not part of the deployed application.
+.github/
+docs/
+tests/
