@@ -1853,13 +1853,22 @@ STRICT RULES:
       }
 
       const title = String(body.title || '').trim();
-      const platform = body.platform as ContentPost['platform'];
+      let platform = body.platform as ContentPost['platform'];
       const format = (body.format || 'static') as ContentPost['format'];
       if (!title || !ALLOWED_CONTENT_PLATFORMS.has(platform)) {
         return res.status(400).json({ error: 'Valid title and platform are required.' });
       }
       if (!ALLOWED_CONTENT_FORMATS.has(format)) {
         return res.status(400).json({ error: 'Unsupported content format.' });
+      }
+
+      let selectedTargets: SocialChannelTarget[] = [];
+      if (body.targetAccounts !== undefined) {
+        const liveChannels = await fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl);
+        const selection = resolveConnectedSocialTargets(body.targetAccounts, liveChannels.channels, format);
+        if (selection.error) return res.status(400).json({ error: selection.error });
+        selectedTargets = selection.targets;
+        platform = selectedTargets[0].platform;
       }
 
       const targetDate =
@@ -1955,6 +1964,9 @@ STRICT RULES:
           media_mime_type: mediaMimeType,
           media_kind: mediaKind,
           media_file_name: mediaFileName,
+          target_account_id: selectedTargets[0]?.id || null,
+          target_account_label: selectedTargets[0]?.label || null,
+          target_accounts: selectedTargets,
           status: initialStatus,
           created_by: UUID_REGEX.test(actor.id) ? actor.id : null,
         })
