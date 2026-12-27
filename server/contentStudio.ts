@@ -646,6 +646,35 @@ function resolveConnectedSocialTargets(
     : { targets: [], error: 'Select at least one connected social account before saving this post.' };
 }
 
+function validatePublishingMediaForTargets(params: {
+  channels: SocialChannelTarget[];
+  format: ContentPost['format'];
+  mimeType?: string | null;
+  mediaAssetIds?: string[];
+}): string | null {
+  const { channels, format, mimeType, mediaAssetIds = [] } = params;
+  const type = String(mimeType || '').toLowerCase();
+  const hasImage = type.startsWith('image/');
+  const hasVideo = type.startsWith('video/');
+
+  if (format === 'carousel' && (mediaAssetIds.length < 2 || mediaAssetIds.length > 10)) {
+    return 'A carousel needs 2–10 image slides before it can be submitted for publishing.';
+  }
+  if (format === 'static' && channels.some((channel) => channel.platform === 'facebook' || channel.platform === 'instagram') && !hasImage) {
+    return 'A static image post needs an image creative. Upload or select an image before submitting it.';
+  }
+  if ((format === 'video' || format === 'short') && !hasVideo) {
+    return 'The selected video format needs an MP4, MOV or WebM video creative. Upload a video before submitting it.';
+  }
+  if (channels.some((channel) => channel.platform === 'tiktok') && !hasVideo) {
+    return 'TikTok publishing in DSP SMART currently supports video posts only. Attach a supported video file before submitting.';
+  }
+  if (channels.some((channel) => channel.platform === 'instagram') && format === 'carousel' && !hasImage) {
+    return 'Instagram carousels require image slides. Upload image slides before submitting.';
+  }
+  return null;
+}
+
 async function cleanupOrphanContentMediaAsset(
   db: SupabaseClient,
   orgId: string,
@@ -1932,6 +1961,15 @@ STRICT RULES:
 
       const initialStatus: ContentPostStatus =
         body.status === 'draft' ? 'draft' : 'awaiting_approval';
+      if (initialStatus !== 'draft' && selectedTargets.length) {
+        const mediaError = validatePublishingMediaForTargets({
+          channels: selectedTargets,
+          format,
+          mimeType: mediaMimeType,
+          mediaAssetIds,
+        });
+        if (mediaError) return res.status(400).json({ error: mediaError });
+      }
       const tz = isValidIanaTimeZone(String(body.timezone || ''))
         ? String(body.timezone)
         : 'UTC';
@@ -3047,6 +3085,14 @@ STRICT RULES:
         }
         selectedChannels.push(authorized);
       }
+      const mediaError = validatePublishingMediaForTargets({
+        channels: selectedChannels,
+        format: existing.format as ContentPost['format'],
+        mimeType: existing.media_mime_type,
+        mediaAssetIds: Array.isArray(existing.media_asset_ids) ? existing.media_asset_ids.map(String) : [],
+      });
+      if (mediaError) return res.status(400).json({ error: mediaError });
+
       const now = new Date().toISOString();
       const scheduledRows: any[] = [];
       for (let index = 0; index < uniqueTargets.length; index += 1) {
