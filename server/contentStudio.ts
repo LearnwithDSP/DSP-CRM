@@ -609,6 +609,43 @@ async function fetchConnectedSocialPublishingChannels(
   };
 }
 
+function resolveConnectedSocialTargets(
+  requested: unknown,
+  connectedChannels: SocialChannelTarget[],
+  format: ContentPost['format']
+): { targets: SocialChannelTarget[]; error?: string } {
+  if (!Array.isArray(requested) || requested.length === 0) {
+    return { targets: [], error: 'Select at least one connected social account before saving this post.' };
+  }
+  if (requested.length > 20) {
+    return { targets: [], error: 'A post can target up to 20 connected social accounts.' };
+  }
+
+  const seen = new Set<string>();
+  const targets: SocialChannelTarget[] = [];
+  for (const candidate of requested) {
+    const id = candidate && typeof candidate === 'object' ? String((candidate as any).id || '').trim() : '';
+    const platform = candidate && typeof candidate === 'object' ? String((candidate as any).platform || '') : '';
+    if (!id || !ALLOWED_CONTENT_PLATFORMS.has(platform as ContentPost['platform'])) {
+      return { targets: [], error: 'One of the selected social accounts is invalid. Refresh the connected account list and try again.' };
+    }
+    if (seen.has(id)) continue;
+    const channel = connectedChannels.find((item) => item.id === id && item.platform === platform);
+    if (!channel) {
+      return { targets: [], error: 'One or more selected social accounts are no longer connected to this workspace. Refresh the account list and try again.' };
+    }
+    if (!channel.supportedFormats.includes(format)) {
+      return { targets: [], error: `${channel.label} does not support the ${format} format in DSP SMART. Choose a format supported by every selected account.` };
+    }
+    seen.add(id);
+    targets.push(channel);
+  }
+
+  return targets.length
+    ? { targets }
+    : { targets: [], error: 'Select at least one connected social account before saving this post.' };
+}
+
 async function cleanupOrphanContentMediaAsset(
   db: SupabaseClient,
   orgId: string,
