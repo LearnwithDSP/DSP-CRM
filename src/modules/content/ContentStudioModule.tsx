@@ -679,12 +679,17 @@ export const ContentStudioModule: React.FC = () => {
               ...(editFormat === 'carousel'
                 ? (editMediaAssetIds.length >= 2 ? { mediaAssetIds: editMediaAssetIds } : {})
                 : { mediaAssetId: editMediaAssetId, creativeSource: editCreativeSource }),
-              ...(nextStatusOverride ? { status: nextStatusOverride } : {}),
+              ...(nextStatusOverride
+                ? { status: nextStatusOverride }
+                : editStatus === 'draft'
+                  ? { status: 'awaiting_approval' }
+                  : {}),
             }),
           }
         );
         setEditWarnings(res.platformWarnings || []);
-        showToast('Post changes saved.');
+        setEditStatus(res.post.status);
+        showToast(res.post.status === 'awaiting_approval' ? 'Post queued for approval.' : 'Post changes saved.');
       }
       await Promise.all([loadContext(), refreshWorkspace()]);
       setEditorOpen(false);
