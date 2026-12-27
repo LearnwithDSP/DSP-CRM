@@ -836,6 +836,12 @@ async function publishPostToMetaSocial(params: {
   const platform = String(post.platform) as ContentPost['platform'];
   const version = normalizeEnvValue(process.env.META_GRAPH_API_VERSION) || 'v24.0';
 
+  if (platform === 'tiktok') {
+    return {
+      outcome: 'manual_required',
+      detail: 'TikTok is connected. Open this scheduled item in Content Studio and use the TikTok publishing panel to confirm creator settings, consent and send the video.',
+    };
+  }
   if (platform !== 'facebook' && platform !== 'instagram') {
     return {
       outcome: 'manual_required',
