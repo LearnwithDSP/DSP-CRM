@@ -23,12 +23,13 @@ const PUBLIC_PATHS = [
 ];
 
 export function isAppExperienceHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/\\.$/, '');
+  const host = hostname.trim().toLowerCase();
   return APP_HOSTS.has(host) || host.endsWith('.vercel.app');
 }
 
 function isPublicPath(pathname: string): boolean {
-  const path = pathname.toLowerCase().replace(/\\/$/, '') || '/';
+  const rawPath = pathname.toLowerCase() || '/';
+  const path = rawPath.length > 1 && rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath;
   return PUBLIC_PATHS.some((route) =>
     route === '/'
       ? path === '/'
@@ -42,8 +43,9 @@ export function resolveDomainSurfaceRedirect(
   search = '',
   hash = ''
 ): string | null {
-  const host = hostname.trim().toLowerCase().replace(/\\.$/, '');
-  const path = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  const host = hostname.trim().toLowerCase();
+  const rawPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  const path = rawPath.length > 1 && rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath;
   const query = search.startsWith('?') ? search : search ? `?${search}` : '';
   const fragment = hash.startsWith('#') ? hash : hash ? `#${hash}` : '';
   const recoveryLink =
