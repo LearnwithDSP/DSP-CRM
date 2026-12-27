@@ -288,7 +288,7 @@ export interface SocialChannelTarget {
   platform: 'facebook' | 'instagram' | 'tiktok';
   label: string;
   username?: string | null;
-  pageId?: string;
+  pageId: string;
   instagramBusinessAccountId?: string | null;
   canPublishDirectly: boolean;
   canUploadDraft?: boolean;
