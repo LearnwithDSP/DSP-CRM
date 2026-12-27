@@ -94,6 +94,7 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | 'tiktok' | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const tiktokPopupRef = useRef<Window | null>(null);
+  const [disconnectingProvider, setDisconnectingProvider] = useState<'meta_social' | 'tiktok_social' | null>(null);
   const tiktokPopupPollRef = useRef<number | null>(null);
 
   const stopTikTokPopupPolling = () => {
