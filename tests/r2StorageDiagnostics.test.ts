@@ -5,6 +5,7 @@ import test from 'node:test';
 import { createApiApp } from '../server.ts';
 import {
   classifyR2Error,
+  DSP_BROWSER_UPLOAD_ORIGINS,
   createR2Client,
   resolveR2EndpointInfo,
   resolveR2ForcePathStyle,
@@ -12,6 +13,14 @@ import {
   type R2SafeErrorSnapshot,
 } from '../server/r2Storage.ts';
 import { GetObjectCommand, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
+
+test('Backblaze browser multipart CORS allowlist includes canonical DSP SMART production and sandbox origins', () => {
+  assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('https://app.dsp-smart.com.ng'));
+  assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('https://sandbox-app.dsp-smart.com.ng'));
+  assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('https://dsp-crm-theta.vercel.app'));
+  assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('http://localhost:5173'));
+  assert.equal(DSP_BROWSER_UPLOAD_ORIGINS.some((origin) => origin === '*'), false);
+});
 
 const TEST_ACCESS_KEY = 'R2_TEST_ACCESS_KEY_NEVER_LOG_ME';
 const TEST_SECRET_KEY = 'R2_TEST_SECRET_KEY_NEVER_LOG_ME_12345';
