@@ -725,6 +725,9 @@ function computePublishReadinessNote(params: {
   targetAccountLabel?: string | null;
 }): string {
   const { platform, metaConnected, targetAccountId, targetAccountLabel } = params;
+  if (platform === 'tiktok') {
+    return `TikTok is connected to ${targetAccountLabel || 'the selected creator account'}. When the scheduled item is due, open it in Content Studio to confirm creator settings and submit the video using TikTok's authorized publishing flow.`;
+  }
   if (platform === 'facebook' || platform === 'instagram') {
     if (metaConnected && targetAccountId) {
       return `Scheduled for automated Meta Social publishing to ${targetAccountLabel || targetAccountId}.`;
@@ -734,7 +737,7 @@ function computePublishReadinessNote(params: {
     }
     return `Meta Social is not connected for ${platform}. When due, this post will be marked "Manual action needed" with copy & download ready.`;
   }
-  return `Direct auto-publishing is not yet connected for ${platform}. When scheduled time arrives, this post will be flagged "Manual action needed" (never falsely marked published).`;
+  return `Direct auto-publishing is not configured for ${platform}. When scheduled time arrives, this post will be flagged "Manual action needed" (never falsely marked published).`;
 }
 
 export interface ProcessDueContentResult {
@@ -3028,29 +3031,35 @@ STRICT RULES:
         : [{ platform: nextPlatform, id: body.targetAccountId ? String(body.targetAccountId).trim() : existing.target_account_id || null, label: body.targetAccountLabel ? String(body.targetAccountLabel).trim() : existing.target_account_label || null }];
       if (requestedTargets.length && targets.some((target: any) => !target.id)) return res.status(400).json({ error: 'Each selected social account must have a valid account ID.' });
       const uniqueTargets = Array.from(new Map(targets.map((target: any) => [target.id, target])).values()) as Array<{ platform: ContentPost['platform']; id: string | null; label: string | null }>;
-      const metaChannels = await fetchConnectedMetaSocialChannels(db, orgId, fetchImpl);
-      if (requestedTargets.length) {
-        const authorizedTargets = new Map(metaChannels.channels.map((channel) => [channel.id, channel]));
-        const invalidTarget = uniqueTargets.find((target) => {
-          const authorized = authorizedTargets.get(String(target.id));
-          return !authorized || authorized.platform !== target.platform || authorized.label !== target.label;
-        });
-        if (invalidTarget) {
-          return res.status(403).json({ error: 'One or more selected social accounts are not connected to this workspace. Refresh the channel list and try again.' });
+      const socialChannels = await fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl);
+      if (!requestedTargets.length) {
+        return res.status(400).json({ error: 'Select at least one connected social account before scheduling this post.' });
+      }
+      const authorizedTargets = new Map(socialChannels.channels.map((channel) => [channel.id, channel]));
+      const selectedChannels: SocialChannelTarget[] = [];
+      for (const target of uniqueTargets) {
+        const authorized = authorizedTargets.get(String(target.id));
+        if (!authorized || authorized.platform !== target.platform || authorized.label !== target.label) {
+          return res.status(403).json({ error: 'One or more selected social accounts are no longer connected to this workspace. Refresh the channel list and try again.' });
         }
+        if (!authorized.supportedFormats.includes(existing.format as ContentPost['format'])) {
+          return res.status(400).json({ error: `${authorized.label} does not support the ${existing.format} format. Choose a compatible format before scheduling.` });
+        }
+        selectedChannels.push(authorized);
       }
       const now = new Date().toISOString();
       const scheduledRows: any[] = [];
       for (let index = 0; index < uniqueTargets.length; index += 1) {
         const target = uniqueTargets[index];
-        const targetReadiness = computePublishReadinessNote({ platform: target.platform, metaConnected: metaChannels.connected, targetAccountId: target.id, targetAccountLabel: target.label });
+        const selectedChannel = selectedChannels.find((channel) => channel.id === target.id)!;
+        const targetReadiness = computePublishReadinessNote({ platform: target.platform, metaConnected: socialChannels.metaSocialConnected, targetAccountId: target.id, targetAccountLabel: target.label });
         if (index === 0) {
-          const { data: updatedRow, error: updateError } = await db.from('content_posts').update({ platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, status: 'scheduled', cancelled_at: null, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, updated_at: now }).eq('id', postId).eq('organization_id', orgId).select('*').single();
+          const { data: updatedRow, error: updateError } = await db.from('content_posts').update({ platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, target_accounts: [selectedChannel], status: 'scheduled', cancelled_at: null, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, updated_at: now }).eq('id', postId).eq('organization_id', orgId).select('*').single();
           if (updateError || !updatedRow) return res.status(400).json({ error: updateError?.message || 'Unable to schedule content post.' });
           scheduledRows.push(updatedRow);
         } else {
           const { id: _oldId, created_at: _oldCreatedAt, ...copy } = existing;
-          const { data: duplicate, error: insertError } = await db.from('content_posts').insert({ ...copy, platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, status: 'scheduled', cancelled_at: null, external_post_id: null, published_at: null, publish_attempts: 0, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, created_at: now, updated_at: now }).select('*').single();
+          const { data: duplicate, error: insertError } = await db.from('content_posts').insert({ ...copy, platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, target_accounts: [selectedChannel], status: 'scheduled', cancelled_at: null, external_post_id: null, published_at: null, publish_attempts: 0, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, created_at: now, updated_at: now }).select('*').single();
           if (insertError || !duplicate) return res.status(400).json({ error: insertError?.message || 'Unable to create scheduled copy for selected account.' });
           scheduledRows.push(duplicate);
         }
