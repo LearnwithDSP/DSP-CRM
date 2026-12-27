@@ -107,7 +107,7 @@ const FORMATS: Array<{ value: ContentPost['format']; label: string }> = [
   { value: 'video', label: 'Video' },
   { value: 'short', label: 'Short / Reel' },
   { value: 'story', label: 'Story' },
-  { value: 'article', label: 'Article / Text' },
+  { value: 'article', label: 'Text post' },
 ];
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
@@ -345,6 +345,7 @@ export const ContentStudioModule: React.FC = () => {
   const [schedTime, setSchedTime] = useState<string>('09:00');
   const [schedTz, setSchedTz] = useState<string>('Africa/Lagos');
   const [schedChannelIds, setSchedChannelIds] = useState<string[]>([]);
+  const [channelPickerOpen, setChannelPickerOpen] = useState(false);
   const [savingPost, setSavingPost] = useState(false);
   const [schedulingPost, setSchedulingPost] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -466,6 +467,7 @@ export const ContentStudioModule: React.FC = () => {
     setSchedTime('09:00');
     setSchedTz(displayTimezone);
     setSchedChannelIds([]);
+    setChannelPickerOpen(false);
     clearModalError();
     setEditorOpen(true);
   };
@@ -512,7 +514,20 @@ export const ContentStudioModule: React.FC = () => {
     setSchedDate(localParts.date || post.targetDate || todayIso());
     setSchedTime(localParts.time || post.suggestedTime || '09:00');
     setSchedTz(post.timezone || displayTimezone);
-    setSchedChannelIds(post.targetAccountId ? [post.targetAccountId] : []);
+    const savedTargetIds = post.targetAccounts?.map((target) => target.id).filter(Boolean)
+      || (post.targetAccountId ? [post.targetAccountId] : []);
+    setSchedChannelIds(savedTargetIds);
+    const savedChannels = connectedChannels.channels.filter((channel) => savedTargetIds.includes(channel.id));
+    setEditPlatform(savedChannels[0]?.platform || post.targetAccounts?.[0]?.platform || post.platform);
+    const savedCompatibleFormats = FORMATS.filter((format) =>
+      savedChannels.length > 0 && savedChannels.every((channel) => channel.supportedFormats.includes(format.value))
+    );
+    setEditFormat(
+      savedCompatibleFormats.length && !savedCompatibleFormats.some((format) => format.value === post.format)
+        ? savedCompatibleFormats[0].value
+        : post.format
+    );
+    setChannelPickerOpen(false);
     clearModalError();
     setEditorOpen(true);
   };
@@ -562,11 +577,17 @@ export const ContentStudioModule: React.FC = () => {
       setModalError('Enter a post title before attaching media or generating a visual.');
       return null;
     }
+    if (selectedPublishingChannels.length === 0) {
+      setChannelPickerOpen(true);
+      setModalError('Select at least one connected social account before preparing a post for publishing.');
+      return null;
+    }
     const created = await apiRequest<ContentPost>('/api/content/posts', {
       method: 'POST',
       headers: { 'X-Organization-Id': effectiveOrgId },
       body: JSON.stringify({
-        platform: editPlatform,
+        platform: selectedPublishingChannels[0]?.platform || editPlatform,
+        targetAccounts: selectedTargetPayload,
         format: editFormat,
         title: editTitle.trim(),
         topic: editTopic.trim(),
@@ -578,7 +599,7 @@ export const ContentStudioModule: React.FC = () => {
         targetDate: editTargetDate || null,
         suggestedTime: editSuggestedTime,
         timezone: schedTz,
-        status: 'awaiting_approval',
+        status: 'draft',
       }),
     });
     setEditingPostId(created.id);
@@ -596,6 +617,11 @@ export const ContentStudioModule: React.FC = () => {
       setModalError('Post title is required.');
       return;
     }
+    if (nextStatusOverride !== 'draft' && selectedPublishingChannels.length === 0) {
+      setModalError('Select at least one connected social account before sending this post for approval.');
+      setChannelPickerOpen(true);
+      return;
+    }
     if (editFormat === 'carousel' && editMediaAssetIds.length === 1) {
       setModalError('A carousel needs at least two selected slides. Add another image or remove the remaining slide before saving.');
       return;
@@ -608,7 +634,8 @@ export const ContentStudioModule: React.FC = () => {
           method: 'POST',
           headers: { 'X-Organization-Id': effectiveOrgId },
           body: JSON.stringify({
-            platform: editPlatform,
+            platform: selectedPublishingChannels[0]?.platform || editPlatform,
+            targetAccounts: selectedTargetPayload,
             format: editFormat,
             title: editTitle.trim(),
             topic: editTopic.trim(),
@@ -636,7 +663,8 @@ export const ContentStudioModule: React.FC = () => {
             method: 'PATCH',
             headers: { 'X-Organization-Id': effectiveOrgId },
             body: JSON.stringify({
-              platform: editPlatform,
+              platform: selectedPublishingChannels[0]?.platform || editPlatform,
+              targetAccounts: selectedTargetPayload,
               format: editFormat,
               title: editTitle.trim(),
               topic: editTopic.trim(),
@@ -651,12 +679,17 @@ export const ContentStudioModule: React.FC = () => {
               ...(editFormat === 'carousel'
                 ? (editMediaAssetIds.length >= 2 ? { mediaAssetIds: editMediaAssetIds } : {})
                 : { mediaAssetId: editMediaAssetId, creativeSource: editCreativeSource }),
-              ...(nextStatusOverride ? { status: nextStatusOverride } : {}),
+              ...(nextStatusOverride
+                ? { status: nextStatusOverride }
+                : editStatus === 'draft'
+                  ? { status: 'awaiting_approval' }
+                  : {}),
             }),
           }
         );
         setEditWarnings(res.platformWarnings || []);
-        showToast('Post changes saved.');
+        setEditStatus(res.post.status);
+        showToast(res.post.status === 'awaiting_approval' ? 'Post queued for approval.' : 'Post changes saved.');
       }
       await Promise.all([loadContext(), refreshWorkspace()]);
       setEditorOpen(false);
@@ -1117,6 +1150,11 @@ export const ContentStudioModule: React.FC = () => {
 
   const handleSchedulePost = async () => {
     if (!effectiveOrgId || !editingPostId) return;
+    if (!selectedPublishingChannels.length) {
+      setModalError('Select at least one connected social account before scheduling this post.');
+      setChannelPickerOpen(true);
+      return;
+    }
     setSchedulingPost(true);
     setModalError(null);
     try {
@@ -1128,7 +1166,8 @@ export const ContentStudioModule: React.FC = () => {
           method: 'PATCH',
           headers: { 'X-Organization-Id': effectiveOrgId },
           body: JSON.stringify({
-            platform: editPlatform,
+            platform: selectedPublishingChannels[0]?.platform || editPlatform,
+            targetAccounts: selectedTargetPayload,
             format: editFormat,
             title: editTitle.trim(),
             topic: editTopic.trim(),
@@ -1155,11 +1194,8 @@ export const ContentStudioModule: React.FC = () => {
             scheduledDate: schedDate,
             scheduledTime: schedTime,
             timezone: schedTz,
-            platform: editPlatform,
-            targetAccounts: schedChannelIds.map((id) => {
-              const channel = connectedChannels.channels.find((item) => item.id === id);
-              return channel ? { id: channel.id, platform: channel.platform, label: channel.label } : null;
-            }).filter(Boolean),
+            platform: selectedPublishingChannels[0]?.platform || editPlatform,
+            targetAccounts: selectedTargetPayload,
           }),
         }
       );
@@ -1401,11 +1437,33 @@ export const ContentStudioModule: React.FC = () => {
   const monthCells = getMonthGridDates(cursorObj.getUTCFullYear(), cursorObj.getUTCMonth());
   const weekDates = getWeekDates(cursorDate);
   const matchingChannelsForEdit = connectedChannels.channels;
+  const selectedPublishingChannels = useMemo(
+    () => matchingChannelsForEdit.filter((channel) => schedChannelIds.includes(channel.id)),
+    [matchingChannelsForEdit, schedChannelIds]
+  );
+  const compatibleFormats = useMemo(() => {
+    if (!selectedPublishingChannels.length) return FORMATS;
+    return FORMATS.filter((format) =>
+      selectedPublishingChannels.every((channel) => channel.supportedFormats.includes(format.value))
+    );
+  }, [selectedPublishingChannels]);
   const toggleScheduleChannel = (channelId: string) => {
-    setSchedChannelIds((current) => current.includes(channelId)
-      ? current.filter((id) => id !== channelId)
-      : [...current, channelId]);
+    const channel = matchingChannelsForEdit.find((item) => item.id === channelId);
+    if (!channel) return;
+    const nextIds = schedChannelIds.includes(channelId)
+      ? schedChannelIds.filter((id) => id !== channelId)
+      : [...schedChannelIds, channelId];
+    const nextChannels = matchingChannelsForEdit.filter((item) => nextIds.includes(item.id));
+    setSchedChannelIds(nextIds);
+    if (nextChannels.length) {
+      setEditPlatform(nextChannels[0].platform);
+      const nextFormats = FORMATS.filter((format) =>
+        nextChannels.every((item) => item.supportedFormats.includes(format.value))
+      );
+      setEditFormat((current) => nextFormats.some((format) => format.value === current) ? current : nextFormats[0]?.value || 'static');
+    }
   };
+  const selectedTargetPayload = selectedPublishingChannels.map(({ id, platform, label }) => ({ id, platform, label }));
 
   const approvableSelectedCount = selectedIds.filter((id) => {
     const p = posts.find((x) => x.id === id);
@@ -2421,38 +2479,78 @@ export const ContentStudioModule: React.FC = () => {
           )}
 
           {/* Core Post Fields */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="text-xs font-semibold text-[#52635a]">
-              Platform
-              <select
-                value={editPlatform}
-                onChange={(e) => setEditPlatform(e.target.value as ContentPost['platform'])}
-                disabled={editStatus === 'published'}
-                className="mt-1 block w-full rounded-lg border border-[#dfe7e1] px-2.5 py-2 text-xs bg-white font-normal"
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="relative text-xs font-semibold text-[#52635a]">
+              <span>Publishing accounts</span>
+              <button
+                type="button"
+                disabled={editStatus === 'published' || !matchingChannelsForEdit.length}
+                onClick={() => setChannelPickerOpen((open) => !open)}
+                aria-expanded={channelPickerOpen}
+                className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-left text-xs font-medium text-[#26372e] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {PLATFORMS.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <span>{selectedPublishingChannels.length ? `${selectedPublishingChannels.length} connected account(s) selected` : 'Select connected accounts'}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              </button>
+              {channelPickerOpen && (
+                <div className="absolute left-0 right-0 z-30 mt-1 rounded-xl border border-[#dfe7e1] bg-white p-2 shadow-xl">
+                  {matchingChannelsForEdit.length ? matchingChannelsForEdit.map((channel) => (
+                    <label key={channel.id} className="flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-2 text-xs font-normal text-[#33453a] hover:bg-[#f5faf6]">
+                      <input
+                        type="checkbox"
+                        checked={schedChannelIds.includes(channel.id)}
+                        onChange={() => toggleScheduleChannel(channel.id)}
+                        disabled={editStatus === 'published'}
+                        className="mt-0.5 accent-[#16834b]"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold">{channel.label}</span>
+                        <span className="mt-0.5 block text-[10px] text-[#829087]">
+                          Supports: {channel.supportedFormats.map((format) => FORMATS.find((item) => item.value === format)?.label || format).join(', ')}
+                        </span>
+                      </span>
+                    </label>
+                  )) : (
+                    <p className="p-2 text-xs font-normal text-[#7a8980]">No publishing accounts are currently connected. Connect Facebook, Instagram or TikTok in Connected Channels.</p>
+                  )}
+                  <div className="flex justify-between border-t border-[#edf1ee] px-2 pt-2">
+                    <button type="button" onClick={() => setChannelPickerOpen(false)} className="text-[11px] font-semibold text-[#53645a]">Done</button>
+                    <button type="button" onClick={() => setSchedChannelIds([])} className="text-[11px] font-semibold text-[#a13636]">Clear selection</button>
+                  </div>
+                </div>
+              )}
+              {selectedPublishingChannels.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {selectedPublishingChannels.map((channel) => (
+                    <span key={channel.id} className="rounded-full bg-[#edf6ef] px-2 py-1 text-[10px] font-medium text-[#28613e]">{channel.label}</span>
+                  ))}
+                </div>
+              )}
+              {!matchingChannelsForEdit.length && (
+                <p className="mt-1 text-[10px] font-normal text-[#a36b29]">No connected publishing account is available in this workspace.</p>
+              )}
+            </div>
             <label className="text-xs font-semibold text-[#52635a]">
               Format
               <select
                 value={editFormat}
                 onChange={(e) => setEditFormat(e.target.value as ContentPost['format'])}
-                disabled={editStatus === 'published'}
+                disabled={editStatus === 'published' || compatibleFormats.length === 0}
                 className="mt-1 block w-full rounded-lg border border-[#dfe7e1] px-2.5 py-2 text-xs bg-white font-normal"
               >
-                {FORMATS.map((f) => (
-                  <option key={f.value} value={f.value}>
-                    {f.label}
+                {compatibleFormats.map((format) => (
+                  <option key={format.value} value={format.value}>
+                    {format.label}
                   </option>
                 ))}
               </select>
+              <span className="mt-1 block text-[10px] font-normal text-[#7a8980]">
+                {selectedPublishingChannels.length
+                  ? 'Only formats supported by every selected account are available.'
+                  : 'Select one or more connected accounts to filter the available formats.'}
+              </span>
             </label>
-            <label className="text-xs font-semibold text-[#52635a]">
+            <label className="text-xs font-semibold text-[#52635a] sm:col-span-2">
               Calendar date (move in-place)
               <input
                 type="date"
@@ -3099,28 +3197,18 @@ export const ContentStudioModule: React.FC = () => {
                     ))}
                   </select>
                 </label>
-                <div className="sm:col-span-2 rounded-lg border border-[#dfe7e1] p-3">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-semibold text-[#52635a]">Social accounts to publish to</span>
-                    <button type="button" onClick={() => setSchedChannelIds(
-                      schedChannelIds.length === matchingChannelsForEdit.length ? [] : matchingChannelsForEdit.map((ch) => ch.id)
-                    )} className="text-[11px] font-semibold text-[#16834b]">
-                      {schedChannelIds.length === matchingChannelsForEdit.length ? 'Deselect all' : 'Select all'}
-                    </button>
-                  </div>
-                  {matchingChannelsForEdit.length ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {matchingChannelsForEdit.map((ch) => (
-                        <label key={ch.id} className="flex items-start gap-2 rounded-md bg-[#f7faf8] p-2 text-xs font-normal text-[#33453a]">
-                          <input type="checkbox" checked={schedChannelIds.includes(ch.id)} onChange={() => toggleScheduleChannel(ch.id)} className="mt-0.5 accent-[#16834b]" />
-                          <span>{ch.label}</span>
-                        </label>
+                <div className="sm:col-span-2 rounded-lg border border-[#dfe7e1] bg-[#f8fbf9] p-3">
+                  <span className="text-xs font-semibold text-[#52635a]">Publishing destinations</span>
+                  {selectedPublishingChannels.length ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {selectedPublishingChannels.map((channel) => (
+                        <span key={channel.id} className="rounded-full border border-[#dce9df] bg-white px-2.5 py-1 text-[10px] font-medium text-[#365342]">{channel.label}</span>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-xs font-normal text-[#7a8980]">No connected Facebook Pages or Instagram Business accounts were found. The post can still use the manual publishing workflow.</p>
+                    <p className="mt-1 text-xs font-normal text-[#a36b29]">Select at least one connected account in Publishing accounts above.</p>
                   )}
-                  <p className="mt-2 text-[11px] font-normal text-[#7a8980]">Select one or more accounts. Leave all unchecked to use automatic account selection or manual fallback.</p>
+                  <p className="mt-2 text-[11px] font-normal text-[#7a8980]">Each selected destination receives its own scheduled item and publishing status.</p>
                 </div>
               </div>
 

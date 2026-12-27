@@ -50,6 +50,63 @@ function providerFrom(value: unknown): ProviderKey | null {
 function oauthError(res: Response, message: string, status = 400) {
   return res.status(status).send(`<!doctype html><html><body><h2>Connection not completed</h2><p>${message.replace(/[<>&"]/g, '')}</p><p>You can close this window and return to DSP CRM.</p></body></html>`);
 }
+
+export function normalizeTikTokTokenResponse(response: unknown): Record<string, unknown> {
+  if (!response || typeof response !== 'object' || Array.isArray(response)) return {};
+  const payload = response as Record<string, unknown>;
+  const nested = payload.data;
+  // TikTok's documented OAuth response is flat. Accept a data envelope too for
+  // compatibility with gateways or older test fixtures.
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    return nested as Record<string, unknown>;
+  }
+  return payload;
+}
+
+export function oauthSuccessPage(provider: ProviderKey, nonce: string): string {
+  const message = JSON.stringify({ type: 'dsp-smart-oauth-result', provider, status: 'connected' });
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+    <h2>Account connected</h2>
+    <p id="status" role="status">Returning to DSP SMART…</p>
+    <p><a id="return-link" href="/" style="display:none">Return to DSP SMART</a></p>
+    <script nonce="${nonce}">
+      (() => {
+        const result = ${message};
+        const status = document.getElementById('status');
+        const returnLink = document.getElementById('return-link');
+        const opener = window.opener;
+
+        if (!opener || opener.closed) {
+          status.textContent = 'Your TikTok account is connected. Return to the DSP SMART tab; you can close this window.';
+          returnLink.style.display = 'inline';
+          return;
+        }
+
+        try {
+          // Only a connection result is sent; OAuth tokens never leave the server.
+          opener.postMessage(result, window.location.origin);
+          try { opener.focus(); } catch { /* Focus can be blocked by the browser. */ }
+
+          let attempts = 0;
+          const closePopup = () => {
+            attempts += 1;
+            try { window.close(); } catch { /* Some browsers block scripted closing. */ }
+            if (!window.closed && attempts < 4) {
+              window.setTimeout(closePopup, 300);
+            } else if (!window.closed) {
+              status.textContent = 'Your account is connected. Return to the DSP SMART tab; your browser blocked automatic closing.';
+              returnLink.style.display = 'inline';
+            }
+          };
+          window.setTimeout(closePopup, 100);
+        } catch {
+          status.textContent = 'Your account is connected. Return to the DSP SMART tab; you can close this window.';
+          returnLink.style.display = 'inline';
+        }
+      })();
+    </script>
+  </body></html>`;
+}
 export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAuth, assertOrgAccess, fetchImpl = fetch }: Options): void {
   app.get('/api/integrations/:provider/oauth/start', requireAuth, async (req: any, res: Response) => {
     try {
@@ -128,8 +185,9 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const redirectUri = callbackUri(provider);
       if (session.redirect_uri !== redirectUri) return oauthError(res, 'The registered callback URL does not match this authorization.');
 
-      // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating
-      // user's active workspace membership for every provider before accepting tokens.
+      // The one-time state has been claimed. Re-check the initiating user's active
+      // workspace membership before exchanging or storing any provider token.
+      // This applies to Gmail, TikTok Social and TikTok Ads alike.
       const { data: activeMembership, error: membershipError } = await serviceDb
         .from('organization_members')
         .select('id')
@@ -179,11 +237,21 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
           body: new URLSearchParams({ client_key: config.clientId, client_secret: config.clientSecret, code, grant_type: 'authorization_code', redirect_uri: redirectUri }),
           signal: AbortSignal.timeout(15000),
         });
-        const token = await tokenRes.json() as any;
-        if (!tokenRes.ok || !token.data?.access_token) return oauthError(res, 'TikTok did not grant social publishing access.');
-        accessToken = token.data.access_token; refreshToken = token.data.refresh_token || '';
-        expiresAt = token.data.expires_in ? new Date(Date.now() + Number(token.data.expires_in) * 1000).toISOString() : null;
-        scopes = String(token.data.scope || '').split(',').map((scope: string) => scope.trim()).filter(Boolean);
+        const tokenResponse = await tokenRes.json() as unknown;
+        const token = normalizeTikTokTokenResponse(tokenResponse);
+        if (!tokenRes.ok || !text(token.access_token, 4000)) {
+          console.error('[TikTok Social OAuth] user token exchange failed:', {
+            status: tokenRes.status,
+            error: text(token.error, 100) || undefined,
+            errorDescription: text(token.error_description, 240) || undefined,
+            logId: text(token.log_id, 100) || undefined,
+          });
+          return oauthError(res, 'TikTok did not grant social publishing access.');
+        }
+        accessToken = text(token.access_token, 4000);
+        refreshToken = text(token.refresh_token, 4000);
+        expiresAt = token.expires_in ? new Date(Date.now() + Number(token.expires_in) * 1000).toISOString() : null;
+        scopes = String(token.scope || '').split(',').map((scope: string) => scope.trim()).filter(Boolean);
         const hasProfileScope = scopes.includes('user.info.basic');
         const hasPostingScope = scopes.includes('video.publish') || scopes.includes('video.upload');
         if (!hasProfileScope || !hasPostingScope) {
@@ -245,10 +313,109 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
         error_detail: null,
       }, { onConflict: 'organization_id,provider_key' });
       if (connectionError) return oauthError(res, 'The provider was authorized but the CRM connection record could not be saved.', 503);
-      return res.send('<!doctype html><html><body><h2>Account connected</h2><p>You can close this window and return to DSP CRM.</p></body></html>');
+      // Keep the app-wide strict CSP. Authorize only this one-time callback script
+      // with a cryptographically random nonce so the browser can run the popup handoff.
+      const scriptNonce = crypto.randomBytes(24).toString('base64');
+      const existingCspHeader = res.getHeader('Content-Security-Policy');
+      const existingCsp = typeof existingCspHeader === 'string' ? existingCspHeader : "default-src 'self'; object-src 'none'; base-uri 'self'";
+      const nonceSuffix = " 'nonce-" + scriptNonce + "'";
+      const nonceCsp = /(^|;\s*)script-src\b/.test(existingCsp)
+        ? existingCsp.replace(/(^|;\s*)script-src([^;]*)/, "$1script-src$2" + nonceSuffix)
+        : existingCsp + "; script-src 'self'" + nonceSuffix;
+      res.setHeader('Content-Security-Policy', nonceCsp);
+      return res.type('html').send(oauthSuccessPage(provider, scriptNonce));
     } catch {
       return oauthError(res, 'The provider authorization could not be completed safely.', 500);
     }
+  });
+
+  app.delete('/api/integrations/tiktok_social/connection', requireAuth, async (req: any, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
+    const orgId = text(req.headers['x-organization-id']);
+    if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
+    if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+
+    // Read the access token only on the server so the provider can revoke this app grant.
+    let accessToken = '';
+    try {
+      const { data, error } = await serviceDb.rpc('get_provider_secret', {
+        p_organization_id: orgId,
+        p_provider_key: 'tiktok_social',
+      });
+      if (!error && typeof data === 'string' && data) {
+        try {
+          const secret = JSON.parse(data) as Record<string, unknown>;
+          accessToken = text(secret.access_token, 4000);
+        } catch {
+          // Older installations may have stored a raw token string.
+          accessToken = text(data, 4000);
+        }
+      }
+    } catch {
+      // A missing or expired token must not prevent local disconnection.
+    }
+
+    let providerRevoked = false;
+    const config = credentials('tiktok_social');
+    if (accessToken && config.clientId && config.clientSecret) {
+      try {
+        const revokeRes = await fetchImpl('https://open.tiktokapis.com/v2/oauth/revoke/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Cache-Control': 'no-cache' },
+          body: new URLSearchParams({
+            client_key: config.clientId,
+            client_secret: config.clientSecret,
+            token: accessToken,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        let revokePayload: Record<string, unknown> = {};
+        try {
+          revokePayload = await revokeRes.json() as Record<string, unknown>;
+        } catch {
+          // TikTok documents an empty JSON response on successful revocation.
+        }
+        providerRevoked = revokeRes.ok && !text(revokePayload.error, 120);
+      } catch {
+        providerRevoked = false;
+      }
+    }
+
+    const { error: deleteError } = await serviceDb.rpc('delete_provider_secret', {
+      p_organization_id: orgId,
+      p_provider_key: 'tiktok_social',
+    });
+    if (deleteError) {
+      console.error('[TikTok Social disconnect] secure token deletion failed');
+      return res.status(503).json({ error: 'TikTok could not be disconnected safely. The stored credential was not changed.' });
+    }
+
+    const { error: connectionError } = await serviceDb.from('integration_connections').upsert({
+      organization_id: orgId,
+      provider_key: 'tiktok_social',
+      category: 'social',
+      status: 'disconnected',
+      account_label: null,
+      account_count: 0,
+      external_account_id: null,
+      granted_scopes: [],
+      token_expires_at: null,
+      last_synced_at: new Date().toISOString(),
+      error_detail: null,
+    }, { onConflict: 'organization_id,provider_key' });
+    if (connectionError) {
+      console.error('[TikTok Social disconnect] connection status update failed');
+      return res.status(503).json({ error: 'The TikTok token was removed, but the connection status could not be updated. Refresh the page.' });
+    }
+
+    return res.json({
+      disconnected: true,
+      providerRevoked,
+      message: providerRevoked
+        ? 'TikTok disconnected and provider access revoked.'
+        : 'TikTok disconnected in DSP SMART. Provider-side revocation could not be confirmed.',
+    });
   });
 
   app.get('/api/integrations/external/status', requireAuth, async (req: any, res: Response) => {

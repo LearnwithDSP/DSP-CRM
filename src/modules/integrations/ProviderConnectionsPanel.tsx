@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -93,6 +93,16 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const [savingResend, setSavingResend] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<'social' | 'whatsapp' | 'tiktok' | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const tiktokPopupRef = useRef<Window | null>(null);
+  const [disconnectingProvider, setDisconnectingProvider] = useState<'meta_social' | 'tiktok_social' | null>(null);
+  const tiktokPopupPollRef = useRef<number | null>(null);
+
+  const stopTikTokPopupPolling = () => {
+    if (tiktokPopupPollRef.current !== null) {
+      window.clearInterval(tiktokPopupPollRef.current);
+      tiktokPopupPollRef.current = null;
+    }
+  };
 
   const load = async () => {
     if (!organizationId || organizationId === 'all') return;
@@ -143,6 +153,33 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
     void load();
   }, [organizationId, canViewConnections, canManageEmailProfile]);
 
+  useEffect(() => {
+    const handleOAuthMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source !== tiktokPopupRef.current) return;
+      const result = event.data;
+      if (result?.type !== 'dsp-smart-oauth-result' || result.provider !== 'tiktok_social') return;
+
+      stopTikTokPopupPolling();
+      tiktokPopupRef.current = null;
+      setConnectingProvider(null);
+      if (result.status === 'connected') {
+        showToast('TikTok account connected successfully.');
+        void load();
+      } else {
+        const message = typeof result.message === 'string' ? result.message : 'TikTok connection was not completed.';
+        setOauthError(message);
+        showToast(message);
+      }
+    };
+
+    window.addEventListener('message', handleOAuthMessage);
+    return () => {
+      window.removeEventListener('message', handleOAuthMessage);
+      stopTikTokPopupPolling();
+    };
+  }, [organizationId, canViewConnections, canManageEmailProfile, area, showToast]);
+
   const connectionFor = (key: string) =>
     connections.find((item) => item.provider_key === key);
 
@@ -186,26 +223,80 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
   const startTikTok = async () => {
     if (connectingProvider) return;
     if (!configuration.tiktokSocial) {
-      const msg = 'TikTok is not ready: configure TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in Vercel Production, then register the callback URL shown on this card in your TikTok developer app.';
+      const msg = 'TikTok is not ready: configure TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in the server environment, then register the callback URL shown on this card in your TikTok developer app.';
       setOauthError(msg);
       showToast(msg);
       return;
     }
+
     setConnectingProvider('tiktok');
     setOauthError(null);
+    let popup: Window | null = null;
     try {
+      // Open synchronously from the button click so the browser does not block the OAuth popup.
+      popup = window.open('about:blank', 'dsp-smart-tiktok-oauth', 'popup,width=560,height=760');
+      if (!popup) throw new Error('Please allow pop-ups for DSP SMART, then try connecting TikTok again.');
+      tiktokPopupRef.current = popup;
+      stopTikTokPopupPolling();
+      tiktokPopupPollRef.current = window.setInterval(() => {
+        const currentPopup = tiktokPopupRef.current;
+        if (!currentPopup || !currentPopup.closed) return;
+        stopTikTokPopupPolling();
+        tiktokPopupRef.current = null;
+        setConnectingProvider(null);
+        showToast('TikTok authorization finished. Refreshing the connected account status.');
+        void load();
+      }, 500);
+
       const start = await apiRequest<{ authorizationUrl: string }>('/api/integrations/tiktok_social/oauth/start', {
         headers: { 'X-Organization-Id': organizationId },
       });
       if (!start.authorizationUrl || !start.authorizationUrl.startsWith('https://www.tiktok.com/v2/auth/authorize/')) {
         throw new Error('TikTok returned an invalid authorization destination.');
       }
-      window.location.assign(start.authorizationUrl);
+      popup.location.href = start.authorizationUrl;
+      popup.focus();
     } catch (error: any) {
+      stopTikTokPopupPolling();
+      if (popup && !popup.closed) popup.close();
+      tiktokPopupRef.current = null;
       const msg = error?.message || 'Unable to start TikTok authorization.';
       setOauthError(msg);
       showToast(msg);
       setConnectingProvider(null);
+    }
+  };
+
+  const disconnectSocial = async (provider: 'meta_social' | 'tiktok_social') => {
+    if (!canManage || disconnectingProvider) return;
+    const providerLabel = provider === 'meta_social' ? 'Facebook and Instagram' : 'TikTok';
+    const confirmed = window.confirm(
+      `Disconnect ${providerLabel} from this workspace? DSP SMART will remove its saved access and stop publishing to this account.`
+    );
+    if (!confirmed) return;
+
+    setDisconnectingProvider(provider);
+    setOauthError(null);
+    try {
+      const endpoint = provider === 'meta_social'
+        ? '/api/provider-connections/meta-social'
+        : '/api/integrations/tiktok_social/connection';
+      const result = await apiRequest<{ disconnected: boolean; providerRevoked?: boolean; message?: string }>(
+        endpoint,
+        {
+          method: 'DELETE',
+          headers: { 'X-Organization-Id': organizationId },
+        }
+      );
+      if (!result?.disconnected) throw new Error('DSP SMART did not confirm the disconnection.');
+      await load();
+      showToast(result.message || `${providerLabel} disconnected from this workspace.`);
+    } catch (error: any) {
+      const message = error?.message || `Unable to disconnect ${providerLabel}.`;
+      setOauthError(message);
+      showToast(message);
+    } finally {
+      setDisconnectingProvider(null);
     }
   };
 
@@ -411,8 +502,17 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
           const providerSlug = item.key === 'meta_social' ? 'social' : item.key === 'tiktok_social' ? 'tiktok' : 'whatsapp';
           const isConnecting = connectingProvider === providerSlug;
           const isConnected = isResend ? Boolean(emailConfig.platform?.configured) : connection?.status === 'connected';
+          const isDisconnected = connection?.status === 'disconnected';
           const needsSetup = connection?.status === 'needs_setup';
-          const connectionLabel = isConnected ? 'Connected' : needsSetup ? 'Setup required' : connection ? 'Reconnect required' : 'Not connected';
+          const connectionLabel = isConnected
+            ? 'Connected'
+            : needsSetup
+              ? 'Setup required'
+              : isDisconnected
+                ? 'Not connected'
+                : connection
+                  ? 'Reconnect required'
+                  : 'Not connected';
 
           return (
             <article
@@ -591,21 +691,33 @@ export const ProviderConnectionsPanel: React.FC<Props> = ({
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 {!isResend && (
-                  <button
-                    type="button"
-                    onClick={() => item.key === 'tiktok_social' ? void startTikTok() : void startMeta(providerSlug as 'social' | 'whatsapp')}
-                    disabled={!canManage || Boolean(connectingProvider) || !configured}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold text-white transition disabled:opacity-40 cursor-pointer ${item.key === 'tiktok_social' ? 'bg-black hover:bg-[#222]' : 'bg-[#1877f2] hover:bg-[#1266d6]'}`}
-                  >
-                    {isConnecting
-                      ? item.key === 'tiktok_social' ? 'Redirecting to TikTok…' : 'Redirecting to Meta…'
-                      : connection
-                      ? 'Reconnect account'
-                      : item.key === 'tiktok_social' ? 'Connect with TikTok' : 'Connect with Meta'}{' '}
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => item.key === 'tiktok_social' ? void startTikTok() : void startMeta(providerSlug as 'social' | 'whatsapp')}
+                      disabled={!canManage || Boolean(connectingProvider) || disconnectingProvider === item.key || !configured}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold text-white transition disabled:opacity-40 cursor-pointer ${item.key === 'tiktok_social' ? 'bg-black hover:bg-[#222]' : 'bg-[#1877f2] hover:bg-[#1266d6]'}`}
+                    >
+                      {isConnecting
+                        ? item.key === 'tiktok_social' ? 'Redirecting to TikTok…' : 'Redirecting to Meta…'
+                        : isConnected
+                          ? 'Reconnect account'
+                          : item.key === 'tiktok_social' ? 'Connect with TikTok' : 'Connect with Meta'}{' '}
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </button>
+                    {isConnected && (item.key === 'meta_social' || item.key === 'tiktok_social') && (
+                      <button
+                        type="button"
+                        onClick={() => void disconnectSocial(item.key as 'meta_social' | 'tiktok_social')}
+                        disabled={!canManage || disconnectingProvider !== null}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-2 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {disconnectingProvider === item.key ? 'Disconnecting…' : 'Disconnect'}
+                      </button>
+                    )}
+                  </>
                 )}
-                {connection && (
+                {connection && isConnected && (
                   <span className="inline-flex items-center gap-1 text-[10px] text-[#839087]">
                     <Activity className="h-3 w-3" />{' '}
                     {connection.last_synced_at

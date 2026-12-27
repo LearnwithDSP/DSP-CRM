@@ -334,6 +334,7 @@ export function mapContentPostRow(row: any, orgName = 'Workspace'): ContentPost 
     mediaFileName: row.media_file_name || null,
     targetAccountId: row.target_account_id || null,
     targetAccountLabel: row.target_account_label || null,
+    targetAccounts: Array.isArray(row.target_accounts) ? row.target_accounts : [],
     externalPostId: row.external_post_id || null,
     publishedAt: row.published_at || null,
     cancelledAt: row.cancelled_at || null,
@@ -513,6 +514,7 @@ async function fetchConnectedMetaSocialChannels(
         label: `Facebook Page · ${page.name || page.id}`,
         pageId: page.id,
         canPublishDirectly: true,
+        supportedFormats: ['static', 'carousel', 'video', 'article'],
       });
       if (page.instagram_business_account?.id) {
         const igId = String(page.instagram_business_account.id);
@@ -528,6 +530,7 @@ async function fetchConnectedMetaSocialChannels(
           pageId: page.id,
           instagramBusinessAccountId: igId,
           canPublishDirectly: true,
+          supportedFormats: ['static', 'carousel', 'video', 'short'],
         });
       }
     }
@@ -548,6 +551,129 @@ async function fetchConnectedMetaSocialChannels(
       note: err?.message || 'Could not query connected Meta Social channels.',
     };
   }
+}
+
+async function fetchConnectedSocialPublishingChannels(
+  db: SupabaseClient,
+  orgId: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ metaSocialConnected: boolean; channels: SocialChannelTarget[]; note: string | null }> {
+  const meta = await fetchConnectedMetaSocialChannels(db, orgId, fetchImpl);
+  const channels: SocialChannelTarget[] = [...meta.channels];
+  let tiktokNote: string | null = null;
+
+  const { data: tiktokConnection, error: tiktokConnectionError } = await db
+    .from('integration_connections')
+    .select('status, account_label, granted_scopes')
+    .eq('organization_id', orgId)
+    .eq('provider_key', 'tiktok_social')
+    .maybeSingle();
+
+  if (tiktokConnectionError) {
+    tiktokNote = 'TikTok connection status could not be verified.';
+  } else if (tiktokConnection?.status === 'connected') {
+    const granted = Array.isArray(tiktokConnection.granted_scopes)
+      ? tiktokConnection.granted_scopes.map((scope: unknown) => String(scope))
+      : [];
+    const hasProfile = granted.includes('user.info.basic');
+    const canPublishDirectly = granted.includes('video.publish');
+    const canUploadDraft = granted.includes('video.upload');
+
+    // Confirm that the workspace still has a Vault credential. Tokens never leave this server.
+    const { data: secret, error: secretError } = await db.rpc('get_provider_secret', {
+      p_organization_id: orgId,
+      p_provider_key: 'tiktok_social',
+    });
+    if (secretError || typeof secret !== 'string' || !secret.trim()) {
+      tiktokNote = 'TikTok is marked connected, but its secure credential is unavailable. Reconnect it in Connected Channels.';
+    } else if (!hasProfile || (!canPublishDirectly && !canUploadDraft)) {
+      tiktokNote = 'TikTok is connected but does not have the profile and publishing permissions required by Content Studio.';
+    } else {
+      channels.push({
+        id: `tt:${orgId}`,
+        platform: 'tiktok',
+        label: `TikTok · ${String(tiktokConnection.account_label || 'Connected account')}`,
+        username: null,
+        pageId: '',
+        canPublishDirectly,
+        canUploadDraft,
+        supportedFormats: ['video', 'short'],
+      });
+    }
+  }
+
+  const notes = [meta.note, tiktokNote].filter(Boolean);
+  return {
+    metaSocialConnected: meta.connected,
+    channels,
+    note: channels.length ? null : notes.join(' ' ) || 'No supported social publishing accounts are connected to this workspace.',
+  };
+}
+
+export function resolveConnectedSocialTargets(
+  requested: unknown,
+  connectedChannels: SocialChannelTarget[],
+  format: ContentPost['format']
+): { targets: SocialChannelTarget[]; error?: string } {
+  if (!Array.isArray(requested) || requested.length === 0) {
+    return { targets: [], error: 'Select at least one connected social account before saving this post.' };
+  }
+  if (requested.length > 20) {
+    return { targets: [], error: 'A post can target up to 20 connected social accounts.' };
+  }
+
+  const seen = new Set<string>();
+  const targets: SocialChannelTarget[] = [];
+  for (const candidate of requested) {
+    const id = candidate && typeof candidate === 'object' ? String((candidate as any).id || '').trim() : '';
+    const platform = candidate && typeof candidate === 'object' ? String((candidate as any).platform || '') : '';
+    if (!id || !ALLOWED_CONTENT_PLATFORMS.has(platform as ContentPost['platform'])) {
+      return { targets: [], error: 'One of the selected social accounts is invalid. Refresh the connected account list and try again.' };
+    }
+    if (seen.has(id)) continue;
+    const channel = connectedChannels.find((item) => item.id === id && item.platform === platform);
+    if (!channel) {
+      return { targets: [], error: 'One or more selected social accounts are no longer connected to this workspace. Refresh the account list and try again.' };
+    }
+    if (!channel.supportedFormats.includes(format)) {
+      return { targets: [], error: `${channel.label} does not support the ${format} format in DSP SMART. Choose a format supported by every selected account.` };
+    }
+    seen.add(id);
+    targets.push(channel);
+  }
+
+  return targets.length
+    ? { targets }
+    : { targets: [], error: 'Select at least one connected social account before saving this post.' };
+}
+
+export function validatePublishingMediaForTargets(params: {
+  channels: SocialChannelTarget[];
+  format: ContentPost['format'];
+  mimeType?: string | null;
+  mediaAssetIds?: string[];
+}): string | null {
+  const { channels, format, mimeType, mediaAssetIds = [] } = params;
+  const type = String(mimeType || '').toLowerCase();
+  const hasImage = type.startsWith('image/');
+  const hasVideo = type.startsWith('video/');
+
+  if (format === 'carousel' && (mediaAssetIds.length < 2 || mediaAssetIds.length > 10)) {
+    return 'A carousel needs 2–10 image slides before it can be submitted for publishing.';
+  }
+  if (format === 'static' && channels.some((channel) => channel.platform === 'facebook' || channel.platform === 'instagram') && !hasImage) {
+    return 'A static image post needs an image creative. Upload or select an image before submitting it.';
+  }
+  if ((format === 'video' || format === 'short') && !hasVideo) {
+    return 'The selected video format needs an MP4, MOV or WebM video creative. Upload a video before submitting it.';
+  }
+  if (channels.some((channel) => channel.platform === 'tiktok') && !hasVideo) {
+    return 'TikTok publishing in DSP SMART currently supports video posts only. Attach a supported video file before submitting.';
+  }
+  if (channels.some((channel) => channel.platform === 'instagram') && format === 'carousel' && !hasImage) {
+    return 'Instagram carousels require image slides. Upload image slides before submitting.';
+  }
+  return null;
 }
 
 async function cleanupOrphanContentMediaAsset(
@@ -629,6 +755,9 @@ function computePublishReadinessNote(params: {
   targetAccountLabel?: string | null;
 }): string {
   const { platform, metaConnected, targetAccountId, targetAccountLabel } = params;
+  if (platform === 'tiktok') {
+    return `TikTok is connected to ${targetAccountLabel || 'the selected creator account'}. When the scheduled item is due, open it in Content Studio to confirm creator settings and submit the video using TikTok's authorized publishing flow.`;
+  }
   if (platform === 'facebook' || platform === 'instagram') {
     if (metaConnected && targetAccountId) {
       return `Scheduled for automated Meta Social publishing to ${targetAccountLabel || targetAccountId}.`;
@@ -638,7 +767,7 @@ function computePublishReadinessNote(params: {
     }
     return `Meta Social is not connected for ${platform}. When due, this post will be marked "Manual action needed" with copy & download ready.`;
   }
-  return `Direct auto-publishing is not yet connected for ${platform}. When scheduled time arrives, this post will be flagged "Manual action needed" (never falsely marked published).`;
+  return `Direct auto-publishing is not configured for ${platform}. When scheduled time arrives, this post will be flagged "Manual action needed" (never falsely marked published).`;
 }
 
 export interface ProcessDueContentResult {
@@ -708,6 +837,12 @@ async function publishPostToMetaSocial(params: {
   const platform = String(post.platform) as ContentPost['platform'];
   const version = normalizeEnvValue(process.env.META_GRAPH_API_VERSION) || 'v24.0';
 
+  if (platform === 'tiktok') {
+    return {
+      outcome: 'manual_required',
+      detail: 'TikTok is connected. Open this scheduled item in Content Studio and use the TikTok publishing panel to confirm creator settings, consent and send the video.',
+    };
+  }
   if (platform !== 'facebook' && platform !== 'instagram') {
     return {
       outcome: 'manual_required',
@@ -1333,7 +1468,7 @@ export function registerContentStudioRoutes(
           .order('created_at', { ascending: false })
           .limit(25),
         postsQuery,
-        fetchConnectedMetaSocialChannels(db, orgId, fetchImpl),
+        fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl),
       ]);
 
       const orgName = orgRes.data?.name || 'Workspace';
@@ -1354,7 +1489,7 @@ export function registerContentStudioRoutes(
         plans: plansRes.error && isMissingTableError(plansRes.error) ? [] : (plansRes.data || []).map(mapContentPlanRow),
         posts: (postsRes.data || []).map((p: any) => mapContentPostRow(p, orgName)),
         connectedChannels: {
-          metaSocialConnected: metaChannels.connected,
+          metaSocialConnected: metaChannels.metaSocialConnected,
           channels: metaChannels.channels,
           note: metaChannels.note || null,
         },
@@ -1757,13 +1892,24 @@ STRICT RULES:
       }
 
       const title = String(body.title || '').trim();
-      const platform = body.platform as ContentPost['platform'];
+      let platform = body.platform as ContentPost['platform'];
       const format = (body.format || 'static') as ContentPost['format'];
       if (!title || !ALLOWED_CONTENT_PLATFORMS.has(platform)) {
         return res.status(400).json({ error: 'Valid title and platform are required.' });
       }
       if (!ALLOWED_CONTENT_FORMATS.has(format)) {
         return res.status(400).json({ error: 'Unsupported content format.' });
+      }
+
+      let selectedTargets: SocialChannelTarget[] = [];
+      if (Array.isArray(body.targetAccounts) && body.targetAccounts.length > 0) {
+        const liveChannels = await fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl);
+        const selection = resolveConnectedSocialTargets(body.targetAccounts, liveChannels.channels, format);
+        if (selection.error) return res.status(400).json({ error: selection.error });
+        selectedTargets = selection.targets;
+        platform = selectedTargets[0].platform;
+      } else if (Array.isArray(body.targetAccounts) && body.status !== 'draft') {
+        return res.status(400).json({ error: 'Select at least one connected social account before sending this post for approval.' });
       }
 
       const targetDate =
@@ -1822,6 +1968,15 @@ STRICT RULES:
 
       const initialStatus: ContentPostStatus =
         body.status === 'draft' ? 'draft' : 'awaiting_approval';
+      if (initialStatus !== 'draft' && selectedTargets.length) {
+        const mediaError = validatePublishingMediaForTargets({
+          channels: selectedTargets,
+          format,
+          mimeType: mediaMimeType,
+          mediaAssetIds,
+        });
+        if (mediaError) return res.status(400).json({ error: mediaError });
+      }
       const tz = isValidIanaTimeZone(String(body.timezone || ''))
         ? String(body.timezone)
         : 'UTC';
@@ -1859,6 +2014,9 @@ STRICT RULES:
           media_mime_type: mediaMimeType,
           media_kind: mediaKind,
           media_file_name: mediaFileName,
+          target_account_id: selectedTargets[0]?.id || null,
+          target_account_label: selectedTargets[0]?.label || null,
+          target_accounts: selectedTargets,
           status: initialStatus,
           created_by: UUID_REGEX.test(actor.id) ? actor.id : null,
         })
@@ -1991,6 +2149,27 @@ STRICT RULES:
         patch.creative_source = 'library';
       }
 
+      if (body.targetAccounts !== undefined) {
+        if (!Array.isArray(body.targetAccounts)) return res.status(400).json({ error: 'Publishing account selection must be a list.' });
+        if (body.targetAccounts.length === 0) {
+          if (body.status !== 'draft' && existing.status !== 'draft') {
+            return res.status(400).json({ error: 'Select at least one connected social account before saving this post.' });
+          }
+          patch.target_accounts = [];
+          patch.target_account_id = null;
+          patch.target_account_label = null;
+        } else {
+          const liveChannels = await fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl);
+          const currentFormat = (patch.format || existing.format) as ContentPost['format'];
+          const selection = resolveConnectedSocialTargets(body.targetAccounts, liveChannels.channels, currentFormat);
+          if (selection.error) return res.status(400).json({ error: selection.error });
+          patch.target_accounts = selection.targets;
+          patch.target_account_id = selection.targets[0].id;
+          patch.target_account_label = selection.targets[0].label;
+          patch.platform = selection.targets[0].platform;
+        }
+      }
+
       let previousMediaToCleanup: string | null = null;
       let nextMediaId: string | null = existing.media_asset_id || null;
       let platformWarnings: string[] = [];
@@ -2042,7 +2221,27 @@ STRICT RULES:
         });
       }
 
-      const { data: updated, error: updateErr } = await db
+            const nextStatus = (patch.status || existing.status) as ContentPostStatus;
+      const nextTargets = Array.isArray(patch.target_accounts)
+        ? patch.target_accounts as SocialChannelTarget[]
+        : Array.isArray(existing.target_accounts)
+          ? existing.target_accounts as SocialChannelTarget[]
+          : [];
+      if (nextStatus !== 'draft' && nextTargets.length) {
+        const mediaError = validatePublishingMediaForTargets({
+          channels: nextTargets,
+          format: (patch.format || existing.format) as ContentPost['format'],
+          mimeType: patch.media_mime_type !== undefined ? patch.media_mime_type : existing.media_mime_type,
+          mediaAssetIds: Array.isArray(patch.media_asset_ids)
+            ? patch.media_asset_ids.map(String)
+            : Array.isArray(existing.media_asset_ids)
+              ? existing.media_asset_ids.map(String)
+              : [],
+        });
+        if (mediaError) return res.status(400).json({ error: mediaError });
+      }
+
+const { data: updated, error: updateErr } = await db
         .from('content_posts')
         .update(patch)
         .eq('id', postId)
@@ -2897,29 +3096,43 @@ STRICT RULES:
         : [{ platform: nextPlatform, id: body.targetAccountId ? String(body.targetAccountId).trim() : existing.target_account_id || null, label: body.targetAccountLabel ? String(body.targetAccountLabel).trim() : existing.target_account_label || null }];
       if (requestedTargets.length && targets.some((target: any) => !target.id)) return res.status(400).json({ error: 'Each selected social account must have a valid account ID.' });
       const uniqueTargets = Array.from(new Map(targets.map((target: any) => [target.id, target])).values()) as Array<{ platform: ContentPost['platform']; id: string | null; label: string | null }>;
-      const metaChannels = await fetchConnectedMetaSocialChannels(db, orgId, fetchImpl);
-      if (requestedTargets.length) {
-        const authorizedTargets = new Map(metaChannels.channels.map((channel) => [channel.id, channel]));
-        const invalidTarget = uniqueTargets.find((target) => {
-          const authorized = authorizedTargets.get(String(target.id));
-          return !authorized || authorized.platform !== target.platform || authorized.label !== target.label;
-        });
-        if (invalidTarget) {
-          return res.status(403).json({ error: 'One or more selected social accounts are not connected to this workspace. Refresh the channel list and try again.' });
-        }
+      const socialChannels = await fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl);
+      if (!requestedTargets.length) {
+        return res.status(400).json({ error: 'Select at least one connected social account before scheduling this post.' });
       }
+      const authorizedTargets = new Map(socialChannels.channels.map((channel) => [channel.id, channel]));
+      const selectedChannels: SocialChannelTarget[] = [];
+      for (const target of uniqueTargets) {
+        const authorized = authorizedTargets.get(String(target.id));
+        if (!authorized || authorized.platform !== target.platform || authorized.label !== target.label) {
+          return res.status(403).json({ error: 'One or more selected social accounts are no longer connected to this workspace. Refresh the channel list and try again.' });
+        }
+        if (!authorized.supportedFormats.includes(existing.format as ContentPost['format'])) {
+          return res.status(400).json({ error: `${authorized.label} does not support the ${existing.format} format. Choose a compatible format before scheduling.` });
+        }
+        selectedChannels.push(authorized);
+      }
+      const mediaError = validatePublishingMediaForTargets({
+        channels: selectedChannels,
+        format: existing.format as ContentPost['format'],
+        mimeType: existing.media_mime_type,
+        mediaAssetIds: Array.isArray(existing.media_asset_ids) ? existing.media_asset_ids.map(String) : [],
+      });
+      if (mediaError) return res.status(400).json({ error: mediaError });
+
       const now = new Date().toISOString();
       const scheduledRows: any[] = [];
       for (let index = 0; index < uniqueTargets.length; index += 1) {
         const target = uniqueTargets[index];
-        const targetReadiness = computePublishReadinessNote({ platform: target.platform, metaConnected: metaChannels.connected, targetAccountId: target.id, targetAccountLabel: target.label });
+        const selectedChannel = selectedChannels.find((channel) => channel.id === target.id)!;
+        const targetReadiness = computePublishReadinessNote({ platform: target.platform, metaConnected: socialChannels.metaSocialConnected, targetAccountId: target.id, targetAccountLabel: target.label });
         if (index === 0) {
-          const { data: updatedRow, error: updateError } = await db.from('content_posts').update({ platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, status: 'scheduled', cancelled_at: null, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, updated_at: now }).eq('id', postId).eq('organization_id', orgId).select('*').single();
+          const { data: updatedRow, error: updateError } = await db.from('content_posts').update({ platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, target_accounts: [selectedChannel], status: 'scheduled', cancelled_at: null, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, updated_at: now }).eq('id', postId).eq('organization_id', orgId).select('*').single();
           if (updateError || !updatedRow) return res.status(400).json({ error: updateError?.message || 'Unable to schedule content post.' });
           scheduledRows.push(updatedRow);
         } else {
           const { id: _oldId, created_at: _oldCreatedAt, ...copy } = existing;
-          const { data: duplicate, error: insertError } = await db.from('content_posts').insert({ ...copy, platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, status: 'scheduled', cancelled_at: null, external_post_id: null, published_at: null, publish_attempts: 0, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, created_at: now, updated_at: now }).select('*').single();
+          const { data: duplicate, error: insertError } = await db.from('content_posts').insert({ ...copy, platform: target.platform, target_date: scheduledDate, suggested_time: scheduledTime, timezone, scheduled_for: scheduledForUtc, target_account_id: target.id, target_account_label: target.label, target_accounts: [selectedChannel], status: 'scheduled', cancelled_at: null, external_post_id: null, published_at: null, publish_attempts: 0, last_publish_error: null, idempotency_key: null, publish_status_detail: targetReadiness, created_at: now, updated_at: now }).select('*').single();
           if (insertError || !duplicate) return res.status(400).json({ error: insertError?.message || 'Unable to create scheduled copy for selected account.' });
           scheduledRows.push(duplicate);
         }
