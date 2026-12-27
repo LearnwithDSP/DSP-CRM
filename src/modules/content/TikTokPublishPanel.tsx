@@ -125,12 +125,16 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
 
   const publish = async () => {
     if (!canWrite || publishing || !approved || !mediaAssetId) return;
+    if (!creator) {
+      setError('Load your TikTok account first. DSP SMART must verify your live TikTok permissions before sending a draft or direct post.');
+      return;
+    }
     if (mode === 'direct' && !canDirectPublish) {
-      setError('This TikTok connection does not include video.publish. Reconnect with direct-post permission or choose TikTok drafts.');
+      setError('This TikTok connection has not granted video.publish. Reconnect with direct-post permission or choose TikTok drafts.');
       return;
     }
     if (mode === 'draft' && !canUploadDraft) {
-      setError('This TikTok connection does not include video.upload. Reconnect with draft-upload permission.');
+      setError('This TikTok connection has not granted video.upload. Reconnect with draft-upload permission.');
       return;
     }
     if (!consent) {
@@ -138,10 +142,6 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
       return;
     }
     if (mode === 'direct') {
-      if (!creator) {
-        setError('Load the TikTok creator settings before publishing.');
-        return;
-      }
       if (!privacyLevel || !visiblePrivacyOptions.includes(privacyLevel)) {
         setError('Choose a privacy option returned by TikTok. No privacy setting is selected by default.');
         return;
@@ -278,26 +278,26 @@ export const TikTokPublishPanel: React.FC<TikTokPublishPanelProps> = ({
         <button
           type="button"
           onClick={() => { setMode('direct'); setConsent(false); }}
-          disabled={Boolean(creator && !canDirectPublish)}
+          disabled={!creator || !canDirectPublish}
           className={`rounded-lg border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-40 ${mode === 'direct' ? 'border-[#111] bg-[#f6f6f6]' : 'border-[#e3e9e5]'}`}
         >
           <div className="text-xs font-bold text-[#17271d]">Publish directly</div>
-          <div className="mt-1 text-[10px] text-[#718078]">{creator && !canDirectPublish ? 'Reconnect with video.publish to enable.' : 'Post to the profile from DSP SMART.'}</div>
+          <div className="mt-1 text-[10px] text-[#718078]">{!creator ? 'Load TikTok account to verify permission.' : !canDirectPublish ? 'Reconnect with video.publish to enable.' : 'Post to the profile from DSP SMART.'}</div>
         </button>
         <button
           type="button"
           onClick={() => { setMode('draft'); setConsent(false); }}
-          disabled={Boolean(creator && !canUploadDraft)}
+          disabled={!creator || !canUploadDraft}
           className={`rounded-lg border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-40 ${mode === 'draft' ? 'border-[#111] bg-[#f6f6f6]' : 'border-[#e3e9e5]'}`}
         >
           <div className="text-xs font-bold text-[#17271d]">Send as TikTok draft</div>
-          <div className="mt-1 text-[10px] text-[#718078]">{creator && !canUploadDraft ? 'Reconnect with video.upload to enable.' : 'Finish editing and publish inside TikTok.'}</div>
+          <div className="mt-1 text-[10px] text-[#718078]">{!creator ? 'Load TikTok account to verify permission.' : !canUploadDraft ? 'Reconnect with video.upload to enable.' : 'Finish editing and publish inside TikTok.'}</div>
         </button>
       </div>
 
       {!creator && (
         <p className="rounded-lg border border-[#e6ece8] bg-[#f8faf8] p-3 text-[11px] leading-5 text-[#627167]">
-          Load your connected creator settings before direct publishing. TikTok requires the live privacy and interaction options for each post.
+          Click <strong>Load TikTok account</strong> above first. DSP SMART will refresh your TikTok session and verify both publishing permissions before enabling Draft Upload or Direct Post.
         </p>
       )}
 
