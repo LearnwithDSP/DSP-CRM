@@ -16,7 +16,7 @@ export const SalesThankYouPage: React.FC = () => (
       <motion.section initial={{ opacity: 0, y: 22 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .55 }} className="mx-auto mt-14 max-w-3xl text-center">
         <span className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-[#a4f53b] text-[#07150d] shadow-xl shadow-[#a4f53b]/10"><CheckCircle2 className="h-8 w-8" /></span>
         <p className="mt-7 text-xs font-extrabold uppercase tracking-[.2em] text-[#a4f53b]">Request received</p>
-        <h1 className="mt-4 text-4xl font-black leading-tight tracking-[-.04em] sm:text-6xl">Your next chapter of connected work starts here.</h1>
+        <h1 className="mt-4 text-4xl !font-black !text-white leading-tight tracking-[-.04em] drop-shadow-[0_2px_14px_rgba(0,0,0,0.35)] sm:text-6xl">Your next chapter of connected work starts here.</h1>
         <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-[#c2d3c8] sm:text-lg">Thank you for requesting a DSP SMART demo. Our team is ready to help you see how one connected platform can bring your clients, people, marketing and operations together.</p>
       </motion.section>
 
