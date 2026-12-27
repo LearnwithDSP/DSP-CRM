@@ -698,8 +698,31 @@ test('Timezone conversion & weekday slot expansion are deterministic across IANA
 
 test('Content Studio end-to-end: brainstorm, unscheduled multi-day plan, optional creative upload/Range streaming/cleanup, approve, move date in-place, schedule, and tenant isolation', async () => {
   const capturedPrompts: string[] = [];
-  const harness = makeContentTestHarness({ capturedPrompts });
+  const mockMetaFetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.includes('/me/accounts')) {
+      return new Response(JSON.stringify({
+        data: [{
+          id: '5544332211',
+          name: 'Vision Planet Page',
+          access_token: 'PAGE_ACCESS_TOKEN_1',
+          instagram_business_account: { id: '17841400001', username: 'visionplanet.clinic' },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ error: { message: 'Unexpected Meta URL' } }), { status: 400 });
+  }) as typeof fetch;
+  const harness = makeContentTestHarness({ capturedPrompts, fetchImpl: mockMetaFetch });
   const baseUrl = await harness.start();
+  harness.serviceDb.__state.tables.integration_connections.push({
+    id: '33333333-3333-4333-8333-333333333330',
+    organization_id: ORG_VISION,
+    provider_key: 'meta_social',
+    category: 'social',
+    status: 'connected',
+    external_account_id: '5544332211',
+    account_label: 'Vision Planet Social',
+  });
 
   const headers = {
     'Content-Type': 'application/json',
@@ -753,6 +776,23 @@ test('Content Studio end-to-end: brainstorm, unscheduled multi-day plan, optiona
 
     const [post1, post2, post3] = genJson.posts;
 
+    // Use a connected Facebook Page and text format so the no-creative scheduling
+    // case remains valid under the connected-destination publishing rules.
+    const preparePost1 = await fetch(`${baseUrl}/api/content/posts/${post1.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        platform: 'facebook',
+        format: 'article',
+        targetAccounts: [{
+          id: 'fb:5544332211',
+          platform: 'facebook',
+          label: 'Facebook Page · Vision Planet Page',
+        }],
+      }),
+    });
+    assert.equal(preparePost1.status, 200);
+
     // 3. Individual scheduling rejects unapproved post (422)
     const unapprovedSched = await fetch(`${baseUrl}/api/content/posts/${post1.id}/schedule`, {
       method: 'PATCH',
@@ -780,6 +820,11 @@ test('Content Studio end-to-end: brainstorm, unscheduled multi-day plan, optiona
         scheduledDate: '2026-12-21',
         scheduledTime: '09:30',
         timezone: 'Africa/Lagos',
+        targetAccounts: [{
+          id: 'fb:5544332211',
+          platform: 'facebook',
+          label: 'Facebook Page · Vision Planet Page',
+        }],
       }),
     });
     assert.equal(sched1Res.status, 200);
