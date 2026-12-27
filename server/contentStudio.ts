@@ -334,6 +334,7 @@ export function mapContentPostRow(row: any, orgName = 'Workspace'): ContentPost 
     mediaFileName: row.media_file_name || null,
     targetAccountId: row.target_account_id || null,
     targetAccountLabel: row.target_account_label || null,
+    targetAccounts: Array.isArray(row.target_accounts) ? row.target_accounts : [],
     externalPostId: row.external_post_id || null,
     publishedAt: row.published_at || null,
     cancelledAt: row.cancelled_at || null,
@@ -1391,7 +1392,7 @@ export function registerContentStudioRoutes(
           .order('created_at', { ascending: false })
           .limit(25),
         postsQuery,
-        fetchConnectedMetaSocialChannels(db, orgId, fetchImpl),
+        fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl),
       ]);
 
       const orgName = orgRes.data?.name || 'Workspace';
@@ -1412,7 +1413,7 @@ export function registerContentStudioRoutes(
         plans: plansRes.error && isMissingTableError(plansRes.error) ? [] : (plansRes.data || []).map(mapContentPlanRow),
         posts: (postsRes.data || []).map((p: any) => mapContentPostRow(p, orgName)),
         connectedChannels: {
-          metaSocialConnected: metaChannels.connected,
+          metaSocialConnected: metaChannels.metaSocialConnected,
           channels: metaChannels.channels,
           note: metaChannels.note || null,
         },
