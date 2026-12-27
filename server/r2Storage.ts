@@ -752,6 +752,7 @@ function bucket(bucketOverride?: string): string {
   return value;
 }
 export interface BrowserCorsStatus {
+  provider: StorageProvider;
   configured: boolean;
   verified: boolean;
   ruleCount: number;
@@ -781,9 +782,15 @@ function isMissingCorsConfiguration(error: any): boolean {
   return String(error?.name || error?.Code || error?.code || '') === 'NoSuchCORSConfiguration';
 }
 
+export function supportsBrowserCorsConfiguration(provider: StorageProvider): boolean {
+  // Both providers expose bucket-level CORS through the S3-compatible API.
+  return provider === 'backblaze-b2' || provider === 'r2';
+}
+
 export async function getStorageBrowserCorsStatus(): Promise<BrowserCorsStatus> {
-  if (resolveStorageProvider() !== 'backblaze-b2') {
-    throw new Error('The configured media service does not support this browser-upload verification flow.');
+  const provider = resolveStorageProvider();
+  if (!supportsBrowserCorsConfiguration(provider)) {
+    throw new Error('The configured object-storage provider does not support S3-compatible browser-upload CORS.');
   }
   const s3 = client();
   let rules: any[] = [];
@@ -807,6 +814,7 @@ export async function getStorageBrowserCorsStatus(): Promise<BrowserCorsStatus> 
     exposedHeaders.some((header: string) => header.toLowerCase() === 'etag')
   );
   return {
+    provider,
     configured: Boolean(rule),
     verified,
     ruleCount: rules.length,
@@ -817,8 +825,9 @@ export async function getStorageBrowserCorsStatus(): Promise<BrowserCorsStatus> 
 }
 
 export async function configureStorageBrowserCors(): Promise<BrowserCorsStatus> {
-  if (resolveStorageProvider() !== 'backblaze-b2') {
-    throw new Error('The configured media service does not support this browser-upload configuration flow.');
+  const provider = resolveStorageProvider();
+  if (!supportsBrowserCorsConfiguration(provider)) {
+    throw new Error('The configured object-storage provider does not support S3-compatible browser-upload CORS.');
   }
   const s3 = client();
   let existingRules: any[] = [];
