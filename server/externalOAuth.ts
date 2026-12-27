@@ -185,8 +185,9 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
       const redirectUri = callbackUri(provider);
       if (session.redirect_uri !== redirectUri) return oauthError(res, 'The registered callback URL does not match this authorization.');
 
-      // OAuth callbacks are unauthenticated browser redirects. Re-check the initiating
-      // user's active workspace membership for every provider before accepting tokens.
+      // The one-time state has been claimed. Re-check the initiating user's active
+      // workspace membership before exchanging or storing any provider token.
+      // This applies to Gmail, TikTok Social and TikTok Ads alike.
       const { data: activeMembership, error: membershipError } = await serviceDb
         .from('organization_members')
         .select('id')
