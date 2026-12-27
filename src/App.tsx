@@ -48,12 +48,19 @@ import {
 } from './components/billing/ContextualUpgradeBanner';
 import { ModalShell } from './components/ui/DataPrimitives';
 import type { NavSectionKey } from './types/dspSmart';
+import {
+  APP_BASE_URL,
+  PUBLIC_SITE_URL,
+  isAppExperienceHost,
+  resolveDomainSurfaceRedirect,
+} from './utils/domainRouting';
 
 type PublicView = 'home' | 'sales_pitch' | 'login' | 'register' | 'admin_login' | 'thank_you' | 'help' | 'privacy' | 'terms';
 
 function resolveInitialPublicView(): PublicView {
   if (typeof window === 'undefined') return 'home';
   const path = window.location.pathname.toLowerCase();
+  if (path === '/' && isAppExperienceHost(window.location.hostname)) return 'login';
   if (path.startsWith('/help')) return 'help';
   if (path.startsWith('/privacy-policy')) return 'privacy';
   if (path.startsWith('/terms-of-service')) return 'terms';
@@ -110,6 +117,16 @@ const DspSmartShell: React.FC = () => {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const redirect = resolveDomainSurfaceRedirect(
+      window.location.hostname,
+      window.location.pathname,
+      window.location.search,
+      window.location.hash
+    );
+    if (redirect) {
+      window.location.replace(redirect);
+      return;
+    }
     const onPopState = () => {
       setPublicView(resolveInitialPublicView());
       setIsStaffInviteRoute(window.location.pathname.toLowerCase().startsWith('/staff-invite'));
@@ -121,6 +138,15 @@ const DspSmartShell: React.FC = () => {
   useEffect(() => {
     if (!user) {
       const path = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
+      const isRecoveryLink = typeof window !== 'undefined' && (
+        new URLSearchParams(window.location.search).get('type') === 'recovery' ||
+        window.location.hash.includes('type=recovery')
+      );
+      if (typeof window !== 'undefined' && path === '/' && isAppExperienceHost(window.location.hostname) && !isRecoveryLink) {
+        window.history.replaceState({}, '', '/login');
+        setPublicView('login');
+        return;
+      }
       if (path === '/admin-dashboard') {
         window.history.replaceState({}, '', '/platform-admin');
         setPublicView('admin_login');
@@ -153,6 +179,20 @@ const DspSmartShell: React.FC = () => {
       if (path === '/' && requestedModule && allowedModules.has(requestedModule)) {
         setPublicView('home');
         if (sectionAllowed(requestedModule)) setCurrentSection(requestedModule as any);
+        return;
+      }
+      const isRecoveryLink =
+        new URLSearchParams(window.location.search).get('type') === 'recovery' ||
+        window.location.hash.includes('type=recovery');
+      if (path === '/' && isAppExperienceHost(window.location.hostname) && !isRecoveryLink) {
+        const dashboardSlug =
+          (user.email || '').split('@')[0] || user.fullName || 'workspace';
+        const appLandingPath = user.isPlatformSuperAdmin || isPlatformAdmin
+          ? '/admin-dashboard'
+          : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
+        setPublicView('home');
+        setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard');
+        window.history.replaceState({}, '', appLandingPath);
         return;
       }
       if (path === '/admin-dashboard') {
@@ -208,6 +248,16 @@ const DspSmartShell: React.FC = () => {
   }, [user, isPlatformAdmin, currentSection, workspace, workspace?.permissions.join('|')]);
 
   const navigatePublic = (view: PublicView, targetPath: string) => {
+    if (typeof window !== 'undefined') {
+      if (view === 'home' && isAppExperienceHost(window.location.hostname)) {
+        window.location.assign(`${PUBLIC_SITE_URL}${targetPath}`);
+        return;
+      }
+      if ((view === 'login' || view === 'register' || view === 'admin_login') && !isAppExperienceHost(window.location.hostname)) {
+        window.location.assign(`${APP_BASE_URL}${targetPath}`);
+        return;
+      }
+    }
     window.scrollTo({ top: 0 });
     if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
@@ -224,15 +274,16 @@ const DspSmartShell: React.FC = () => {
       ? '/admin-dashboard'
       : (workspace?.permissions.includes('*') || workspace?.permissions.some((p) => ['reports.read', 'org.manage', 'dashboard.read'].includes(p)))
         ? 'dashboard' : 'staff_portal';
-    if (target === 'dashboard' || target === 'staff_portal') {
-      setCurrentSection(target);
-      const slug = (user.email || '').split('@')[0] || 'workspace';
-      const path = target === 'staff_portal' ? '/staff-portal' : `/${slug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
-      window.history.pushState({}, '', path);
-    } else {
-      setCurrentSection('platform_admin');
-      window.history.pushState({}, '', '/admin-dashboard');
+    const slug = (user.email || '').split('@')[0] || 'workspace';
+    const path = target === 'dashboard'
+      ? `/${slug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`
+      : target === 'staff_portal' ? '/staff-portal' : '/admin-dashboard';
+    if (!isAppExperienceHost(window.location.hostname)) {
+      window.location.assign(`${APP_BASE_URL}${path}`);
+      return;
     }
+    setCurrentSection(target);
+    window.history.pushState({}, '', path);
   };
 
   if (loading) {
@@ -255,8 +306,8 @@ const DspSmartShell: React.FC = () => {
   if (publicView === 'sales_pitch') {
     return (
       <PublicSalesPage
-        onLogin={() => user ? setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard') : navigatePublic('login', '/login')}
-        onStartTrial={() => user ? setCurrentSection('dashboard') : navigatePublic('register', '/register')}
+        onLogin={() => { window.location.assign(`${APP_BASE_URL}/login`); }}
+        onStartTrial={() => { window.location.assign(`${APP_BASE_URL}/register`); }}
         isAuthenticated={Boolean(user)}
         onDashboard={user ? goToDashboard : undefined}
       />
@@ -272,7 +323,7 @@ const DspSmartShell: React.FC = () => {
       <AuthScreen
         key="recovery"
         initialMode="login"
-        onBackToHome={() => navigatePublic('home', '/')}
+        onBackToHome={() => { window.location.assign(`${PUBLIC_SITE_URL}/`); }}
       />
     );
   }
@@ -292,8 +343,8 @@ const DspSmartShell: React.FC = () => {
     if (publicView === 'home') {
       return (
         <PublicHomepage
-          onLogin={() => navigatePublic('login', '/login')}
-          onStartTrial={() => navigatePublic('register', '/register')}
+          onLogin={() => { window.location.assign(`${APP_BASE_URL}/login`); }}
+          onStartTrial={() => { window.location.assign(`${APP_BASE_URL}/register`); }}
         />
       );
     }
@@ -302,7 +353,7 @@ const DspSmartShell: React.FC = () => {
         key={publicView}
         initialMode={publicView === 'register' ? 'register' : 'login'}
         isPlatformAdminPortal={publicView === 'admin_login'}
-        onBackToHome={() => navigatePublic('home', '/')}
+        onBackToHome={() => { window.location.assign(`${PUBLIC_SITE_URL}/`); }}
       />
     );
   }
