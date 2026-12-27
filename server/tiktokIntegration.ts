@@ -1,6 +1,7 @@
 import type { Express, Response, NextFunction } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadAssetBinaryForOrgDb } from './paddyBrandRepo.ts';
+import { normalizeTikTokTokenResponse } from './externalOAuth.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (req: any, res: Response, orgId: string, permission?: string | string[]) => Promise<boolean>;
@@ -16,6 +17,8 @@ interface TikTokTokenBundle {
   access_token: string;
   refresh_token?: string;
   expires_at?: string | null;
+  refresh_expires_at?: string | null;
+  token_type?: string;
   open_id?: string;
   account_label?: string;
   scopes?: string[];
@@ -113,18 +116,39 @@ async function providerBundle(
         }),
         signal: AbortSignal.timeout(15000),
       });
-      const refresh = await refreshRes.json().catch(() => null) as any;
-      if (!refreshRes.ok || !refresh?.data?.access_token) {
+      const refreshPayload = await refreshRes.json().catch(() => null) as unknown;
+      // Current TikTok OAuth returns flat token fields; retain compatibility with
+      // the older nested { data: { ... } } envelope used by earlier integrations.
+      const refresh = normalizeTikTokTokenResponse(refreshPayload);
+      const nextAccessToken = safeText(refresh.access_token, 4000);
+      if (!refreshRes.ok || !nextAccessToken) {
+        console.warn('[TikTok Social] access-token refresh was rejected', {
+          status: refreshRes.status,
+          error: safeText(refresh.error, 100) || undefined,
+          errorDescription: safeText(refresh.error_description, 240) || undefined,
+          logId: safeText(refresh.log_id, 100) || undefined,
+        });
         throw new Error('TikTok could not refresh the social access token. Reconnect the TikTok account.');
       }
+      const scopeValue = refresh.scope;
+      const refreshedScopes = Array.isArray(scopeValue)
+        ? scopeValue.map((scope) => safeText(scope, 120)).filter(Boolean)
+        : typeof scopeValue === 'string'
+          ? scopeValue.split(',').map((scope) => safeText(scope, 120)).filter(Boolean)
+          : bundle.scopes || [];
       bundle = {
         ...bundle,
-        access_token: refresh.data.access_token,
-        refresh_token: refresh.data.refresh_token || bundle.refresh_token,
-        expires_at: refresh.data.expires_in
-          ? new Date(Date.now() + Number(refresh.data.expires_in) * 1000).toISOString()
+        access_token: nextAccessToken,
+        refresh_token: safeText(refresh.refresh_token, 4000) || bundle.refresh_token,
+        expires_at: Number(refresh.expires_in) > 0
+          ? new Date(Date.now() + Number(refresh.expires_in) * 1000).toISOString()
           : bundle.expires_at || null,
-        scopes: String(refresh.data.scope || (bundle.scopes || []).join(',')).split(',').filter(Boolean),
+        refresh_expires_at: Number(refresh.refresh_expires_in) > 0
+          ? new Date(Date.now() + Number(refresh.refresh_expires_in) * 1000).toISOString()
+          : bundle.refresh_expires_at || null,
+        open_id: safeText(refresh.open_id, 200) || bundle.open_id,
+        token_type: safeText(refresh.token_type, 40) || bundle.token_type || 'Bearer',
+        scopes: refreshedScopes,
       };
       const { error: saveError } = await db.rpc('store_provider_secret', {
         p_organization_id: orgId,
@@ -133,12 +157,15 @@ async function providerBundle(
         p_name: `dsp-crm-${provider}-${orgId}`,
       });
       if (saveError) throw new Error('The refreshed TikTok credentials could not be saved securely.');
-      await db.from('integration_connections').update({
+      const { error: connectionUpdateError } = await db.from('integration_connections').update({
         token_expires_at: bundle.expires_at || null,
         granted_scopes: bundle.scopes || [],
         last_synced_at: new Date().toISOString(),
         error_detail: null,
       }).eq('organization_id', orgId).eq('provider_key', provider);
+      if (connectionUpdateError) {
+        console.warn('[TikTok Social] refreshed token saved but connection metadata could not be updated');
+      }
     }
   }
 
