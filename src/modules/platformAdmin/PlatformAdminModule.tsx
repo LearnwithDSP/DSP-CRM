@@ -61,7 +61,7 @@ export const PlatformAdminModule: React.FC = () => {
   const [r2Diagnostic, setR2Diagnostic] = useState<Record<string, any> | null>(null);
   const [r2DiagnosticLoading, setR2DiagnosticLoading] = useState(false);
   const [r2DiagnosticError, setR2DiagnosticError] = useState<string | null>(null);
-  const [browserUploadStatus, setBrowserUploadStatus] = useState<{ verified: boolean; ruleCount: number } | null>(null);
+  const [browserUploadStatus, setBrowserUploadStatus] = useState<{ provider?: 'r2' | 'backblaze-b2'; verified: boolean; ruleCount: number } | null>(null);
   const [browserUploadLoading, setBrowserUploadLoading] = useState(false);
   const [browserUploadError, setBrowserUploadError] = useState<string | null>(null);
 
@@ -133,7 +133,7 @@ export const PlatformAdminModule: React.FC = () => {
     setBrowserUploadLoading(true);
     setBrowserUploadError(null);
     try {
-      const status = await apiRequest<{ verified: boolean; ruleCount: number }>(
+      const status = await apiRequest<{ provider?: 'r2' | 'backblaze-b2'; verified: boolean; ruleCount: number }>(
         '/api/platform-admin/browser-upload-access/configure',
         { method: 'POST', body: JSON.stringify({}) }
       );
@@ -392,7 +392,7 @@ export const PlatformAdminModule: React.FC = () => {
             </div>
             {browserUploadStatus?.verified && (
               <div role="status" className="rounded-lg border border-[#d5eadb] bg-[#f5fbf6] p-3 text-xs text-[#22643b]">
-                Browser upload permissions are configured and verified. {browserUploadStatus.ruleCount} rule(s) are present.
+                Browser upload permissions are configured and verified for {browserUploadStatus.provider === 'backblaze-b2' ? 'Backblaze B2' : 'Cloudflare R2'}. {browserUploadStatus.ruleCount} rule(s) are present.
               </div>
             )}
             {browserUploadError && <div role="alert" className="rounded-lg border border-[#f5c2c2] bg-[#fff7f7] p-3 text-xs text-[#9d3434]">{browserUploadError}</div>}

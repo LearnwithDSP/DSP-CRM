@@ -6,6 +6,7 @@ import { createApiApp } from '../server.ts';
 import {
   classifyR2Error,
   DSP_BROWSER_UPLOAD_ORIGINS,
+  supportsBrowserCorsConfiguration,
   createR2Client,
   resolveR2EndpointInfo,
   resolveR2ForcePathStyle,
@@ -13,6 +14,11 @@ import {
   type R2SafeErrorSnapshot,
 } from '../server/r2Storage.ts';
 import { GetObjectCommand, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
+
+test('browser multipart CORS configuration supports both Backblaze B2 and Cloudflare R2', () => {
+  assert.equal(supportsBrowserCorsConfiguration('backblaze-b2'), true);
+  assert.equal(supportsBrowserCorsConfiguration('r2'), true);
+});
 
 test('Backblaze browser multipart CORS allowlist includes canonical DSP SMART production and sandbox origins', () => {
   assert.ok(DSP_BROWSER_UPLOAD_ORIGINS.includes('https://app.dsp-smart.com.ng'));
