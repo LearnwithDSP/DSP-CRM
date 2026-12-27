@@ -270,8 +270,8 @@ const DspSmartShell: React.FC = () => {
 
   const goToDashboard = () => {
     if (!user) return;
-    const target = user.isPlatformSuperAdmin || isPlatformAdmin
-      ? '/admin-dashboard'
+    const target: NavSectionKey = user.isPlatformSuperAdmin || isPlatformAdmin
+      ? 'platform_admin'
       : (workspace?.permissions.includes('*') || workspace?.permissions.some((p) => ['reports.read', 'org.manage', 'dashboard.read'].includes(p)))
         ? 'dashboard' : 'staff_portal';
     const slug = (user.email || '').split('@')[0] || 'workspace';
