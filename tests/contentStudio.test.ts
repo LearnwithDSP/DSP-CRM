@@ -8,13 +8,15 @@ import {
   expandPlannedDates,
   localDateTimeToUtcIso,
   processDueContentPosts,
+  resolveConnectedSocialTargets,
   utcIsoToLocalParts,
+  validatePublishingMediaForTargets,
 } from '../server/contentStudio.ts';
 import type { OpenAiTextClient } from '../server/paddyArchitect.ts';
 import type { OpenAiImageGenerator } from '../server/paddyCreativeStudio.ts';
 import { setR2TestHooks } from '../server/r2Storage.ts';
 import { formatContentStudioError } from '../src/modules/content/contentErrorHelper.ts';
-import type { UserProfile } from '../src/types/dspSmart.ts';
+import type { SocialChannelTarget, UserProfile } from '../src/types/dspSmart.ts';
 import {
   ORG_OTHER,
   ORG_VISION,
@@ -584,6 +586,99 @@ function makeContentTestHarness(options: {
     },
   };
 }
+
+test('Content Studio destination selection only accepts live channels and shared supported formats', () => {
+  const facebook: SocialChannelTarget = {
+    id: 'fb:page-1',
+    platform: 'facebook',
+    label: 'Facebook Page · DSP SMART',
+    pageId: 'page-1',
+    canPublishDirectly: true,
+    supportedFormats: ['static', 'carousel', 'video', 'article'],
+  };
+  const instagram: SocialChannelTarget = {
+    id: 'ig:instagram-1',
+    platform: 'instagram',
+    label: 'Instagram Business · @dsp-smart',
+    pageId: 'page-1',
+    instagramBusinessAccountId: 'instagram-1',
+    canPublishDirectly: true,
+    supportedFormats: ['static', 'carousel', 'video', 'short'],
+  };
+  const tiktok: SocialChannelTarget = {
+    id: 'tt:org-1',
+    platform: 'tiktok',
+    label: 'TikTok · dsp-smart',
+    canPublishDirectly: true,
+    canUploadDraft: true,
+    supportedFormats: ['video', 'short'],
+  };
+
+  const metaSelection = resolveConnectedSocialTargets(
+    [
+      { id: facebook.id, platform: facebook.platform, label: facebook.label },
+      { id: instagram.id, platform: instagram.platform, label: instagram.label },
+    ],
+    [facebook, instagram, tiktok],
+    'carousel'
+  );
+  assert.equal(metaSelection.error, undefined);
+  assert.deepEqual(metaSelection.targets.map((target) => target.id), [facebook.id, instagram.id]);
+
+  const mixedSelection = resolveConnectedSocialTargets(
+    [
+      { id: facebook.id, platform: facebook.platform, label: facebook.label },
+      { id: tiktok.id, platform: tiktok.platform, label: tiktok.label },
+    ],
+    [facebook, instagram, tiktok],
+    'carousel'
+  );
+  assert.match(mixedSelection.error || '', /does not support the carousel format/);
+
+  const unsupportedAccount = resolveConnectedSocialTargets(
+    [{ id: 'li:page-1', platform: 'linkedin', label: 'LinkedIn Page' }],
+    [facebook, instagram, tiktok],
+    'static'
+  );
+  assert.match(unsupportedAccount.error || '', /no longer connected/);
+});
+
+test('Content Studio blocks unsupported media combinations before connected-channel approval or scheduling', () => {
+  const tiktok: SocialChannelTarget = {
+    id: 'tt:org-1',
+    platform: 'tiktok',
+    label: 'TikTok · dsp-smart',
+    canPublishDirectly: true,
+    canUploadDraft: true,
+    supportedFormats: ['video', 'short'],
+  };
+  const instagram: SocialChannelTarget = {
+    id: 'ig:instagram-1',
+    platform: 'instagram',
+    label: 'Instagram Business · @dsp-smart',
+    pageId: 'page-1',
+    instagramBusinessAccountId: 'instagram-1',
+    canPublishDirectly: true,
+    supportedFormats: ['static', 'carousel', 'video', 'short'],
+  };
+
+  assert.equal(
+    validatePublishingMediaForTargets({ channels: [tiktok], format: 'video', mimeType: 'video/mp4' }),
+    null
+  );
+  assert.match(
+    validatePublishingMediaForTargets({ channels: [tiktok], format: 'video', mimeType: 'image/jpeg' }) || '',
+    /video creative/
+  );
+  assert.match(
+    validatePublishingMediaForTargets({ channels: [instagram], format: 'static', mimeType: null }) || '',
+    /needs an image creative/
+  );
+  assert.match(
+    validatePublishingMediaForTargets({ channels: [instagram], format: 'carousel', mimeType: 'image/jpeg', mediaAssetIds: ['one'] }) || '',
+    /2–10 image slides/
+  );
+});
 
 test('Timezone conversion & weekday slot expansion are deterministic across IANA timezones', () => {
   // Africa/Lagos is UTC+1 year-round -> 09:30 local == 08:30:00.000Z
