@@ -1863,12 +1863,14 @@ STRICT RULES:
       }
 
       let selectedTargets: SocialChannelTarget[] = [];
-      if (body.targetAccounts !== undefined) {
+      if (Array.isArray(body.targetAccounts) && body.targetAccounts.length > 0) {
         const liveChannels = await fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl);
         const selection = resolveConnectedSocialTargets(body.targetAccounts, liveChannels.channels, format);
         if (selection.error) return res.status(400).json({ error: selection.error });
         selectedTargets = selection.targets;
         platform = selectedTargets[0].platform;
+      } else if (Array.isArray(body.targetAccounts) && body.status !== 'draft') {
+        return res.status(400).json({ error: 'Select at least one connected social account before sending this post for approval.' });
       }
 
       const targetDate =
@@ -2097,6 +2099,27 @@ STRICT RULES:
         patch.media_kind = 'image';
         patch.media_file_name = firstSlide.file_name;
         patch.creative_source = 'library';
+      }
+
+      if (body.targetAccounts !== undefined) {
+        if (!Array.isArray(body.targetAccounts)) return res.status(400).json({ error: 'Publishing account selection must be a list.' });
+        if (body.targetAccounts.length === 0) {
+          if (body.status !== 'draft' && existing.status !== 'draft') {
+            return res.status(400).json({ error: 'Select at least one connected social account before saving this post.' });
+          }
+          patch.target_accounts = [];
+          patch.target_account_id = null;
+          patch.target_account_label = null;
+        } else {
+          const liveChannels = await fetchConnectedSocialPublishingChannels(db, orgId, fetchImpl);
+          const currentFormat = (patch.format || existing.format) as ContentPost['format'];
+          const selection = resolveConnectedSocialTargets(body.targetAccounts, liveChannels.channels, currentFormat);
+          if (selection.error) return res.status(400).json({ error: selection.error });
+          patch.target_accounts = selection.targets;
+          patch.target_account_id = selection.targets[0].id;
+          patch.target_account_label = selection.targets[0].label;
+          patch.platform = selection.targets[0].platform;
+        }
       }
 
       let previousMediaToCleanup: string | null = null;
