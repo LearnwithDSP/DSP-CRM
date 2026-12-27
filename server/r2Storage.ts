@@ -778,8 +778,13 @@ export const DSP_BROWSER_UPLOAD_ORIGINS = [
   'http://localhost:5173',
 ] as const;
 
-function isMissingCorsConfiguration(error: any): boolean {
-  return String(error?.name || error?.Code || error?.code || '') === 'NoSuchCORSConfiguration';
+export function isMissingCorsConfiguration(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { name?: unknown; Code?: unknown; code?: unknown };
+  const errorName = String(candidate.name || candidate.Code || candidate.code || '')
+    .replace(/[^a-z]/gi, '')
+    .toLowerCase();
+  return errorName === 'nosuchcorsconfiguration';
 }
 
 export function supportsBrowserCorsConfiguration(provider: StorageProvider): boolean {
