@@ -328,6 +328,89 @@ export function registerExternalOAuthRoutes(app: Express, { serviceDb, requireAu
     }
   });
 
+  app.delete('/api/integrations/tiktok_social/connection', requireAuth, async (req: any, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
+    const orgId = text(req.headers['x-organization-id']);
+    if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
+    if (!(await assertOrgAccess(req, res, orgId, 'integrations.write'))) return;
+
+    // Read the access token only on the server so the provider can revoke this app grant.
+    let accessToken = '';
+    try {
+      const { data, error } = await serviceDb.rpc('get_provider_secret', {
+        p_organization_id: orgId,
+        p_provider_key: 'tiktok_social',
+      });
+      if (!error && typeof data === 'string' && data) {
+        try {
+          const secret = JSON.parse(data) as Record<string, unknown>;
+          accessToken = text(secret.access_token, 4000);
+        } catch {
+          // Older installations may have stored a raw token string.
+          accessToken = text(data, 4000);
+        }
+      }
+    } catch {
+      // A missing or expired token must not prevent local disconnection.
+    }
+
+    let providerRevoked = false;
+    const config = credentials('tiktok_social');
+    if (accessToken && config.clientId && config.clientSecret) {
+      try {
+        const revokeRes = await fetchImpl('https://open.tiktokapis.com/v2/oauth/revoke/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Cache-Control': 'no-cache' },
+          body: new URLSearchParams({
+            client_key: config.clientId,
+            client_secret: config.clientSecret,
+            token: accessToken,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        providerRevoked = revokeRes.ok;
+      } catch {
+        providerRevoked = false;
+      }
+    }
+
+    const { error: deleteError } = await serviceDb.rpc('delete_provider_secret', {
+      p_organization_id: orgId,
+      p_provider_key: 'tiktok_social',
+    });
+    if (deleteError) {
+      console.error('[TikTok Social disconnect] secure token deletion failed');
+      return res.status(503).json({ error: 'TikTok could not be disconnected safely. The stored credential was not changed.' });
+    }
+
+    const { error: connectionError } = await serviceDb.from('integration_connections').upsert({
+      organization_id: orgId,
+      provider_key: 'tiktok_social',
+      category: 'social',
+      status: 'disconnected',
+      account_label: null,
+      account_count: 0,
+      external_account_id: null,
+      granted_scopes: [],
+      token_expires_at: null,
+      last_synced_at: new Date().toISOString(),
+      error_detail: null,
+    }, { onConflict: 'organization_id,provider_key' });
+    if (connectionError) {
+      console.error('[TikTok Social disconnect] connection status update failed');
+      return res.status(503).json({ error: 'The TikTok token was removed, but the connection status could not be updated. Refresh the page.' });
+    }
+
+    return res.json({
+      disconnected: true,
+      providerRevoked,
+      message: providerRevoked
+        ? 'TikTok disconnected and provider access revoked.'
+        : 'TikTok disconnected in DSP SMART. Provider-side revocation could not be confirmed.',
+    });
+  });
+
   app.get('/api/integrations/external/status', requireAuth, async (req: any, res: Response) => {
     if (!serviceDb) return res.status(503).json({ error: 'Secure provider storage is unavailable.' });
     const orgId = text(req.headers['x-organization-id']);
