@@ -28,6 +28,13 @@ test('app domain sends public content back to the public website', () => {
   assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/terms-of-service', ''), 'https://dsp-smart.com.ng/terms-of-service');
 });
 
+test('dashboard module deep links from the public host are routed to the app origin', () => {
+  assert.equal(
+    resolveDomainSurfaceRedirect('dsp-smart.com.ng', '/', '?module=content'),
+    'https://app.dsp-smart.com.ng/?module=content'
+  );
+});
+
 test('password recovery requests from the public host are routed to the app origin', () => {
   assert.equal(resolveDomainSurfaceRedirect('dsp-smart.com.ng', '/', '?type=recovery'), 'https://app.dsp-smart.com.ng/?type=recovery');
 });

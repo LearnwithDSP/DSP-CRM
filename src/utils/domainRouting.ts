@@ -48,9 +48,11 @@ export function resolveDomainSurfaceRedirect(
   const path = rawPath.length > 1 && rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath;
   const query = search.startsWith('?') ? search : search ? `?${search}` : '';
   const fragment = hash.startsWith('#') ? hash : hash ? `#${hash}` : '';
+  const params = new URLSearchParams(query);
   const recoveryLink =
-    new URLSearchParams(query).get('type') === 'recovery' ||
+    params.get('type') === 'recovery' ||
     fragment.includes('type=recovery');
+  const appModuleLink = params.has('module');
 
   if (isAppExperienceHost(host)) {
     // Marketing pages stay on the public site. The app root is handled by
@@ -63,6 +65,6 @@ export function resolveDomainSurfaceRedirect(
 
   // All non-public application routes, auth callbacks and dashboard paths
   // must live on the app origin. Password recovery is also app-only.
-  if (isPublicPath(path) && !(path === '/' && recoveryLink)) return null;
+  if (isPublicPath(path) && !(path === '/' && (recoveryLink || appModuleLink))) return null;
   return `${APP_BASE_URL}${path}${query}${fragment}`;
 }
