@@ -609,7 +609,7 @@ async function fetchConnectedSocialPublishingChannels(
   };
 }
 
-function resolveConnectedSocialTargets(
+export function resolveConnectedSocialTargets(
   requested: unknown,
   connectedChannels: SocialChannelTarget[],
   format: ContentPost['format']
@@ -646,7 +646,7 @@ function resolveConnectedSocialTargets(
     : { targets: [], error: 'Select at least one connected social account before saving this post.' };
 }
 
-function validatePublishingMediaForTargets(params: {
+export function validatePublishingMediaForTargets(params: {
   channels: SocialChannelTarget[];
   format: ContentPost['format'];
   mimeType?: string | null;
