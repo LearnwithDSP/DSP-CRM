@@ -2214,7 +2214,27 @@ STRICT RULES:
         });
       }
 
-      const { data: updated, error: updateErr } = await db
+            const nextStatus = (patch.status || existing.status) as ContentPostStatus;
+      const nextTargets = Array.isArray(patch.target_accounts)
+        ? patch.target_accounts as SocialChannelTarget[]
+        : Array.isArray(existing.target_accounts)
+          ? existing.target_accounts as SocialChannelTarget[]
+          : [];
+      if (nextStatus !== 'draft' && nextTargets.length) {
+        const mediaError = validatePublishingMediaForTargets({
+          channels: nextTargets,
+          format: (patch.format || existing.format) as ContentPost['format'],
+          mimeType: patch.media_mime_type !== undefined ? patch.media_mime_type : existing.media_mime_type,
+          mediaAssetIds: Array.isArray(patch.media_asset_ids)
+            ? patch.media_asset_ids.map(String)
+            : Array.isArray(existing.media_asset_ids)
+              ? existing.media_asset_ids.map(String)
+              : [],
+        });
+        if (mediaError) return res.status(400).json({ error: mediaError });
+      }
+
+const { data: updated, error: updateErr } = await db
         .from('content_posts')
         .update(patch)
         .eq('id', postId)
