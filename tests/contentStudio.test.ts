@@ -1051,14 +1051,22 @@ test('Due-post scheduler executes honestly: marks disconnected channels as manua
     });
     const liPost = await liCreate.json();
     await fetch(`${baseUrl}/api/content/posts/${liPost.id}/approve`, { method: 'POST', headers });
-    await fetch(`${baseUrl}/api/content/posts/${liPost.id}/schedule`, {
-      method: 'PATCH',
-      headers,
-      body: JSON.stringify({
-        scheduledDate: '2026-12-01',
-        scheduledTime: '08:00',
-        timezone: 'UTC',
-      }),
+
+    // This is a legacy manual-only LinkedIn item already in the calendar.
+    // New posts cannot choose LinkedIn in the connected-account composer.
+    const legacyLinkedInRow = harness.serviceDb.__state.tables.content_posts.find(
+      (row: any) => row.id === liPost.id
+    );
+    assert.ok(legacyLinkedInRow);
+    Object.assign(legacyLinkedInRow, {
+      status: 'scheduled',
+      scheduled_for: '2026-12-01T08:00:00.000Z',
+      target_date: '2026-12-01',
+      suggested_time: '08:00',
+      timezone: 'UTC',
+      target_account_id: null,
+      target_account_label: null,
+      target_accounts: [],
     });
 
     // Process due posts while LinkedIn is scheduled -> must NEVER falsely mark as 'published'
@@ -1131,6 +1139,11 @@ test('Due-post scheduler executes honestly: marks disconnected channels as manua
         scheduledDate: '2026-12-10',
         scheduledTime: '09:00',
         timezone: 'Africa/Lagos',
+        targetAccounts: [{
+          id: 'fb:5544332211',
+          platform: 'facebook',
+          label: 'Facebook Page · Vision Planet Page',
+        }],
         targetAccountId: 'fb:5544332211',
         targetAccountLabel: 'Facebook Page · Vision Planet Page',
       }),
