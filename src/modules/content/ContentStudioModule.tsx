@@ -107,7 +107,7 @@ const FORMATS: Array<{ value: ContentPost['format']; label: string }> = [
   { value: 'video', label: 'Video' },
   { value: 'short', label: 'Short / Reel' },
   { value: 'story', label: 'Story' },
-  { value: 'article', label: 'Article / Text' },
+  { value: 'article', label: 'Text post' },
 ];
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
@@ -517,7 +517,16 @@ export const ContentStudioModule: React.FC = () => {
     const savedTargetIds = post.targetAccounts?.map((target) => target.id).filter(Boolean)
       || (post.targetAccountId ? [post.targetAccountId] : []);
     setSchedChannelIds(savedTargetIds);
-    setEditPlatform(post.targetAccounts?.[0]?.platform || post.platform);
+    const savedChannels = connectedChannels.channels.filter((channel) => savedTargetIds.includes(channel.id));
+    setEditPlatform(savedChannels[0]?.platform || post.targetAccounts?.[0]?.platform || post.platform);
+    const savedCompatibleFormats = FORMATS.filter((format) =>
+      savedChannels.length > 0 && savedChannels.every((channel) => channel.supportedFormats.includes(format.value))
+    );
+    setEditFormat(
+      savedCompatibleFormats.length && !savedCompatibleFormats.some((format) => format.value === post.format)
+        ? savedCompatibleFormats[0].value
+        : post.format
+    );
     setChannelPickerOpen(false);
     clearModalError();
     setEditorOpen(true);
@@ -568,6 +577,11 @@ export const ContentStudioModule: React.FC = () => {
       setModalError('Enter a post title before attaching media or generating a visual.');
       return null;
     }
+    if (selectedPublishingChannels.length === 0) {
+      setChannelPickerOpen(true);
+      setModalError('Select at least one connected social account before preparing a post for publishing.');
+      return null;
+    }
     const created = await apiRequest<ContentPost>('/api/content/posts', {
       method: 'POST',
       headers: { 'X-Organization-Id': effectiveOrgId },
@@ -585,7 +599,7 @@ export const ContentStudioModule: React.FC = () => {
         targetDate: editTargetDate || null,
         suggestedTime: editSuggestedTime,
         timezone: schedTz,
-        status: 'awaiting_approval',
+        status: 'draft',
       }),
     });
     setEditingPostId(created.id);
@@ -1441,7 +1455,7 @@ export const ContentStudioModule: React.FC = () => {
       const nextFormats = FORMATS.filter((format) =>
         nextChannels.every((item) => item.supportedFormats.includes(format.value))
       );
-      setEditFormat((current) => nextFormats.includes(FORMATS.find((format) => format.value === current)!) ? current : nextFormats[0]?.value || 'static');
+      setEditFormat((current) => nextFormats.some((format) => format.value === current) ? current : nextFormats[0]?.value || 'static');
     }
   };
   const selectedTargetPayload = selectedPublishingChannels.map(({ id, platform, label }) => ({ id, platform, label }));
