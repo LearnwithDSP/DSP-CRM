@@ -513,6 +513,7 @@ async function fetchConnectedMetaSocialChannels(
         label: `Facebook Page · ${page.name || page.id}`,
         pageId: page.id,
         canPublishDirectly: true,
+        supportedFormats: ['static', 'carousel', 'video', 'article'],
       });
       if (page.instagram_business_account?.id) {
         const igId = String(page.instagram_business_account.id);
@@ -528,6 +529,7 @@ async function fetchConnectedMetaSocialChannels(
           pageId: page.id,
           instagramBusinessAccountId: igId,
           canPublishDirectly: true,
+          supportedFormats: ['static', 'carousel', 'video', 'short'],
         });
       }
     }
@@ -548,6 +550,62 @@ async function fetchConnectedMetaSocialChannels(
       note: err?.message || 'Could not query connected Meta Social channels.',
     };
   }
+}
+
+async function fetchConnectedSocialPublishingChannels(
+  db: SupabaseClient,
+  orgId: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ metaSocialConnected: boolean; channels: SocialChannelTarget[]; note: string | null }> {
+  const meta = await fetchConnectedMetaSocialChannels(db, orgId, fetchImpl);
+  const channels: SocialChannelTarget[] = [...meta.channels];
+  let tiktokNote: string | null = null;
+
+  const { data: tiktokConnection, error: tiktokConnectionError } = await db
+    .from('integration_connections')
+    .select('status, account_label, granted_scopes')
+    .eq('organization_id', orgId)
+    .eq('provider_key', 'tiktok_social')
+    .maybeSingle();
+
+  if (tiktokConnectionError) {
+    tiktokNote = 'TikTok connection status could not be verified.';
+  } else if (tiktokConnection?.status === 'connected') {
+    const granted = Array.isArray(tiktokConnection.granted_scopes)
+      ? tiktokConnection.granted_scopes.map((scope: unknown) => String(scope))
+      : [];
+    const hasProfile = granted.includes('user.info.basic');
+    const canPublishDirectly = granted.includes('video.publish');
+    const canUploadDraft = granted.includes('video.upload');
+
+    // Confirm that the workspace still has a Vault credential. Tokens never leave this server.
+    const { data: secret, error: secretError } = await db.rpc('get_provider_secret', {
+      p_organization_id: orgId,
+      p_provider_key: 'tiktok_social',
+    });
+    if (secretError || typeof secret !== 'string' || !secret.trim()) {
+      tiktokNote = 'TikTok is marked connected, but its secure credential is unavailable. Reconnect it in Connected Channels.';
+    } else if (!hasProfile || (!canPublishDirectly && !canUploadDraft)) {
+      tiktokNote = 'TikTok is connected but does not have the profile and publishing permissions required by Content Studio.';
+    } else {
+      channels.push({
+        id: `tt:${orgId}`,
+        platform: 'tiktok',
+        label: `TikTok · ${String(tiktokConnection.account_label || 'Connected account')}`,
+        username: null,
+        canPublishDirectly,
+        canUploadDraft,
+        supportedFormats: ['video', 'short'],
+      });
+    }
+  }
+
+  const notes = [meta.note, tiktokNote].filter(Boolean);
+  return {
+    metaSocialConnected: meta.connected,
+    channels,
+    note: channels.length ? null : notes.join(' ' ) || 'No supported social publishing accounts are connected to this workspace.',
+  };
 }
 
 async function cleanupOrphanContentMediaAsset(
