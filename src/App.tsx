@@ -134,9 +134,6 @@ const DspSmartShell: React.FC = () => {
     }
     const onPopState = () => {
       const path = window.location.pathname.toLowerCase();
-      if (isPlatformAdminPortalPath(path) && path !== canonicalPlatformAdminPortalPath(Boolean(user)) && path !== '/platform-admin') {
-        window.history.replaceState({}, '', canonicalPlatformAdminPortalPath(Boolean(user)));
-      }
       setPublicView(resolveInitialPublicView());
       setIsStaffInviteRoute(path.startsWith('/staff-invite'));
     };
