@@ -718,6 +718,7 @@ export async function runExecutionCycle(params: {
             idempotencyKey: `chained:${executionId}:${step.id}:${outcome.emittedEvent.eventType}`,
             depth: depth + 1,
             rootEventId,
+            originWorkflowId: execRow.workflow_id,
             runImmediately: false,
             textClient,
             fetchImpl,
