@@ -50,7 +50,7 @@ export const WorkspaceTeamsPanel: React.FC = () => {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { void load(); }, [activeOrgId, hasPermission]);
+  useEffect(() => { void load(); }, [activeOrgId, canManageTeams]);
 
   const createTeam = async (event: React.FormEvent) => {
     event.preventDefault();
