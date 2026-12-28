@@ -1,8 +1,8 @@
 export const SOCIAL_AUTH_OPTIONS = [
-  { provider: 'google', label: 'Google', mark: 'G' },
-  { provider: 'facebook', label: 'Facebook', mark: 'f' },
-  { provider: 'linkedin_oidc', label: 'LinkedIn', mark: 'in' },
-  { provider: 'azure', label: 'Microsoft', mark: 'M' },
+  { provider: 'google', label: 'Google', mark: 'G', enabled: true },
+  { provider: 'facebook', label: 'Facebook', mark: 'f', enabled: false },
+  { provider: 'linkedin_oidc', label: 'LinkedIn', mark: 'in', enabled: false },
+  { provider: 'azure', label: 'Microsoft', mark: 'M', enabled: false },
 ] as const;
 
 export type SocialAuthProvider = (typeof SOCIAL_AUTH_OPTIONS)[number]['provider'];

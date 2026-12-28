@@ -3,6 +3,7 @@ import test from 'node:test';
 import { SOCIAL_AUTH_OPTIONS, getSocialAuthRedirectUrl, getSocialAuthScopes } from '../src/modules/auth/socialAuth.ts';
 
 test('social authentication exposes Google, Facebook, LinkedIn OIDC and Microsoft Azure', () => {
+  assert.deepEqual(SOCIAL_AUTH_OPTIONS.filter((option) => option.enabled).map((option) => option.provider), ['google']);
   assert.deepEqual(SOCIAL_AUTH_OPTIONS.map((option) => option.provider), ['google', 'facebook', 'linkedin_oidc', 'azure']);
 });
 

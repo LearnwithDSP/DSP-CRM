@@ -56,7 +56,7 @@ const SocialAuthButtons: React.FC<{
       <span className="h-px flex-1 bg-[#1b4229]" /><span>Continue with</span><span className="h-px flex-1 bg-[#1b4229]" />
     </div>
     <div className="grid grid-cols-2 gap-2.5">
-      {SOCIAL_AUTH_OPTIONS.map((option) => (
+      {SOCIAL_AUTH_OPTIONS.filter((option) => option.enabled).map((option) => (
         <button key={option.provider} type="button" disabled={disabled} onClick={() => onSelect(option.provider)}
           className="min-h-[46px] rounded-[10px] border border-[#d8e0da] bg-white px-3 py-2 text-[12px] font-bold text-[#1d2a21] inline-flex items-center justify-center gap-2.5 hover:bg-[#f3f7f4] hover:border-[#a8b9ad] transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
           aria-label={'Continue with ' + option.label}>

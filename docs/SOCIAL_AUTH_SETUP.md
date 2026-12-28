@@ -1,6 +1,6 @@
 # DSP SMART social sign-in setup
 
-The client application supports Google, Facebook, LinkedIn (OpenID Connect), and Microsoft (Azure) using the existing Supabase Auth project. Email/password authentication remains available.
+The client application is initially enabling Google sign-in using the existing Supabase Auth project. The provider catalog also includes Facebook, LinkedIn (OpenID Connect), and Microsoft (Azure), which remain hidden until their own OAuth credentials have been configured and tested. Email/password authentication remains available.
 
 ## 1. Supabase application redirect
 
