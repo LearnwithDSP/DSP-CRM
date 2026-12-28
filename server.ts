@@ -1096,37 +1096,37 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       };
       const leadEvents = [
         emitWorkflowEvent({
-          db: eventDb,
-          orgId,
+          db,
+          orgId: org.id,
           eventType: 'lead.created',
           entityType: 'opportunities',
-          entityId: oppRow.id,
+          entityId: opportunity.id,
           payload: eventPayload,
         }),
         emitWorkflowEvent({
-          db: eventDb,
-          orgId,
+          db,
+          orgId: org.id,
           eventType: 'opportunity.created',
           entityType: 'opportunities',
-          entityId: oppRow.id,
+          entityId: opportunity.id,
           payload: eventPayload,
         }),
-        ...(isNewContact ? [
+        ...(createdContact ? [
           emitWorkflowEvent({
-            db: eventDb,
-            orgId,
+            db,
+            orgId: org.id,
             eventType: 'contact.created',
             entityType: 'contacts',
-            entityId: contactRow.id,
+            entityId: contact.id,
             payload: eventPayload,
           }),
         ] : []),
       ];
       void Promise.all(leadEvents).catch((wfErr: any) => {
-        console.warn('[automation] lead/contact event skipped:', wfErr?.message || wfErr);
+        console.warn('[automation] public demo lead event skipped:', wfErr?.message || wfErr);
       });
 
-      res.status(201).json({ contact: contactRow, opportunity: oppRow });
+      res.status(201).json({ contact, opportunity });
     } catch (err) {
       next(err);
     }
