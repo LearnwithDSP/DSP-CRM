@@ -12,7 +12,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function selectRoundRobinAssignee(activeUserIds: string[], assignedUserIds: string[]): string | null {
   const members = Array.from(new Set(activeUserIds.filter((id) => UUID_REGEX.test(id))));
   if (members.length === 0) return null;
-  const counts = new Map(members.map((id) => [id, 0]));
+  const counts = new Map<string, number>(members.map((id) => [id, 0] as const));
   for (const id of assignedUserIds) {
     if (counts.has(id)) counts.set(id, (counts.get(id) || 0) + 1);
   }
@@ -56,6 +56,12 @@ export interface ActionExecutionOutcome {
     entityId: string;
     payload: Record<string, any>;
   } | null;
+  emittedEvents?: Array<{
+    eventType: string;
+    entityType: string;
+    entityId: string;
+    payload: Record<string, any>;
+  }>;
 }
 
 function makeUnsubscribeUrl(orgId: string, email: string): string | null {
@@ -270,7 +276,7 @@ export async function executeAutomationAction(
 
       const { data: opp, error: fetchErr } = await db
         .from('opportunities')
-        .select('id, title, stage_name, contact_id, estimated_value_minor')
+        .select('id, title, stage_name, qualification_status, lead_score, lead_source, contact_id, estimated_value_minor')
         .eq('id', opportunityId)
         .eq('organization_id', orgId)
         .maybeSingle();
@@ -278,7 +284,10 @@ export async function executeAutomationAction(
         throw new Error('Target opportunity not found in this workspace.');
       }
       const previousStage = opp.stage_name;
+      const previousQualificationStatus = String(opp.qualification_status || 'pending');
+      const nextQualificationStatus = stageName === 'Qualified' ? 'qualified' : previousQualificationStatus;
       const updatePayload: Record<string, any> = { stage_name: stageName };
+      if (nextQualificationStatus !== previousQualificationStatus) updatePayload.qualification_status = nextQualificationStatus;
       if (resolvedConfig.nextAction) {
         updatePayload.next_action = String(resolvedConfig.nextAction).slice(0, 300);
       }
@@ -299,7 +308,7 @@ export async function executeAutomationAction(
         details: String(resolvedConfig.nextAction || 'Updated by workflow automation.'),
       });
 
-      const output = { opportunityId: opp.id, previousStage, stageName };
+      const output = { opportunityId: opp.id, previousStage, stageName, previousQualificationStatus, qualificationStatus: nextQualificationStatus };
       await recordActionLog(db, {
         orgId,
         executionId,
@@ -313,33 +322,48 @@ export async function executeAutomationAction(
         responseSummary: output,
       });
 
-      const emittedType =
-        stageName === 'Won'
-          ? 'opportunity.won'
-          : stageName === 'Lost'
-          ? 'opportunity.lost'
-          : 'opportunity.stage_changed';
-
-      return {
-        status: 'succeeded',
-        output,
-        emittedEvent:
-          previousStage !== stageName
-            ? {
-                eventType: emittedType,
-                entityType: 'opportunities',
-                entityId: opp.id,
-                payload: {
-                  opportunityId: opp.id,
-                  contactId: opp.contact_id || contactId || null,
-                  title: opp.title,
-                  previousStage,
-                  stageName,
-                  estimatedValueNaira: Math.round(Number(opp.estimated_value_minor || 0) / 100),
-                },
-              }
-            : null,
+      const contactInfo = UUID_REGEX.test(opp.contact_id || '')
+        ? (await db.from('contacts').select('first_name, last_name, email, phone, company').eq('id', opp.contact_id).eq('organization_id', orgId).maybeSingle()).data
+        : null;
+      const contactName = contactInfo
+        ? `${contactInfo.first_name || ''} ${contactInfo.last_name || ''}`.trim()
+        : opp.title;
+      const sharedPayload = {
+        opportunityId: opp.id,
+        contactId: opp.contact_id || contactId || null,
+        contactName,
+        firstName: contactInfo?.first_name || '',
+        lastName: contactInfo?.last_name || '',
+        email: contactInfo?.email || String(trigger.email || ''),
+        phone: contactInfo?.phone || String(trigger.phone || ''),
+        company: contactInfo?.company || '',
+        title: opp.title,
+        previousStage,
+        stageName,
+        qualificationStatus: nextQualificationStatus,
+        previousQualificationStatus,
+        leadScore: Number(opp.lead_score || 0),
+        estimatedValueNaira: Math.round(Number(opp.estimated_value_minor || 0) / 100),
+        leadSource: opp.lead_source || '',
       };
+      const emittedEvents: NonNullable<ActionExecutionOutcome['emittedEvents']> = [];
+      if (previousStage !== stageName) {
+        emittedEvents.push({
+          eventType: stageName === 'Won' ? 'opportunity.won' : stageName === 'Lost' ? 'opportunity.lost' : 'opportunity.stage_changed',
+          entityType: 'opportunities',
+          entityId: opp.id,
+          payload: sharedPayload,
+        });
+      }
+      if (previousQualificationStatus !== nextQualificationStatus) {
+        emittedEvents.push({
+          eventType: 'lead.qualification_changed',
+          entityType: 'opportunities',
+          entityId: opp.id,
+          payload: sharedPayload,
+        });
+      }
+      return { status: 'succeeded', output, emittedEvents };
     }
 
     if (actionKey === 'update_contact') {
@@ -742,7 +766,22 @@ export async function executeAutomationAction(
           requestSummary: { to: recipientEmail, subject },
           responseSummary: output,
         });
-        return { status: 'succeeded', output };
+        return {
+          status: 'succeeded',
+          output,
+          emittedEvent: {
+            eventType: 'email.sent',
+            entityType: 'contacts',
+            entityId: contactRow?.id || recipientEmail,
+            payload: {
+              contactId: contactRow?.id || null,
+              contactName: contactRow ? String(contactRow.first_name || '') : recipientEmail,
+              email: recipientEmail,
+              subject,
+              providerMessageId: payload.id,
+            },
+          },
+        };
       } catch (sendErr) {
         await db.rpc('finish_email_quota', { p_reservation_id: reservationId, p_status: 'failed' });
         throw sendErr;
