@@ -328,7 +328,7 @@ const DspSmartShell: React.FC = () => {
   }
 
   if (isStaffInviteRoute) {
-    return <StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />;
+    return withDashboardAvatar(<StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />);
   }
 
   if (publicView === 'sales_pitch') {
@@ -347,7 +347,7 @@ const DspSmartShell: React.FC = () => {
   if (publicView === 'terms') return withDashboardAvatar(<LegalPage kind="terms" onBack={() => navigatePublic('home', '/')} />);
 
   if (user && organizations.length === 0 && !isPlatformAdmin && !user.isPlatformSuperAdmin && currentSection !== 'staff_portal') {
-    return <SocialSignupWorkspaceSetup />;
+    return withDashboardAvatar(<SocialSignupWorkspaceSetup />);
   }
 
   if (supabaseRecoveryMode) {
