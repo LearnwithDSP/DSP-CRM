@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { dashboardPathForSection } from '../utils/dashboardNavigation';
 import { isComingSoonSection } from '../utils/sectionAvailability';
+import { isPlatformAdminPortalPath } from '../utils/platformAdminRouting';
 import { apiRequest, setApiToken, setApiOrgId } from '../services/apiClient';
 import {
   supabase,
@@ -144,7 +145,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 function resolveInitialSectionFromPath(): NavSectionKey {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.toLowerCase();
-  if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'platform_admin';
+  if (isPlatformAdminPortalPath(path)) return 'platform_admin';
   if (path.startsWith('/upgrade')) return 'upgrade';
   if (path.startsWith('/staff-portal')) return 'staff_portal';
   const routeSections: Array<[string, NavSectionKey]> = [
