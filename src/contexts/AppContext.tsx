@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { dashboardPathForSection } from '../utils/dashboardNavigation';
+import { isComingSoonSection } from '../utils/sectionAvailability';
 import { apiRequest, setApiToken, setApiOrgId } from '../services/apiClient';
 import {
   supabase,
@@ -183,19 +184,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hydrationPromiseRef = useRef<{ token: string; promise: Promise<void> } | null>(null);
 
   const setCurrentSection = useCallback((section: NavSectionKey) => {
-    if (section === 'students') {
-      setCurrentSectionState('dashboard');
-      return;
-    }
-    setCurrentSectionState(section);
+    const blocked = section === 'students' || Boolean(workspace && isComingSoonSection(section, workspace));
+    const safeSection: NavSectionKey = blocked ? 'dashboard' : section;
+    setCurrentSectionState(safeSection);
     if (typeof window !== 'undefined') {
       if (window.location.pathname.toLowerCase().startsWith('/staff-invite')) return;
-      const targetPath = dashboardPathForSection(user, section);
+      const targetPath = dashboardPathForSection(user, safeSection);
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
     }
-  }, [user, isPlatformAdmin]);
+  }, [user, isPlatformAdmin, workspace]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
