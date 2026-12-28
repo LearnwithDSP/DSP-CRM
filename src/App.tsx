@@ -179,7 +179,11 @@ const DspSmartShell: React.FC = () => {
         const targetPath = canonicalPlatformAdminPortalPath(true);
         if (path !== targetPath) window.history.replaceState({}, '', targetPath);
       } else {
-        const targetSection: NavSectionKey = sectionAllowed('dashboard') ? 'dashboard' : 'staff_portal';
+        const canOpenWorkspaceDashboard = Boolean(
+          workspace?.permissions.includes('*') ||
+          workspace?.permissions.some((permission) => ['reports.read', 'org.manage', 'dashboard.read'].includes(permission))
+        );
+        const targetSection: NavSectionKey = canOpenWorkspaceDashboard ? 'dashboard' : 'staff_portal';
         setPublicView('home');
         if (currentSection !== targetSection) setCurrentSection(targetSection);
         const targetPath = targetSection === 'staff_portal' ? '/staff-portal' : dashboardPath;
@@ -232,7 +236,7 @@ const DspSmartShell: React.FC = () => {
       if (path !== targetPath) window.history.replaceState({}, '', targetPath);
       setPublicView('home');
     }
-  }
+  }, [user, currentSection, isPlatformAdmin, workspace]);
 
   useEffect(() => {
     if (
