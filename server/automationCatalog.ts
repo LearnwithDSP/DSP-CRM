@@ -144,32 +144,18 @@ export const AUTOMATION_TRIGGER_CATALOG: AutomationCatalogTrigger[] = [
     sampleFields: ['staffId', 'taskId', 'title', 'priority', 'dueAt', 'workspace.staff.activeCount'],
   },
   {
-    key: 'business.project_created',
-    label: 'Business Project Created',
-    category: 'operations',
-    description: 'Fires when a new project is added to the workspace.',
-    sampleFields: ['projectId', 'projectName', 'projectType', 'workspace.business.projectCount', 'workspace.crm.openOpportunityCount'],
-  },
-  {
-    key: 'finance.invoice_overdue',
-    label: 'Invoice Overdue',
-    category: 'operations',
-    description: 'Fires when an invoice becomes overdue and remains unpaid.',
-    sampleFields: ['invoiceId', 'invoiceNumber', 'outstandingAmountMinor', 'currency', 'workspace.finance.overdueInvoiceCount'],
-  },
-  {
     key: 'schedule.recurring',
     label: 'Recurring Schedule',
     category: 'schedule',
     description: 'Runs on a recurring hourly, daily, weekly, or monthly schedule in your workspace timezone.',
-    sampleFields: ['scheduledAt', 'timezone', 'scheduleType'],
+    sampleFields: ['scheduledAt', 'timezone', 'scheduleType', 'workspace.crm.contactCount', 'workspace.staff.activeCount', 'workspace.business.activeProjectCount', 'workspace.operations.overdueTaskCount', 'workspace.finance.overdueInvoiceCount'],
   },
   {
     key: 'manual.triggered',
     label: 'Manual Run',
     category: 'operations',
     description: 'Triggered directly from the Automation Centre on demand.',
-    sampleFields: ['triggeredBy', 'notes'],
+    sampleFields: ['triggeredBy', 'notes', 'workspace.crm.openOpportunityCount', 'workspace.staff.invitedCount', 'workspace.operations.pendingApprovalCount', 'workspace.finance.outstandingAmountMinor'],
   },
 ];
 
