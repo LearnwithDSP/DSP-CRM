@@ -37,7 +37,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-export const SECTION_LABELS: Record<NavSectionKey, string> = {
+export const SECTION_LABELS: Partial<Record<NavSectionKey, string>> = {
   contracts: 'Client contracts & invoices',
   dashboard: 'Command centre',
   clients: 'Client workspaces',
