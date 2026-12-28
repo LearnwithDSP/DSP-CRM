@@ -106,9 +106,6 @@ async function buildAutomationWorkspaceContext(db: SupabaseClient, orgId: string
     overdueTaskCountQuery(),
   ]);
   const activeOpportunities = opportunities.filter((row) => !['won','lost'].includes(String(row.stage_name || row.stage || '').toLowerCase()));
-  const openTasks = tasks.filter((row) => !['completed','approved','rejected','cancelled'].includes(String(row.status || '').toLowerCase()));
-  const overdueTasks = openTasks.filter((row) => row.due_at && Date.parse(row.due_at) < Date.now());
-  const pendingApprovals = tasks.filter((row) => String(row.status || '').toLowerCase() === 'pending' || String(row.review_status || '').toLowerCase() === 'pending_review');
   const unpaid = invoices.filter((row) => !['paid','void','cancelled'].includes(String(row.status || '').toLowerCase()));
   const overdueInvoices = unpaid.filter((row) => row.due_at && Date.parse(row.due_at) < Date.now());
   const cleanStaff = staff.map((row) => ({ id: row.id, name: [row.first_name,row.last_name].filter(Boolean).join(' '), department: row.department || '', jobTitle: row.job_title || '', status: row.employment_status || 'active', managerStaffId: row.manager_staff_id || null, lastActiveAt: row.last_active_at || null }));
