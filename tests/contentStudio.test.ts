@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApiApp } from '../server.ts';
 import {
+  enforceContentUploadRateLimit,
   expandPlannedDates,
   localDateTimeToUtcIso,
   processDueContentPosts,
