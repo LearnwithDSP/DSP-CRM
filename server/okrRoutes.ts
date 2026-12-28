@@ -2516,14 +2516,6 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         if (activeMembership) return res.status(409).json({ error: 'This person is already an active member of this workspace.' });
       }
 
-      const seatGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'seats', 1);
-      if (!seatGate.allowed) {
-        return res.status(seatGate.statusCode).json({
-          error: seatGate.reason,
-          upgradeRequired: true,
-          upgradePrompt: seatGate.upgradePrompt,
-        });
-      }
 
       const { firstName, lastName } = splitFullNameParts(fullName, email);
       const { data: staffRows, error: staffListErr } = await db
@@ -2550,6 +2542,16 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           .filter(Boolean)
       );
       const username = priorStaff?.username || generateUniqueOrgUsername(firstName, lastName, email, usernameSet);
+
+      // An invited staff row already reserves a seat; only brand-new invitations add one.
+      const seatGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'seats', priorStaff ? 0 : 1);
+      if (!seatGate.allowed) {
+        return res.status(seatGate.statusCode).json({
+          error: seatGate.reason,
+          upgradeRequired: true,
+          upgradePrompt: seatGate.upgradePrompt,
+        });
+      }
       const authAdmin = getAuthAdmin(req);
       let existingAuthUser: any = null;
       if (existingProfile?.id) {
