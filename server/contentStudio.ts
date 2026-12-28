@@ -40,6 +40,47 @@ import {
 import { userHasStaffModuleCapability } from './staffPortalRoutes.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { normalizeEnvValue } from './dataStore.ts';
+import { consumeSharedRateLimit } from './sharedRateLimit.ts';
+
+export async function enforceContentUploadRateLimit(
+  serviceDb: SupabaseClient | null,
+  req: any,
+  res: Response,
+  orgId: string,
+  action: string,
+  windowSeconds: number,
+  maxRequests: number,
+  message: string
+): Promise<boolean> {
+  const userId = String(req.user?.id || '');
+  if (!userId || !UUID_REGEX.test(orgId)) {
+    res.status(401).json({ error: 'A verified user and workspace are required for media uploads.' });
+    return false;
+  }
+  if (process.env.NODE_ENV !== 'production') return true;
+  if (!serviceDb) {
+    res.status(503).json({ error: 'Shared upload protection is unavailable. Please retry shortly.' });
+    return false;
+  }
+  try {
+    const decision = await consumeSharedRateLimit(
+      serviceDb,
+      `content-upload:${action}:${userId}:${orgId}`,
+      windowSeconds,
+      maxRequests
+    );
+    if (!decision.allowed) {
+      res.setHeader('Retry-After', String(Math.max(1, decision.retryAfterSec)));
+      res.status(429).json({ error: message });
+      return false;
+    }
+    return true;
+  } catch (error: any) {
+    console.error('[content-upload-rate-limit] protection unavailable:', error?.message || 'unknown error');
+    res.status(503).json({ error: 'Shared upload protection is temporarily unavailable. Please retry shortly.' });
+    return false;
+  }
+}
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (
@@ -2523,6 +2564,10 @@ const { data: updated, error: updateErr } = await db
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      if (!(await enforceContentUploadRateLimit(
+        serviceDb, req, res, orgId, 'init', 600, 5,
+        'Too many video upload sessions were started. Please wait before starting another upload.'
+      ))) return;
       if (!isR2Configured()) return res.status(503).json({ error: 'Media storage is not configured for resumable video uploads.' });
       const { postId, fileName, mimeType, fileSizeBytes, saveToLibrary } = req.body || {};
       const size = Number(fileSizeBytes);
@@ -2544,11 +2589,22 @@ const { data: updated, error: updateErr } = await db
       if (!gate.allowed) return res.status(gate.statusCode).json({
         error: gate.reason, upgradeRequired: true, quota: gate.upgradePrompt,
       });
+      const actor = req.user as UserProfile;
+      const { count: openUploads, error: openUploadsError } = await db
+        .from('content_media_upload_sessions')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .eq('created_by', actor.id)
+        .eq('status', 'uploading')
+        .gt('expires_at', new Date().toISOString());
+      if (openUploadsError) throw new Error('Unable to verify existing upload sessions. Please retry.');
+      if ((openUploads || 0) >= 3) {
+        return res.status(409).json({ error: 'You already have three video uploads in progress. Finish or cancel one before starting another.' });
+      }
       const uploadId = crypto.randomUUID();
       const safeName = String(fileName || 'video').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-120) || 'video';
       const storagePath = `${orgId}/video/${uploadId}_${safeName}`;
       const r2UploadId = await createR2MultipartUpload(storagePath, String(mimeType).toLowerCase());
-      const actor = req.user as UserProfile;
       const { error: insertErr } = await db.from('content_media_upload_sessions').insert({
         id: uploadId, organization_id: orgId, post_id: postId || null,
         created_by: actor.id, file_name: safeName, mime_type: String(mimeType).toLowerCase(),
@@ -2585,6 +2641,10 @@ const { data: updated, error: updateErr } = await db
       if (sessionError || !session || session.status !== 'uploading' || !session.r2_upload_id) {
         return res.status(404).json({ error: 'Active media upload session was not found.' });
       }
+      if (!(await enforceContentUploadRateLimit(
+        serviceDb, req, res, orgId, `part:${uploadId}`, 600, 120,
+        'Too many upload-part links were requested. Please wait before retrying the upload.'
+      ))) return;
       const totalParts = Math.ceil(Number(session.expected_size_bytes) / R2_VIDEO_PART_SIZE);
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > totalParts) {
         return res.status(400).json({ error: 'Invalid video upload part number.' });
@@ -2604,6 +2664,10 @@ const { data: updated, error: updateErr } = await db
     if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
     const uploadId = String(req.body?.uploadId || '');
     if (!UUID_REGEX.test(uploadId)) return res.status(400).json({ error: 'Invalid upload session.' });
+    if (!(await enforceContentUploadRateLimit(
+      serviceDb, req, res, orgId, 'abort', 600, 20,
+      'Too many upload cancellation requests. Please wait before trying again.'
+    ))) return;
     const { data: session } = await db.from('content_media_upload_sessions')
       .select('id,storage_path,r2_upload_id,status').eq('id', uploadId).eq('organization_id', orgId).maybeSingle();
     if (!session) return res.json({ aborted: true });
@@ -2622,6 +2686,10 @@ const { data: updated, error: updateErr } = await db
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      if (!(await enforceContentUploadRateLimit(
+        serviceDb, req, res, orgId, 'finalize', 600, 10,
+        'Too many media finalization attempts. Please wait before trying again.'
+      ))) return;
       const uploadId = String(req.body?.uploadId || '');
       if (!UUID_REGEX.test(uploadId)) return res.status(400).json({ error: 'Invalid upload session.' });
       const { data: session, error: sessionErr } = await db.from('content_media_upload_sessions')
@@ -2725,6 +2793,10 @@ const { data: updated, error: updateErr } = await db
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      if (!(await enforceContentUploadRateLimit(
+        serviceDb, req, res, orgId, 'direct', 600, 10,
+        'Too many direct media uploads. Please wait before uploading more files.'
+      ))) return;
 
       const { postId, title, fileName, mimeType, dataBase64, saveToLibrary } = req.body || {};
       if (!dataBase64 || typeof dataBase64 !== 'string') {
