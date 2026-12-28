@@ -49,6 +49,7 @@ import {
   resolvePaddyTextModelConfig,
 } from './server/openaiConfig.ts';
 import { runAiOrchestrator, AI_AGENTS } from './server/aiOrchestrator.ts';
+import { consumeSharedRateLimit } from './server/sharedRateLimit.ts';
 import { initializePaystackTransaction, verifyPaystackTransaction, verifyPaystackWebhookSignature, chargePaystackAuthorization } from './server/paystack.ts';
 import { encryptPaystackAuthorization, decryptPaystackAuthorization } from './server/paystackAuthorizationVault.ts';
 import { calculateProjectBillingQuote, isValidDateOnly } from './server/projectBilling.ts';
@@ -647,6 +648,38 @@ function requireDspInternalTeam(req: AuthedRequest, res: Response, next: NextFun
     });
   }
   next();
+}
+
+async function enforceSharedRequestLimit(
+  res: Response,
+  bucketKey: string,
+  windowSeconds: number,
+  maxRequests: number,
+  message: string
+): Promise<boolean> {
+  // Keep local tests and development workflows deterministic; production
+  // always uses the atomic database-backed bucket, never a per-instance map.
+  if (process.env.NODE_ENV !== 'production') return true;
+
+  const adminDb = createVaultServiceRoleClient();
+  if (!adminDb) {
+    res.status(503).json({ error: 'Request protection is temporarily unavailable. Please retry shortly.' });
+    return false;
+  }
+
+  try {
+    const decision = await consumeSharedRateLimit(adminDb, bucketKey, windowSeconds, maxRequests);
+    if (!decision.allowed) {
+      res.setHeader('Retry-After', String(Math.max(1, decision.retryAfterSec)));
+      res.status(429).json({ error: message });
+      return false;
+    }
+    return true;
+  } catch (error: any) {
+    console.error('[shared-api-rate-limit] enforcement unavailable:', error?.message || 'unknown error');
+    res.status(503).json({ error: 'Request protection is temporarily unavailable. Please retry shortly.' });
+    return false;
+  }
 }
 
 function validateSafeSupabaseSourceUrl(rawUrl: string): URL {
@@ -2956,6 +2989,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!Array.isArray(rows) || rows.length === 0) {
         return res.status(400).json({ error: 'No import rows provided.' });
       }
+      if (!(await enforceSharedRequestLimit(
+        res, `csv-import:${req.user!.id}:${destinationOrgId}`, 300, 5,
+        'Too many bulk imports for this workspace. Please wait before starting another import.'
+      ))) return;
 
       const gate = await checkMutationAllowedAndQuotaLive(db, destinationOrgId, 'crm_contacts', rows.length);
       if (!gate.allowed) {
@@ -3083,6 +3120,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   app.post('/api/imports/supabase/inspect', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
+    if (!(await enforceSharedRequestLimit(
+      res, `supabase-source-inspect:${req.user!.id}`, 60, 10,
+      'Too many source-inspection requests. Please wait before trying again.'
+    ))) return;
     const { sourceUrl, readOnlyKey, sourceTable } = req.body || {};
     if (typeof sourceUrl !== 'string' || typeof readOnlyKey !== 'string') {
       return res.status(400).json({ error: 'Source Supabase URL and read-only API credential are required.' });
@@ -3103,6 +3144,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   });
 
   app.post('/api/imports/supabase/execute', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res) => {
+    if (!(await enforceSharedRequestLimit(
+      res, `supabase-source-execute:${req.user!.id}`, 600, 3,
+      'Too many source-import executions. Please wait before running another import.'
+    ))) return;
     const db = req.dbClient;
     if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
 
@@ -3936,6 +3981,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
         return res.status(403).json({ error: 'Workspace owner or billing permissions required.' });
       }
+      if (!(await enforceSharedRequestLimit(
+        res, `paystack-init:${req.user!.id}:${orgId}`, 60, 5,
+        'Too many checkout attempts. Please wait a moment before trying again.'
+      ))) return;
       const planKey = String(req.body?.planKey || '').trim();
       const billingCycle = req.body?.billingCycle === 'annual' ? 'annual' : 'monthly';
       const { data: plan, error: planError } = await db.from('subscription_plans').select('*')
@@ -3990,6 +4039,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!perms.includes('*') && !perms.includes('billing.read') && !perms.includes('org.manage')) {
         return res.status(403).json({ error: 'Workspace billing permissions required.' });
       }
+      if (!(await enforceSharedRequestLimit(
+        res, `paystack-verify:${req.user!.id}:${payment.organization_id}`, 60, 12,
+        'Too many payment verification attempts. Please wait before trying again.'
+      ))) return;
       const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
       if (verified.status !== 'success') return res.status(409).json({ error: 'Paystack has not confirmed this payment as successful.' });
       const finalized = await finalizeVerifiedPaystackTransaction(verified);
@@ -4024,6 +4077,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (req.isPlatformAdmin && !adminInternalBilling) {
         return res.status(403).json({ error: 'Platform administrators must purchase additional workspaces from their internal DSP CRM account.' });
       }
+      if (!(await enforceSharedRequestLimit(
+        res, `additional-workspace-init:${req.user!.id}:${billingOrgId}`, 600, 5,
+        'Too many additional-workspace purchase attempts. Please wait before trying again.'
+      ))) return;
       if (!adminInternalBilling) {
         const { data: baseSub } = await adminDb.from('organization_subscriptions')
           .select('id,status,current_period_end').eq('organization_id', billingOrgId)
@@ -4114,6 +4171,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       if (!billingOwner || billingOwner.owner_user_id !== req.user!.id) {
         return res.status(403).json({ error: 'Only the primary account owner can verify this workspace purchase.' });
       }
+      if (!(await enforceSharedRequestLimit(
+        res, `additional-workspace-verify:${req.user!.id}:${payment.organization_id}`, 60, 12,
+        'Too many additional-workspace verification attempts. Please wait before trying again.'
+      ))) return;
       const verified = await verifyPaystackTransaction({ secretKey: process.env.PAYSTACK_SECRET_KEY }, reference);
       if (verified.status !== 'success') return res.status(409).json({ error: 'Paystack has not confirmed this payment.' });
       const metadata = verified.metadata && typeof verified.metadata === 'object' ? verified.metadata as Record<string, unknown> : {};
