@@ -280,18 +280,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAgents(me.agents);
         setPlans(me.plans);
 
-        const canBootstrapWorkspace =
-          me.organizations.length > 0;
+        const isPlatformAdminSession = Boolean(me.isPlatformAdmin || me.user.isPlatformSuperAdmin);
+        const canBootstrapWorkspace = me.organizations.length > 0;
 
         if (canBootstrapWorkspace) {
-          const initialOrg =
-            preferredOrgId && me.organizations.some((o) => o.id === preferredOrgId)
-              ? preferredOrgId
-              : me.organizations[0]?.id || 'org-dsp';
+          const preferredOrg = preferredOrgId
+            ? me.organizations.find((org) => org.id === preferredOrgId)
+            : undefined;
+          const internalAdminWorkspace = isPlatformAdminSession
+            ? me.organizations.find((org) => org.organizationType === 'internal' && org.status === 'active')
+            : undefined;
+          const initialOrg = isPlatformAdminSession
+            ? internalAdminWorkspace?.id
+            : preferredOrg?.id || me.organizations[0]?.id;
 
-          await loadWorkspaceData(initialOrg);
+          if (initialOrg) {
+            await loadWorkspaceData(initialOrg);
+          } else {
+            // A platform administrator must never fall back into a customer tenant.
+            setApiOrgId('');
+            setActiveOrgId('');
+            setWorkspace(null);
+          }
         } else {
           setWorkspace(null);
+          if (isPlatformAdminSession) {
+            setApiOrgId('');
+            setActiveOrgId('');
+          }
         }
       })();
 
