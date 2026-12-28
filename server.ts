@@ -791,6 +791,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   app.use(express.json({ limit: '35mb' }));
 
+  // Public, deliberately minimal health signal for uptime monitors and deployment checks.
+  // Do not expose provider configuration, environment values, or infrastructure details.
+  app.get('/api/health', (_req, res) => {
+    return res.status(200).json({ status: 'ok', product: 'DSP SMART' });
+  });
+
   // Public demo enquiries are captured directly as CRM contacts and opportunities
   // in the DSP Academy-owned internal agency workspace (never in a customer tenant).
   // Vercel Firewall enforces the shared edge limit for this public endpoint.
