@@ -469,6 +469,12 @@ test('POST /api/platform-admin/r2-diagnostics handles timeout (504), unexpected 
           tok === 'valid-admin'
             ? { data: { user: { id: ADMIN_ID, email: 'admin@dsp.test', user_metadata: {} } }, error: null }
             : { data: { user: null }, error: { message: 'Invalid token' } },
+        mfa: {
+          getAuthenticatorAssuranceLevel: async (tok: string) => ({
+            data: { currentLevel: tok === 'valid-admin' ? 'aal2' : 'aal1', nextLevel: 'aal2' },
+            error: null,
+          }),
+        },
       },
       from: (t: string) => qb(tableRows(t)),
       rpc: async () => ({ data: true, error: null }),

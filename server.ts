@@ -521,32 +521,31 @@ function createAuthMiddlewares(authOverrides?: PlatformAuthOverrides) {
         error: 'Access restricted: Super Admin Control Centre requires authorized DSP SMART platform administrator privileges.',
       });
     }
-    // MFA enforcement is explicitly staged until the administrator enrollment UI is enabled.
-    // When enabled, verify AAL2 against Supabase Auth using the presented JWT; never trust client claims.
-    if (process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true') {
-      // Fail closed: never silently bypass administrator MFA if Auth is unavailable.
-      if (!activeSupabase) {
-        return res.status(503).json({
-          code: 'PLATFORM_ADMIN_MFA_UNAVAILABLE',
-          error: 'Administrator MFA verification is temporarily unavailable.',
+    // Platform-admin APIs always require a signed-in Supabase MFA session (AAL2).
+    // This is enforced server-side for every privileged request; UI state is never trusted.
+    if (!activeSupabase) {
+      logR2DiagHttp(req, { event: 'org_authz.result', ok: false, statusCode: 503, reason: 'mfa_service_unavailable', durationMs: Date.now() - orgAuthzStarted });
+      return res.status(503).json({
+        code: 'PLATFORM_ADMIN_MFA_UNAVAILABLE',
+        error: 'Administrator multi-factor verification is temporarily unavailable.',
+      });
+    }
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) return res.status(401).json({ error: 'Authentication required.' });
+    try {
+      const { data: assurance, error: assuranceError } = await activeSupabase.auth.mfa.getAuthenticatorAssuranceLevel(token);
+      if (assuranceError || assurance?.currentLevel !== 'aal2') {
+        logR2DiagHttp(req, { event: 'org_authz.result', ok: false, statusCode: 403, reason: 'mfa_required', durationMs: Date.now() - orgAuthzStarted });
+        return res.status(403).json({
+          code: 'PLATFORM_ADMIN_MFA_REQUIRED',
+          error: 'Verify a registered authenticator before accessing platform administrator controls.',
+          currentLevel: assurance?.currentLevel || 'aal1',
+          nextLevel: assurance?.nextLevel || null,
         });
       }
-      const authHeader = req.headers.authorization || '';
-      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      if (!token) return res.status(401).json({ error: 'Authentication required.' });
-      try {
-        const { data: assurance, error: assuranceError } = await activeSupabase.auth.mfa.getAuthenticatorAssuranceLevel(token);
-        if (assuranceError || assurance?.currentLevel !== 'aal2') {
-          return res.status(403).json({
-            code: 'PLATFORM_ADMIN_MFA_REQUIRED',
-            error: 'Multi-factor authentication is required for platform administrator controls.',
-            currentLevel: assurance?.currentLevel || 'aal1',
-            nextLevel: assurance?.nextLevel || null,
-          });
-        }
-      } catch {
-        return res.status(503).json({ error: 'Unable to verify administrator MFA assurance.' });
-      }
+    } catch {
+      return res.status(503).json({ error: 'Unable to verify administrator MFA assurance.' });
     }
     try {
       const db = req.dbClient;
@@ -1112,7 +1111,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     const authHeader = req.headers.authorization || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (!token || !supabaseServer) {
-      return res.status(503).json({ configured: false, requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' });
+      return res.status(503).json({ configured: false, requiredForPlatformAdmins: true });
     }
     try {
       const { data, error } = await supabaseServer.auth.mfa.getAuthenticatorAssuranceLevel(token);
@@ -1121,7 +1120,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         configured: true,
         currentLevel: data.currentLevel || 'aal1',
         nextLevel: data.nextLevel || null,
-        requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true',
+        requiredForPlatformAdmins: true,
         isPlatformAdmin: Boolean(req.isPlatformAdmin),
       });
     } catch {

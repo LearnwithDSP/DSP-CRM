@@ -50,10 +50,13 @@ Vercel Bot Protection is enabled in log-only mode. It observes suspicious automa
 - Validate admin and workspace-role changes with negative authorization tests.
 - Keep this branch isolated until reviewed and merged. No deployment or production database migration is part of this change.
 
-## Staged platform-administrator MFA enforcement
+## Platform administrator portal isolation and MFA enforcement
 
-- Added an authenticated `/api/auth/mfa/assurance` endpoint that asks Supabase Auth to evaluate the presented JWT and returns the current/next assurance level. It does not expose factor secrets.
-- Added an AAL2 check to the server-side platform administrator middleware. It is activated only when `DSP_REQUIRE_PLATFORM_ADMIN_MFA=true` is set in the server environment.
-- The flag is intentionally not enabled by this branch. The current login UI does not yet provide a complete TOTP enrollment/challenge/verification experience. Enabling the flag before administrator enrollment is completed could lock administrators out of platform controls.
-- Before enabling: implement and test administrator TOTP enrollment, challenge and verify UI; ensure recovery procedures; enroll and verify all platform administrators; then set the flag and confirm privileged API requests with aal1 are denied and aal2 are allowed.
-- The server checks AAL2 through Supabase Auth's MFA assurance API using the bearer JWT. It does not trust frontend state or user-editable metadata.
+- The canonical unauthenticated entry is `/platform-admin`. The previously shared misspelling `/plaform-admin` is recognised as an alias and redirects to the canonical path.
+- An authenticated platform administrator is moved to `/admin-dashboard`, which renders a dedicated full-screen control-centre shell with its own navigation and identity controls. It does not render the customer Sidebar, Topbar, workspace shortcuts or workspace dashboard.
+- The UI gate checks the active Supabase Auth assurance level and requires at least two verified TOTP factors (primary and separate backup) before mounting the platform data module.
+- Every API route protected by `requirePlatformAdmin` independently checks the bearer token's Supabase Auth assurance level and requires AAL2. Frontend state or a client-supplied role cannot satisfy this check.
+- The authenticated MFA status endpoint exposes only assurance status and reports platform-admin enforcement as required. It never returns authenticator secrets or factor setup material.
+- Platform API authorization continues to require a platform-admin identity and an active internal DSP workspace. Customer workspace roles cannot grant platform-level access.
+- The admin entry alias test, server-side AAL1-denial/AAL2-allow tests, ordinary-user denial tests, TypeScript check and production build are part of the PR validation.
+

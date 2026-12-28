@@ -28,6 +28,7 @@ interface MockDbState {
   organizations: MockRecord[];
   memberships: MockRecord[];
   rpcAdminByUser: Record<string, boolean>;
+  assuranceByToken: Record<string, 'aal1' | 'aal2'>;
   userClientFailsTeamQuery?: boolean;
 }
 
@@ -106,6 +107,14 @@ function createMockSupabasePair(state: MockDbState) {
         const user = state.usersByToken[token];
         if (!user) return { data: { user: null }, error: { message: 'Invalid token' } };
         return { data: { user: { ...user, user_metadata: {} } }, error: null };
+      },
+      mfa: {
+        async getAuthenticatorAssuranceLevel(token: string) {
+          return {
+            data: { currentLevel: state.assuranceByToken[token] || 'aal1', nextLevel: 'aal2' },
+            error: null,
+          };
+        },
       },
     },
     from(table: string) {
@@ -238,6 +247,10 @@ function buildBaseState(): MockDbState {
     rpcAdminByUser: {
       [SUPER_ADMIN_ID]: true,
       [INACTIVE_TEAM_ID]: true, // stale RPC response should still be overridden by is_active=false
+    },
+    assuranceByToken: {
+      'tok-super': 'aal2',
+      'tok-platform': 'aal2',
     },
     userClientFailsTeamQuery: true, // forces service-role fallback for platform_team_members
   };
@@ -380,7 +393,14 @@ test('platform admin endpoints enforce consistent authentication, roles, revocat
     const badStorageDiagTok = await call('/api/platform-admin/storage-diagnostics', 'POST', 'invalid-tok', INTERNAL_ORG_ID);
     assert.equal(badStorageDiagTok.status, 401);
 
-    // 2. Valid Super Admin with active internal workspace -> 200
+    // Platform admin credentials alone are insufficient: AAL1 is denied.
+    state.assuranceByToken['tok-super'] = 'aal1';
+    const aal1Diag = await call('/api/platform-admin/r2-diagnostics', 'POST', 'tok-super', INTERNAL_ORG_ID);
+    assert.equal(aal1Diag.status, 403);
+    assert.equal((await aal1Diag.json()).code, 'PLATFORM_ADMIN_MFA_REQUIRED');
+
+    // A verified AAL2 administrator session with active internal workspace is allowed.
+    state.assuranceByToken['tok-super'] = 'aal2';
     const superDiag = await call('/api/platform-admin/r2-diagnostics', 'POST', 'tok-super', INTERNAL_ORG_ID);
     assert.equal(superDiag.status, 200);
     const superEmail = await call('/api/platform-admin/email-provider', 'GET', 'tok-super', INTERNAL_ORG_ID);
@@ -401,6 +421,11 @@ test('platform admin endpoints enforce consistent authentication, roles, revocat
     assert.equal(suspendedOrg.status, 403);
 
     // 4. Valid Platform Admin via platform_team_members (even when userClient team query fails -> service fallback)
+    state.assuranceByToken['tok-platform'] = 'aal1';
+    const padminAal1 = await call('/api/platform-admin/r2-diagnostics', 'POST', 'tok-platform', INTERNAL_ORG_ID);
+    assert.equal(padminAal1.status, 403);
+    assert.equal((await padminAal1.json()).code, 'PLATFORM_ADMIN_MFA_REQUIRED');
+    state.assuranceByToken['tok-platform'] = 'aal2';
     const padminDiag = await call('/api/platform-admin/r2-diagnostics', 'POST', 'tok-platform', INTERNAL_ORG_ID);
     assert.equal(padminDiag.status, 200);
     const padminEmail = await call('/api/platform-admin/email-provider', 'GET', 'tok-platform', INTERNAL_ORG_ID);
