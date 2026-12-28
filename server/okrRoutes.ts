@@ -2451,7 +2451,7 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       const { orgId, mismatchError } = getValidatedOrgId(req);
       if (mismatchError) return res.status(400).json({ error: mismatchError });
       if (!orgId || !isUuid(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
 
       const fullName = String(req.body?.fullName || '').trim().slice(0, 120);
       const email = String(req.body?.email || '').trim().toLowerCase();
@@ -2475,11 +2475,10 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       if (orgErr) return res.status(400).json({ error: orgErr.message });
       if (!org || org.status === 'archived') return res.status(404).json({ error: 'Workspace not found or unavailable.' });
 
-      const { data: existingProfile, error: profileErr } = await db
-        .from('user_profiles')
-        .select('id, email, full_name, status')
-        .ilike('email', email)
-        .maybeSingle();
+      const profileQuery = db.from('user_profiles').select('id, email, full_name, status') as any;
+      const { data: existingProfile, error: profileErr } = typeof profileQuery.ilike === 'function'
+        ? await profileQuery.ilike('email', email).maybeSingle()
+        : await profileQuery.eq('email', email).maybeSingle();
       if (profileErr) return res.status(400).json({ error: profileErr.message });
 
       if (existingProfile?.id) {
