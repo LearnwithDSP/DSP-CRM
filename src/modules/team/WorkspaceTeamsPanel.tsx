@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../services/apiClient';
 import { useApp } from '../../contexts/AppContext';
+import { getComingSoonSections } from '../../utils/sectionAvailability';
 
 type TeamMember = { userId: string; fullName: string; email: string; roleInTeam: string };
 type TeamAccess = { id: string; module_key: string; project_id: string | null; projectName?: string | null; access_level: string; status: string };
@@ -16,6 +17,11 @@ const modules = [
 
 export const WorkspaceTeamsPanel: React.FC = () => {
   const { activeOrgId, hasPermission, showToast, workspace } = useApp();
+  const comingSoonSections = useMemo(() => getComingSoonSections(workspace), [workspace]);
+  const availableModules = useMemo(
+    () => modules.filter(([key]) => !comingSoonSections.has(key as any)),
+    [comingSoonSections]
+  );
   const [teams, setTeams] = useState<WorkspaceTeam[]>([]);
   const [eligibleMembers, setEligibleMembers] = useState<TeamPayload['eligibleMembers']>([]);
   const [projects, setProjects] = useState<TeamPayload['projects']>([]);
@@ -50,6 +56,10 @@ export const WorkspaceTeamsPanel: React.FC = () => {
   };
 
   useEffect(() => { void load(); }, [activeOrgId, hasPermission, workspace?.teamMembers.length]);
+
+  useEffect(() => {
+    if (comingSoonSections.has(moduleKey as any)) setModuleKey('crm');
+  }, [comingSoonSections, moduleKey]);
 
   const createTeam = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -175,7 +185,7 @@ export const WorkspaceTeamsPanel: React.FC = () => {
                   <form onSubmit={grantAccess} className="border border-[#e8eee9] rounded-lg p-3 space-y-2">
                     <h5 className="text-xs font-bold text-[#15221b]">Assign module & project access</h5>
                     <select value={moduleKey} onChange={(e) => setModuleKey(e.target.value)} className="w-full border rounded-lg px-2 py-2 text-xs">
-                      {modules.map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+                      {availableModules.map(([key,label]) => <option key={key} value={key}>{label}</option>)}
                     </select>
                     <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="w-full border rounded-lg px-2 py-2 text-xs">
                       <option value="">Entire workspace</option>
