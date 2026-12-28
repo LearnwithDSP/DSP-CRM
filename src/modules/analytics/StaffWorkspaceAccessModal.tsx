@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Briefcase, Plus, Ban, CheckCircle2, PauseCircle, Activity } from 'lucide-react';
 import { apiRequest } from '../../services/apiClient';
 import { useApp } from '../../contexts/AppContext';
