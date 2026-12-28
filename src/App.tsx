@@ -13,6 +13,7 @@ import { SalesThankYouPage } from './modules/marketing/SalesThankYouPage';
 import { HelpCenter } from './modules/marketing/HelpCenter';
 import { LegalPage } from './modules/marketing/LegalPage';
 import { Sidebar } from './components/layout/Sidebar';
+import { isComingSoonSection } from './utils/sectionAvailability';
 import { Topbar } from './components/layout/Topbar';
 import { SectionGuide } from './components/layout/SectionGuide';
 const CommandCentreModule = React.lazy(() => import('./modules/dashboard/CommandCentreModule').then((m) => ({ default: m.CommandCentreModule })));
@@ -29,7 +30,6 @@ const UnifiedInboxModule = React.lazy(() => import('./modules/inbox/UnifiedInbox
 const AiBrainModule = React.lazy(() => import('./modules/ai/AiBrainModule').then((m) => ({ default: m.AiBrainModule })));
 const AiVideoGenerationModule = React.lazy(() => import('./modules/ai/AiVideoGenerationModule').then((m) => ({ default: m.AiVideoGenerationModule })));
 const AutomationModule = React.lazy(() => import('./modules/automation/AutomationModule').then((m) => ({ default: m.AutomationModule })));
-const StudentsModule = React.lazy(() => import('./modules/students/StudentsModule').then((m) => ({ default: m.StudentsModule })));
 const FinanceModule = React.lazy(() => import('./modules/finance/FinanceModule').then((m) => ({ default: m.FinanceModule })));
 const ContractsModule = React.lazy(() => import('./modules/contracts/ContractsModule').then((m) => ({ default: m.ContractsModule })));
 const IntegrationsModule = React.lazy(() => import('./modules/integrations/IntegrationsModule').then((m) => ({ default: m.IntegrationsModule })));
@@ -106,15 +106,17 @@ const DspSmartShell: React.FC = () => {
     content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.write','inbox.reply'],
     programmatic: ['programmatic.read','programmatic.write'], publishers: ['publishers.read','publishers.write'],
     inventory: ['inventory.read','inventory.write'], supply: ['supply.read','supply.write'], ai: ['ai.use'], ai_video: ['ai.use','content.read','content.write'],
-    automation: ['automation.read','automation.write'], students: ['students.read','students.write'],
+    automation: ['automation.read','automation.write'],
     finance: ['finance.read','finance.write'], contracts: ['contracts.read','contracts.write'],
     integrations: ['integrations.read','integrations.write'], imports: ['imports.write','crm.write'],
     team: ['team.manage','staff.manage','approvals.review'], billing: ['billing.read','org.manage'],
     reports: ['reports.read'], settings: ['org.manage','settings.manage'],
   };
   const sectionAllowed = (section: string) =>
-    section === 'staff_portal' || section === 'upgrade' || Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin) ||
-    (sectionPermissions[section] || []).some((permission) => hasPermission(permission));
+    section !== 'students' &&
+    !isComingSoonSection(section, workspace) &&
+    (section === 'staff_portal' || section === 'upgrade' || Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin) ||
+      (sectionPermissions[section] || []).some((permission) => hasPermission(permission)));
 
 
   useEffect(() => {
@@ -174,7 +176,7 @@ const DspSmartShell: React.FC = () => {
       const allowedModules = new Set([
         'dashboard', 'clients', 'crm', 'engagement', 'email_marketing', 'intelligence', 'staff_portal',
         'marketing', 'content', 'ads', 'inbox', 'programmatic', 'publishers',
-        'inventory', 'supply', 'ai', 'ai_video', 'automation', 'students', 'finance',
+        'inventory', 'supply', 'ai', 'ai_video', 'automation', 'finance',
         'contracts', 'integrations', 'imports', 'team', 'billing', 'upgrade',
         'reports', 'settings', 'platform_admin',
       ]);
@@ -403,8 +405,6 @@ const DspSmartShell: React.FC = () => {
         return <AiVideoGenerationModule />;
       case 'automation':
         return <AutomationModule />;
-      case 'students':
-        return <StudentsModule />;
       case 'finance':
         return <FinanceModule />;
       case 'contracts':
