@@ -58,7 +58,6 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   ai: 'DSP AI Brain',
   ai_video: 'AI Video Generation',
   automation: 'Automations',
-  students: 'Students & coaching',
   finance: 'Media finance',
   integrations: 'Integrations',
   imports: 'Data import & sync',
@@ -122,7 +121,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     publishers: 'Manage publisher partners, properties and verification.',
     inventory: 'Review available ad placements and inventory.',
     supply: 'Manage exchanges, supply partners and delivery connections.',
-    students: 'Track learner records, coaching and education delivery.',
     imports: 'Bring existing records into the workspace and review import jobs.',
     team: 'Manage team responsibilities, pending tasks and approvals.',
     billing: 'Review subscription plans, invoices and billing status.',
@@ -152,6 +150,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       icon: React.ReactNode;
       badge?: number;
       status?: string;
+      locked?: boolean;
       visible?: boolean;
     }[];
   }[] = [
@@ -187,7 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         { key: 'email_marketing', label: 'Email Marketing Studio', icon: <Mail className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) },
         { key: 'marketing', label: 'Marketing campaigns', icon: <Send className="w-4 h-4" />, visible: canOpen(['marketing.read','marketing.write']) },
         { key: 'content', label: 'Content studio', icon: <FileText className="w-4 h-4" />, visible: canOpen(['content.read','content.write']) },
-        { key: 'ai_video', label: 'AI Video Generation', icon: <Clapperboard className="w-4 h-4" />, visible: canOpen(['ai.use','content.read','content.write']) },
+        { key: 'ai_video', label: 'AI Video Generation', icon: <Clapperboard className="w-4 h-4" />, status: 'Coming Soon', locked: true, visible: canOpen(['ai.use','content.read','content.write']) },
         { key: 'ads', label: 'Advertising', icon: <TrendingUp className="w-4 h-4" />, visible: canOpen(['ads.read','ads.write']) },
         {
           key: 'inbox',
@@ -201,10 +200,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     {
       title: 'Programmatic advertising',
       items: [
-        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming soon', visible: canOpen(['programmatic.read','programmatic.write']) },
-        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['publishers.read','publishers.write']) },
-        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['inventory.read','inventory.write']) },
-        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming soon', visible: !isPureStaff && canOpen(['supply.read','supply.write']) },
+        { key: 'programmatic', label: 'DSP command desk', icon: <Radio className="w-4 h-4" />, status: liveProgrammaticCount > 0 ? undefined : pendingProgrammaticCount > 0 ? 'Awaiting approval' : 'Coming Soon', locked: liveProgrammaticCount === 0 && pendingProgrammaticCount === 0, visible: canOpen(['programmatic.read','programmatic.write']) },
+        { key: 'publishers', label: 'Publisher network', icon: <Globe2 className="w-4 h-4" />, status: verifiedPublisherCount > 0 ? undefined : 'Coming Soon', locked: verifiedPublisherCount === 0, visible: !isPureStaff && canOpen(['publishers.read','publishers.write']) },
+        { key: 'inventory', label: 'Ad inventory', icon: <Layers className="w-4 h-4" />, status: livePlacementCount > 0 ? undefined : 'Coming Soon', locked: livePlacementCount === 0, visible: !isPureStaff && canOpen(['inventory.read','inventory.write']) },
+        { key: 'supply', label: 'Supply partners', icon: <ArrowLeftRight className="w-4 h-4" />, status: healthySupplyCount > 0 ? undefined : 'Coming Soon', locked: healthySupplyCount === 0, visible: !isPureStaff && canOpen(['supply.read','supply.write']) },
       ],
     },
     {
@@ -212,7 +211,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       items: [
         { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: canOpen(['ai.use']) },
         { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: canOpen(['automation.read','automation.write']) },
-        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff },
         { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: canOpen(['integrations.read','integrations.write']) },
         { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && canOpen(['imports.write','crm.write']) },
         {
