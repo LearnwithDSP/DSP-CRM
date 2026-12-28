@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { AnimatedAfricaGlobe } from '../../components/auth/AnimatedAfricaGlobe';
+import { SOCIAL_AUTH_OPTIONS, type SocialAuthProvider } from './socialAuth';
 
 interface AuthScreenProps {
   initialMode?: 'login' | 'register';
@@ -45,6 +46,32 @@ function deriveOrganizationName(fullName: string, email: string): string {
   return `${first}'s Workspace`;
 }
 
+const SocialAuthButtons: React.FC<{
+  disabled: boolean;
+  loadingProvider: SocialAuthProvider | null;
+  onSelect: (provider: SocialAuthProvider) => void;
+}> = ({ disabled, loadingProvider, onSelect }) => (
+  <div className="space-y-3">
+    <div className="flex items-center gap-3 text-[11px] font-semibold text-[#8eab98]">
+      <span className="h-px flex-1 bg-[#1b4229]" /><span>Continue with</span><span className="h-px flex-1 bg-[#1b4229]" />
+    </div>
+    <div className="grid grid-cols-2 gap-2.5">
+      {SOCIAL_AUTH_OPTIONS.filter((option) => option.enabled).map((option) => (
+        <button key={option.provider} type="button" disabled={disabled} onClick={() => onSelect(option.provider)}
+          className="min-h-[46px] rounded-[10px] border border-[#d8e0da] bg-white px-3 py-2 text-[12px] font-bold text-[#1d2a21] inline-flex items-center justify-center gap-2.5 hover:bg-[#f3f7f4] hover:border-[#a8b9ad] transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+          aria-label={'Continue with ' + option.label}>
+          {loadingProvider === option.provider ? <Loader2 className="w-4 h-4 animate-spin text-[#254b33]" /> : option.provider === 'azure' ? (
+            <span className="grid grid-cols-2 gap-[2px] w-[17px] h-[17px]" aria-hidden="true"><span className="bg-[#f25022]" /><span className="bg-[#7fba00]" /><span className="bg-[#00a4ef]" /><span className="bg-[#ffb900]" /></span>
+          ) : (
+            <span className={'w-[18px] text-center font-extrabold leading-none ' + (option.provider === 'google' ? 'text-[#4285f4] text-[18px]' : option.provider === 'facebook' ? 'text-[#1877f2] text-[20px]' : 'text-[#0a66c2] text-[13px]')} aria-hidden="true">{option.mark}</span>
+          )}
+          <span>{option.label}</span>
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   initialMode = 'register',
   isPlatformAdminPortal = false,
@@ -54,6 +81,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     supabaseRecoveryMode,
     supabaseConfigError,
     login,
+    startSocialSignIn,
     registerSaas,
     requestPasswordReset,
     updateRecoveredPassword,
@@ -89,6 +117,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [touchedConfirm, setTouchedConfirm] = useState(false);
 
+  const [socialLoadingProvider, setSocialLoadingProvider] = useState<SocialAuthProvider | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [regSuccess, setRegSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -127,6 +156,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setErrorMsg(err?.message || 'Invalid email or password.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSocialSignIn = async (provider: SocialAuthProvider) => {
+    if (submitting || socialLoadingProvider) return;
+    if (mode === 'register' && !acceptedTerms) {
+      setErrorMsg('Please agree to the Terms of Service and Privacy Policy before continuing.');
+      return;
+    }
+    setErrorMsg(null);
+    setSocialLoadingProvider(provider);
+    try { await startSocialSignIn(provider); }
+    catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to sign in with that provider. Please try again.');
+      setSocialLoadingProvider(null);
     }
   };
 
@@ -723,6 +767,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </span>
                   </div>
 
+                  <div className="dsp-hero-enter mt-5" style={{ animationDelay: '405ms' }}>
+                    <SocialAuthButtons disabled={submitting || regSuccess || Boolean(socialLoadingProvider)} loadingProvider={socialLoadingProvider} onSelect={handleSocialSignIn} />
+                  </div>
                   {/* Primary Create Account Button */}
                   <div
                     className="dsp-hero-enter mt-5"
@@ -855,14 +902,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
 
                   {(errorMsg || supabaseConfigError) && (
-                    <div
-                      role="alert"
-                      className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]"
-                    >
+                    <div role="alert" className="px-3.5 py-2.5 rounded-[10px] bg-[#2a0f12] border border-[#7f2d34] text-xs text-[#fca5a5]">
                       {errorMsg || supabaseConfigError}
                     </div>
                   )}
-
+                  {!isPlatformAdminPortal && (
+                    <SocialAuthButtons disabled={submitting || Boolean(socialLoadingProvider)} loadingProvider={socialLoadingProvider} onSelect={handleSocialSignIn} />
+                  )}
                   <div>
                     <label className="block text-[11px] font-bold text-[#9fc0aa] mb-1">
                       {isPlatformAdminPortal ? 'Administrator email' : 'Work email'}
