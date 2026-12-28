@@ -791,57 +791,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   app.use(express.json({ limit: '35mb' }));
 
-  // Public, deliberately minimal health signal for uptime monitors and deployment checks.
-  // Do not expose provider configuration, environment values, or infrastructure details.
-  app.get('/api/health', (_req, res) => {
-    return res.status(200).json({ status: 'ok', product: 'DSP SMART' });
-  });
-
-  // Public setup-state signal only. Never reveal user records or auth/provider configuration.
-  app.get('/api/auth/status', async (_req, res) => {
-    try {
-      const adminDb = options.platformAuth?.supabaseClient !== undefined
-        ? options.platformAuth.supabaseClient
-        : supabaseServer;
-      if (!adminDb) return res.status(200).json({ adminClaimed: false });
-
-      const [profilesRes, teamRes] = await Promise.all([
-        adminDb.from('user_profiles')
-          .select('id, status, is_platform_super_admin'),
-        adminDb.from('platform_team_members')
-          .select('user_id, platform_role, is_active'),
-      ]);
-      if (profilesRes.error || teamRes.error) {
-        return res.status(503).json({ error: 'Admin setup status is temporarily unavailable.' });
-      }
-
-      const teamRows = Array.isArray(teamRes.data) ? teamRes.data : [];
-      const profileRows = Array.isArray(profilesRes.data) ? profilesRes.data : [];
-      const activePlatformUsers = teamRows.filter((member: any) =>
-        member.is_active === true &&
-        ['super_admin', 'platform_admin'].includes(String(member.platform_role || ''))
-      );
-      const profileBasedAdmins = profileRows.filter((profile: any) => {
-        if (profile.is_platform_super_admin !== true || profile.status !== 'active') return false;
-        const membership = teamRows.find((member: any) => member.user_id === profile.id);
-        return !membership || (
-          membership.is_active === true &&
-          ['super_admin', 'platform_admin'].includes(String(membership.platform_role || ''))
-        );
-      });
-      return res.status(200).json({
-        adminClaimed: activePlatformUsers.length > 0 || profileBasedAdmins.length > 0,
-      });
-    } catch {
-      return res.status(503).json({ error: 'Admin setup status is temporarily unavailable.' });
-    }
-  });
-
   // Public demo enquiries are captured directly as CRM contacts and opportunities
   // in the DSP Academy-owned internal agency workspace (never in a customer tenant).
   // Vercel Firewall enforces the shared edge limit for this public endpoint.
   // Do not rely on a per-instance in-memory counter in serverless functions.
-  app.post('/api/public/demo-requests', async (req, res, next) => {
+  app.post('/api/public/demo-requests', async (req, res) => {
     try {
       const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim().replace(/\s+/g, ' ') : '';
       const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
@@ -1094,7 +1048,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         nextAction: 'Call to arrange the requested DSP SMART demo',
         assignedTo: ownerId,
       };
-      const leadEvents = [
+      void Promise.all([
         emitWorkflowEvent({
           db,
           orgId: org.id,
@@ -1111,22 +1065,444 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           entityId: opportunity.id,
           payload: eventPayload,
         }),
-        ...(createdContact ? [
+      ]).catch((workflowError: any) => {
+        console.warn('[public-demo-request] lead automations skipped:', workflowError?.message || workflowError);
+      });
+
+      console.info('[public-demo-request] CRM lead created for ' + ownerName + '.');
+      return res.status(201).json({ success: true, contactId: contact.id, opportunityId: opportunity.id });
+    } catch (error: any) {
+      console.error('[public-demo-request] unexpected failure:', error?.message || error);
+      return res.status(500).json({ error: 'We could not submit your request. Please try again.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // PUBLIC HEALTH & AUTH STATUS
+  // ---------------------------------------------------------------------------
+  app.get('/api/health', (_req, res) => {
+    // Public health checks intentionally reveal service availability only.
+    // Provider configuration, model identifiers and infrastructure details stay server-side.
+    res.json({ status: 'ok', product: 'DSP SMART' });
+  });
+
+  app.get('/api/auth/status', (_req, res) => {
+    // The client only needs to know whether the first-admin setup has been claimed.
+    // Do not disclose backend or AI-provider configuration to unauthenticated callers.
+    res.json({ adminClaimed: isSupabaseServerConfigured || dbStore.adminClaimed });
+  });
+
+  // Legacy local-auth endpoints are permanently disabled; Supabase Auth owns login.
+  app.post('/api/auth/claim-admin', (_req, res) => {
+    return res.status(410).json({
+      error: 'Authentication is managed through Supabase Auth. Sign in with your verified administrator credentials.',
+    });
+  });
+
+  app.post('/api/auth/login', (_req, res) => {
+    return res.status(410).json({
+      error: 'Direct local login is disabled when Supabase Auth is active. Sign in via Supabase Auth.',
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // AUTHENTICATED SESSION BOOTSTRAP
+  // ---------------------------------------------------------------------------
+  app.get('/api/auth/mfa/assurance', requireAuth, async (req: AuthedRequest, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token || !supabaseServer) {
+      return res.status(503).json({ configured: false, requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true' });
+    }
+    try {
+      const { data, error } = await supabaseServer.auth.mfa.getAuthenticatorAssuranceLevel(token);
+      if (error) return res.status(503).json({ error: 'Unable to read MFA assurance.' });
+      return res.json({
+        configured: true,
+        currentLevel: data.currentLevel || 'aal1',
+        nextLevel: data.nextLevel || null,
+        requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true',
+        isPlatformAdmin: Boolean(req.isPlatformAdmin),
+      });
+    } catch {
+      return res.status(503).json({ error: 'Unable to read MFA assurance.' });
+    }
+  });
+
+  app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const user = req.user!;
+      const db = req.dbClient;
+
+      if (db) {
+        let accessibleOrgs = await getAccessibleOrganizationsDb(db, user, Boolean(req.isPlatformAdmin));
+
+        // If newly registered client user has zero org memberships yet and has organization_name metadata, provision workspace
+        if (!req.isPlatformAdmin && accessibleOrgs.length === 0 && req.authMetadata?.organization_name) {
+          await ensureClientWorkspaceOnSignupDb(db, {
+            id: user.id,
+            email: user.email,
+            fullName: user.fullName,
+            organizationName: String(req.authMetadata.organization_name),
+            industry: req.authMetadata.industry ? String(req.authMetadata.industry) : undefined,
+          });
+          accessibleOrgs = await getAccessibleOrganizationsDb(db, user, false);
+        }
+
+        const [memsRes, asgRes, plans] = await Promise.all([
+          db.from('organization_members').select('*, organization_roles(role_key, name)').eq('user_id', user.id),
+          db.from('agency_staff_assignments').select('*').eq('staff_user_id', user.id).eq('status', 'active'),
+          fetchSubscriptionPlansDb(db),
+        ]);
+
+        const memberships = (memsRes.data || []).map((m: any) => {
+          const rk = m.organization_roles?.role_key || 'client_viewer';
+          return {
+            id: m.id,
+            organizationId: m.organization_id,
+            userId: m.user_id,
+            roleKey: rk,
+            roleLabel: m.organization_roles?.name || rk.replace(/_/g, ' '),
+            permissions: m.membership_status === 'active' ? resolveRolePermissions(rk) : [],
+            status: m.membership_status,
+          };
+        });
+
+        const assignments = (asgRes.data || []).map((a: any) => ({
+          id: a.id,
+          agencyOrgId: a.agency_organization_id,
+          clientOrgId: a.client_organization_id,
+          staffUserId: a.staff_user_id,
+          staffName: user.fullName,
+          assignmentRole: a.assignment_role,
+          relationshipType: 'managed',
+          status: a.status,
+        }));
+
+        return res.json({
+          user,
+          platformRole: req.platformRole || null,
+          isPlatformAdmin: Boolean(req.isPlatformAdmin),
+          organizations: accessibleOrgs,
+          memberships,
+          assignments,
+          agents: AI_AGENTS,
+          plans: plans.filter((p) => p.isActive),
+        });
+      }
+
+      return res.json({
+        user,
+        platformRole: req.platformRole || null,
+        isPlatformAdmin: Boolean(req.isPlatformAdmin),
+        organizations: getAccessibleOrganizationsForUser(user),
+        memberships: [],
+        assignments: [],
+        agents: AI_AGENTS,
+        plans: [],
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/workspace/:orgId/bootstrap', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const orgId = String(req.params.orgId);
+      if (!(await assertOrgAccess(req, res, orgId))) return;
+
+      const user = req.user!;
+      const db = req.dbClient;
+      if (!db) {
+        return res.status(503).json({ error: 'Supabase database connection is not configured on the server.' });
+      }
+
+      const isAll = orgId === 'all';
+      const permissions = isAll
+        ? ['*']
+        : await getUserPermissionsForOrgDb(db, user, orgId, Boolean(req.isPlatformAdmin));
+      const canReadFinance = permissions.includes('*') || permissions.includes('finance.read');
+      const canReadBilling = permissions.includes('*') || permissions.includes('billing.read') || permissions.includes('org.manage');
+
+      const workspaceData = await fetchWorkspaceDataDb(
+        db,
+        orgId,
+        user,
+        Boolean(req.isPlatformAdmin),
+        canReadFinance,
+        permissions
+      );
+
+      const billingTargetOrgId = isAll ? workspaceData.organizations[0]?.id || '' : orgId;
+      const billingSummary = canReadBilling
+        ? billingTargetOrgId
+          ? await buildOrgBillingSummaryLive(db, billingTargetOrgId)
+          : await buildOrgBillingSummaryLive(null, 'all')
+        : null;
+
+      res.json({
+        activeOrganizationId: orgId,
+        permissions,
+        billingSummary,
+        ...workspaceData,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Create new client workspace (Platform Admin)
+  app.post('/api/workspaces', requireAuth, requirePlatformAdmin, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const user = req.user!;
+      const { name, industry, commercialModel, monthlyValueNaira } = req.body || {};
+      if (typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ error: 'Organization name is required.' });
+      }
+      const model: CommercialModel = ['agency_managed', 'hybrid', 'self_service'].includes(commercialModel)
+        ? commercialModel
+        : 'agency_managed';
+      const monthlyValueMinor = Math.max(0, Math.round(Number(monthlyValueNaira || 0) * 100));
+      const slug = `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
+
+      const { data: orgRow, error } = await db
+        .from('organizations')
+        .insert({
+          name: name.trim(),
+          slug,
+          organization_type: 'client',
+          commercial_model: model,
+          status: model === 'self_service' ? 'trial' : 'active',
+          industry: (industry || 'General Business').trim(),
+          timezone: 'Africa/Lagos',
+          currency: 'NGN',
+          owner_user_id: user.id,
+          settings: {
+            monthlyValueMinor,
+            healthNote: 'Workspace initialized',
+            healthState: model === 'self_service' ? 'Trial' : 'Active',
+            entitledModules: CLIENT_MODULES,
+            autonomyMode: 'draft_and_approve',
+          },
+        })
+        .select('*')
+        .single();
+
+      if (error || !orgRow) {
+        return res.status(400).json({ error: error?.message || 'Failed to create organization.' });
+      }
+
+      try {
+        await db.rpc('seed_default_organization_roles', { target_org_id: orgRow.id });
+      } catch {
+        // non-blocking
+      }
+
+      await recordAuditLogDb(db, {
+        organizationId: orgRow.id,
+        actorUserId: user.id,
+        actorName: user.fullName,
+        action: 'WORKSPACE_CREATED',
+        entityType: 'organizations',
+        entityId: orgRow.id,
+        details: `Created ${model} workspace "${orgRow.name}".`,
+      });
+
+      res.status(201).json({
+        id: orgRow.id,
+        name: orgRow.name,
+        slug: orgRow.slug,
+        organizationType: orgRow.organization_type,
+        commercialModel: orgRow.commercial_model,
+        status: orgRow.status,
+        industry: orgRow.industry,
+        timezone: orgRow.timezone,
+        currency: orgRow.currency,
+        monthlyValueMinor,
+        healthNote: 'Workspace initialized',
+        healthState: model === 'self_service' ? 'Trial' : 'Active',
+        entitledModules: CLIENT_MODULES,
+        autonomyMode: 'draft_and_approve',
+        createdAt: orgRow.created_at,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // CRM: CONTACTS & OPPORTUNITIES
+  // ---------------------------------------------------------------------------
+  app.post('/api/crm/opportunities', requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = req.dbClient;
+      if (!db) return res.status(503).json({ error: 'Supabase not configured.' });
+
+      const orgId = String(req.headers['x-organization-id'] || req.body?.organizationId || '');
+      if (!orgId || orgId === 'all' || !isUuid(orgId)) {
+        return res.status(400).json({ error: 'Select a specific workspace before creating a CRM record.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, 'crm.write'))) return;
+
+      const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'crm_contacts', 1);
+      if (!gate.allowed) {
+        return res.status(gate.statusCode).json({
+          error: gate.reason,
+          upgradeRequired: true,
+          upgradePrompt: gate.upgradePrompt,
+        });
+      }
+
+      const { firstName, lastName, email, phone, company, leadSource, interestedProduct, estimatedValueNaira, nextAction, notes } = req.body || {};
+      if (!firstName || (!email && !phone)) {
+        return res.status(400).json({ error: 'First name and at least an email or phone number are required.' });
+      }
+
+      const normEmail = String(email || '').trim().toLowerCase();
+      const normPhone = String(phone || '').trim();
+
+      // Deduplicate contact inside active organization ONLY
+      let existingContact: any = null;
+      if (normEmail) {
+        const { data } = await db
+          .from('contacts')
+          .select('*')
+          .eq('organization_id', orgId)
+          .ilike('email', normEmail)
+          .maybeSingle();
+        existingContact = data;
+      }
+
+      const isNewContact = !existingContact;
+      let contactRow = existingContact;
+      if (!contactRow) {
+        const { data, error } = await db
+          .from('contacts')
+          .insert({
+            organization_id: orgId,
+            first_name: String(firstName).trim(),
+            last_name: String(lastName || '').trim(),
+            email: normEmail || null,
+            phone: normPhone || null,
+            company: String(company || '').trim() || null,
+            position: 'Decision Maker',
+            country: 'Nigeria',
+            city: 'Lagos',
+            lead_source: String(leadSource || 'Website'),
+            assigned_owner_id: req.user!.id,
+            consent_status: 'opted_in',
+            notes: String(notes || '') || null,
+          })
+          .select('*')
+          .single();
+        if (error || !data) {
+          return res.status(400).json({ error: error?.message || 'Failed to save CRM contact.' });
+        }
+        contactRow = data;
+        await incrementUsageCounterLive(db, orgId, { crmContacts: 1 });
+      }
+
+      const valueMinor = Math.max(0, Math.round(Number(estimatedValueNaira || 0) * 100));
+      const { data: oppRow, error: oppErr } = await db
+        .from('opportunities')
+        .insert({
+          organization_id: orgId,
+          contact_id: contactRow.id,
+          title: String(interestedProduct || 'Growth Engagement'),
+          interested_product: String(interestedProduct || 'Growth Engagement'),
+          lead_source: String(leadSource || 'Website'),
+          qualification_status: 'pending',
+          lead_score: 72,
+          assigned_to: req.user!.id,
+          stage_name: 'New Lead',
+          next_follow_up: new Date(Date.now() + 86400000).toISOString(),
+          next_action: String(nextAction || 'Initial qualification call'),
+          estimated_value_minor: valueMinor,
+          currency: 'NGN',
+          notes: String(notes || '') || null,
+        })
+        .select('*')
+        .single();
+
+      if (oppErr || !oppRow) {
+        return res.status(400).json({ error: oppErr?.message || 'Failed to save CRM opportunity.' });
+      }
+
+      const fullContactName = `${contactRow.first_name} ${contactRow.last_name || ''}`.trim();
+      await db.from('crm_activities').insert({
+        organization_id: orgId,
+        contact_id: contactRow.id,
+        opportunity_id: oppRow.id,
+        actor_id: req.user!.id,
+        activity_type: 'note',
+        title: 'Lead & opportunity created',
+        details: `${fullContactName} · ${oppRow.title}`,
+      });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user!.id,
+        actorName: req.user!.fullName,
+        action: 'OPPORTUNITY_CREATED',
+        entityType: 'opportunities',
+        entityId: oppRow.id,
+        details: `Created lead for ${fullContactName}`,
+      });
+
+      const eventDb = createVaultServiceRoleClient() || db;
+      const eventPayload = {
+        contactId: contactRow.id,
+        opportunityId: oppRow.id,
+        firstName: contactRow.first_name,
+        lastName: contactRow.last_name || '',
+        contactName: fullContactName,
+        email: contactRow.email || '',
+        phone: contactRow.phone || '',
+        company: contactRow.company || '',
+        leadSource: oppRow.lead_source || contactRow.lead_source || 'Website',
+        interestedProduct: oppRow.interested_product || oppRow.title || '',
+        title: oppRow.title,
+        stageName: oppRow.stage_name,
+        estimatedValueNaira: Math.round(Number(oppRow.estimated_value_minor || 0) / 100),
+        nextAction: oppRow.next_action || '',
+        assignedTo: oppRow.assigned_to || req.user!.id,
+      };
+      const leadEvents = [
+        emitWorkflowEvent({
+          db: eventDb,
+          orgId,
+          eventType: 'lead.created',
+          entityType: 'opportunities',
+          entityId: oppRow.id,
+          payload: eventPayload,
+        }),
+        emitWorkflowEvent({
+          db: eventDb,
+          orgId,
+          eventType: 'opportunity.created',
+          entityType: 'opportunities',
+          entityId: oppRow.id,
+          payload: eventPayload,
+        }),
+        ...(isNewContact ? [
           emitWorkflowEvent({
-            db,
-            orgId: org.id,
+            db: eventDb,
+            orgId,
             eventType: 'contact.created',
             entityType: 'contacts',
-            entityId: contact.id,
+            entityId: contactRow.id,
             payload: eventPayload,
           }),
         ] : []),
       ];
       void Promise.all(leadEvents).catch((wfErr: any) => {
-        console.warn('[automation] public demo lead event skipped:', wfErr?.message || wfErr);
+        console.warn('[automation] lead/contact/opportunity event skipped:', wfErr?.message || wfErr);
       });
 
-      res.status(201).json({ contact, opportunity });
+      res.status(201).json({ contact: contactRow, opportunity: oppRow });
     } catch (err) {
       next(err);
     }
@@ -1220,6 +1596,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           title: opp.title,
           previousStage: prev,
           stageName,
+          previousQualificationStatus,
           qualificationStatus: nextQualificationStatus,
           leadScore: Number(opp.lead_score || 0),
           estimatedValueNaira: Math.round(Number(opp.estimated_value_minor || 0) / 100),
@@ -1233,20 +1610,6 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           entityId: opp.id,
           payload: stagePayload,
         });
-        if (nextQualificationStatus !== previousQualificationStatus) {
-          await emitWorkflowEvent({
-            db: stageEventDb,
-            orgId: opp.organization_id,
-            eventType: 'lead.qualification_changed',
-            entityType: 'opportunities',
-            entityId: opp.id,
-            payload: {
-              ...stagePayload,
-              previousQualificationStatus,
-              qualificationStatus: nextQualificationStatus,
-            },
-          });
-        }
         if (stageName === 'Won') {
           await emitWorkflowEvent({
             db: stageEventDb,
@@ -1261,6 +1624,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             db: stageEventDb,
             orgId: opp.organization_id,
             eventType: 'opportunity.lost',
+            entityType: 'opportunities',
+            entityId: opp.id,
+            payload: stagePayload,
+          });
+        }
+        if (nextQualificationStatus !== previousQualificationStatus) {
+          await emitWorkflowEvent({
+            db: stageEventDb,
+            orgId: opp.organization_id,
+            eventType: 'lead.qualification_changed',
             entityType: 'opportunities',
             entityId: opp.id,
             payload: stagePayload,
