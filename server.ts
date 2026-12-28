@@ -841,7 +841,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // in the DSP Academy-owned internal agency workspace (never in a customer tenant).
   // Vercel Firewall enforces the shared edge limit for this public endpoint.
   // Do not rely on a per-instance in-memory counter in serverless functions.
-  app.post('/api/public/demo-requests', async (req, res) => {
+  app.post('/api/public/demo-requests', async (req, res, next) => {
     try {
       const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim().replace(/\s+/g, ' ') : '';
       const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
