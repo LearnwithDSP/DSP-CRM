@@ -81,8 +81,16 @@ async function buildAutomationWorkspaceContext(db: SupabaseClient, orgId: string
     try { const result = await db.from(table).select('id', { count: 'exact', head: true }).eq('organization_id', orgId); return Number(result.count || 0); }
     catch { return 0; }
   };
-  const [org, projects, contacts, opportunities, staff, tasks, deliverables, objectives, invoices, contactCount, opportunityCount, staffCount, projectCount, taskCount, invoiceCount] = await Promise.all([
-    db.from('organizations').select('id,name,industry,timezone,currency').eq('id', orgId).maybeSingle().then((r: any) => r.error ? null : r.data).catch(() => null),
+  const countWhere = async (table: string, field: string, value: string): Promise<number> => {
+    try { const result = await db.from(table).select('id', { count: 'exact', head: true }).eq('organization_id', orgId).eq(field, value); return Number(result.count || 0); }
+    catch { return 0; }
+  };
+  const overdueTaskCountQuery = async (): Promise<number> => {
+    try { const result = await db.from('tasks_and_approvals').select('id', { count: 'exact', head: true }).eq('organization_id', orgId).eq('status', 'pending').lt('due_at', new Date().toISOString()); return Number(result.count || 0); }
+    catch { return 0; }
+  };
+  const [org, projects, contacts, opportunities, staff, tasks, deliverables, objectives, invoices, contactCount, opportunityCount, staffCount, projectCount, taskCount, invoiceCount, activeStaffCount, invitedStaffCount, pendingTaskCount, exactOverdueTaskCount] = await Promise.all([
+    Promise.resolve(db.from('organizations').select('id,name,industry,timezone,currency').eq('id', orgId).maybeSingle()).then((r: any) => r.error ? null : r.data).catch(() => null),
     rows('dsp_projects', 'id,name,project_type,status,project_manager_id,budget_minor,expenditure_minor,target_end_date'),
     rows('contacts', 'id,first_name,last_name,company,lead_source,source,tags,assigned_owner_id'),
     rows('opportunities', 'id,title,stage,stage_name,estimated_value_minor,currency,lead_source,assigned_to,next_action,next_action_due,qualification_status'),
@@ -92,6 +100,10 @@ async function buildAutomationWorkspaceContext(db: SupabaseClient, orgId: string
     rows('okr_objectives', 'id,title,status,starts_on,due_on,timeframe_label'),
     rows('invoices', 'id,invoice_number,status,currency,total_minor,amount_paid_minor,due_at,project_id'),
     count('contacts'), count('opportunities'), count('staff_profiles'), count('dsp_projects'), count('tasks_and_approvals'), count('invoices'),
+    countWhere('staff_profiles', 'employment_status', 'active'),
+    countWhere('staff_profiles', 'employment_status', 'invited'),
+    countWhere('tasks_and_approvals', 'status', 'pending'),
+    overdueTaskCountQuery(),
   ]);
   const activeOpportunities = opportunities.filter((row) => !['won','lost'].includes(String(row.stage_name || row.stage || '').toLowerCase()));
   const openTasks = tasks.filter((row) => !['completed','approved','rejected','cancelled'].includes(String(row.status || '').toLowerCase()));
@@ -100,16 +112,14 @@ async function buildAutomationWorkspaceContext(db: SupabaseClient, orgId: string
   const unpaid = invoices.filter((row) => !['paid','void','cancelled'].includes(String(row.status || '').toLowerCase()));
   const overdueInvoices = unpaid.filter((row) => row.due_at && Date.parse(row.due_at) < Date.now());
   const cleanStaff = staff.map((row) => ({ id: row.id, name: [row.first_name,row.last_name].filter(Boolean).join(' '), department: row.department || '', jobTitle: row.job_title || '', status: row.employment_status || 'active', managerStaffId: row.manager_staff_id || null, lastActiveAt: row.last_active_at || null }));
-  const activeStaffCount = staff.filter((row) => row.employment_status === 'active').length;
-  const invitedStaffCount = staff.filter((row) => row.employment_status === 'invited').length;
   const overdueAmountMinor = unpaid.reduce((sum, row) => sum + Math.max(0, Number(row.total_minor || 0) - Number(row.amount_paid_minor || 0)), 0);
   return {
     generatedAt: new Date().toISOString(), organizationId: orgId,
-    business: { name: org?.name || 'Workspace', industry: org?.industry || '', timezone: org?.timezone || 'Africa/Lagos', currency: org?.currency || 'NGN', projectCount, activeProjectCount: projects.filter((row) => !['archived','completed','cancelled'].includes(String(row.status || '').toLowerCase())).length, projects },
-    crm: { contactCount, contacts, opportunityCount, openOpportunityCount: activeOpportunities.length, pipelineValueMinor: activeOpportunities.reduce((sum, row) => sum + Number(row.estimated_value_minor || 0), 0), opportunities },
+    business: { name: org?.name || 'Workspace', industry: org?.industry || '', timezone: org?.timezone || 'Africa/Lagos', currency: org?.currency || 'NGN', projectCount, recentActiveProjectCount: projects.filter((row) => !['archived','completed','cancelled'].includes(String(row.status || '').toLowerCase())).length, projects },
+    crm: { contactCount, contacts, opportunityCount, recentOpenOpportunityCount: activeOpportunities.length, recentPipelineValueMinor: activeOpportunities.reduce((sum, row) => sum + Number(row.estimated_value_minor || 0), 0), opportunities },
     staff: { totalCount: staffCount, activeCount: activeStaffCount, invitedCount: invitedStaffCount, members: cleanStaff },
-    operations: { taskCount, openTaskCount: openTasks.length, pendingApprovalCount: pendingApprovals.length, overdueTaskCount: overdueTasks.length, tasks, deliverables, objectives },
-    finance: { invoiceCount, outstandingInvoiceCount: unpaid.length, overdueInvoiceCount: overdueInvoices.length, outstandingAmountMinor: overdueAmountMinor, invoices },
+    operations: { taskCount, openTaskCount: pendingTaskCount, pendingTaskCount, pendingApprovalCount: pendingTaskCount, overdueTaskCount: exactOverdueTaskCount, tasks, deliverables, objectives },
+    finance: { invoiceCount, recentOutstandingInvoiceCount: unpaid.length, recentOverdueInvoiceCount: overdueInvoices.length, recentOutstandingAmountMinor: overdueAmountMinor, invoices },
     dataSources: ['organizations','dsp_projects','contacts','opportunities','staff_profiles','tasks_and_approvals','daily_deliverables','okr_objectives','invoices'],
   };
 }
