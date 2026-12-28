@@ -14,6 +14,7 @@ import { HelpCenter } from './modules/marketing/HelpCenter';
 import { LegalPage } from './modules/marketing/LegalPage';
 import { Sidebar } from './components/layout/Sidebar';
 import { isComingSoonSection } from './utils/sectionAvailability';
+import { canonicalPlatformAdminPortalPath, isPlatformAdminPortalPath } from './utils/platformAdminRouting';
 import { Topbar } from './components/layout/Topbar';
 import { SectionGuide } from './components/layout/SectionGuide';
 const CommandCentreModule = React.lazy(() => import('./modules/dashboard/CommandCentreModule').then((m) => ({ default: m.CommandCentreModule })));
@@ -42,7 +43,7 @@ const ProgrammaticDeskModule = React.lazy(() => import('./modules/programmatic/P
 const PublisherNetworkModule = React.lazy(() => import('./modules/programmatic/PublisherNetworkModule').then((m) => ({ default: m.PublisherNetworkModule })));
 const AdInventoryModule = React.lazy(() => import('./modules/programmatic/AdInventoryModule').then((m) => ({ default: m.AdInventoryModule })));
 const SupplyPartnersModule = React.lazy(() => import('./modules/programmatic/SupplyPartnersModule').then((m) => ({ default: m.SupplyPartnersModule })));
-const PlatformAdminModule = React.lazy(() => import('./modules/platformAdmin/PlatformAdminModule').then((m) => ({ default: m.PlatformAdminModule })));
+const PlatformAdminPortalShell = React.lazy(() => import('./modules/platformAdmin/PlatformAdminPortalShell').then((m) => ({ default: m.PlatformAdminPortalShell })));
 import {
   TrialAndUsageBanner,
   UpgradePromptModal,
@@ -66,7 +67,7 @@ function resolveInitialPublicView(): PublicView {
   if (path.startsWith('/privacy-policy')) return 'privacy';
   if (path.startsWith('/terms-of-service')) return 'terms';
   if (path === '/sale-pitch' || path.startsWith('/sale-pitch/')) return 'sales_pitch';
-  if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'admin_login';
+  if (isPlatformAdminPortalPath(path)) return 'admin_login';
   if (path.startsWith('/thank-you')) return 'thank_you';
   if (path.startsWith('/register') || path.startsWith('/signup')) return 'register';
   if (path.startsWith('/login') || path.startsWith('/signin') || path.startsWith('/upgrade')) {
@@ -132,98 +133,106 @@ const DspSmartShell: React.FC = () => {
       return;
     }
     const onPopState = () => {
+      const path = window.location.pathname.toLowerCase();
+      if (isPlatformAdminPortalPath(path) && path !== canonicalPlatformAdminPortalPath(Boolean(user)) && path !== '/platform-admin') {
+        window.history.replaceState({}, '', canonicalPlatformAdminPortalPath(Boolean(user)));
+      }
       setPublicView(resolveInitialPublicView());
-      setIsStaffInviteRoute(window.location.pathname.toLowerCase().startsWith('/staff-invite'));
+      setIsStaffInviteRoute(path.startsWith('/staff-invite'));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const path = window.location.pathname.toLowerCase();
+
     if (!user) {
-      const path = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
-      const isRecoveryLink = typeof window !== 'undefined' && (
+      const isRecoveryLink =
         new URLSearchParams(window.location.search).get('type') === 'recovery' ||
-        window.location.hash.includes('type=recovery')
-      );
-      if (typeof window !== 'undefined' && path === '/' && isAppExperienceHost(window.location.hostname) && !isRecoveryLink) {
+        window.location.hash.includes('type=recovery');
+      if (path === '/' && isAppExperienceHost(window.location.hostname) && !isRecoveryLink) {
         window.history.replaceState({}, '', '/login');
         setPublicView('login');
         return;
       }
-      if (path === '/admin-dashboard') {
-        window.history.replaceState({}, '', '/platform-admin');
+      if (isPlatformAdminPortalPath(path)) {
+        const targetPath = canonicalPlatformAdminPortalPath(false);
+        if (path !== targetPath) window.history.replaceState({}, '', targetPath);
         setPublicView('admin_login');
         return;
       }
       setPublicView(resolveInitialPublicView());
       return;
     }
-    if (typeof window !== 'undefined') {
-      const path = window.location.pathname.toLowerCase();
-      const loginOrCallbackPath =
-        path.startsWith('/auth/callback') ||
-        path.startsWith('/login') ||
-        path.startsWith('/signin') ||
-        path.startsWith('/register') ||
-        path.startsWith('/signup');
-      const dashboardSlug =
-        (user.email || '').split('@')[0] || user.fullName || 'workspace';
-      const dashboardPath = user.isPlatformSuperAdmin
-        ? '/admin-dashboard'
-        : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
-      const requestedModule = new URLSearchParams(window.location.search).get('module');
-      const allowedModules = new Set([
-        'dashboard', 'clients', 'crm', 'engagement', 'email_marketing', 'intelligence', 'staff_portal',
-        'marketing', 'content', 'ads', 'inbox', 'programmatic', 'publishers',
-        'inventory', 'supply', 'ai', 'ai_video', 'automation', 'finance',
-        'contracts', 'integrations', 'imports', 'team', 'billing', 'upgrade',
-        'reports', 'settings', 'platform_admin',
-      ]);
-      if (path === '/' && requestedModule && allowedModules.has(requestedModule)) {
+
+    const dashboardSlug = (user.email || '').split('@')[0] || user.fullName || 'workspace';
+    const dashboardPath = user.isPlatformSuperAdmin || isPlatformAdmin
+      ? '/admin-dashboard'
+      : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
+
+    if (isPlatformAdminPortalPath(path)) {
+      if (user.isPlatformSuperAdmin || isPlatformAdmin) {
         setPublicView('home');
-        if (sectionAllowed(requestedModule)) setCurrentSection(requestedModule as any);
-        return;
-      }
-      const isRecoveryLink =
-        new URLSearchParams(window.location.search).get('type') === 'recovery' ||
-        window.location.hash.includes('type=recovery');
-      if (path === '/' && isAppExperienceHost(window.location.hostname) && !isRecoveryLink) {
-        const dashboardSlug =
-          (user.email || '').split('@')[0] || user.fullName || 'workspace';
-        const appLandingPath = user.isPlatformSuperAdmin || isPlatformAdmin
-          ? '/admin-dashboard'
-          : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
-        setPublicView('home');
-        setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard');
-        window.history.replaceState({}, '', appLandingPath);
-        return;
-      }
-      if (path === '/admin-dashboard') {
-        if (user.isPlatformSuperAdmin || isPlatformAdmin) {
-          setPublicView('home');
-          if (currentSection !== 'platform_admin') setCurrentSection('platform_admin');
-        } else {
-          window.history.replaceState({}, '', dashboardPath);
-        }
-        return;
-      }
-      if (path === '/') { setPublicView('home'); return; }
-      if (path === '/platform-admin' && (user.isPlatformSuperAdmin || isPlatformAdmin)) {
         if (currentSection !== 'platform_admin') setCurrentSection('platform_admin');
-        window.history.replaceState({}, '', '/admin-dashboard');
-        return;
-      }
-      if (loginOrCallbackPath || path === '/platform-admin') {
-        const targetPath = currentSection === 'upgrade'
-          ? '/upgrade'
-          : currentSection === 'platform_admin' || user.isPlatformSuperAdmin || isPlatformAdmin
-          ? '/admin-dashboard'
-          : dashboardPath;
+        const targetPath = canonicalPlatformAdminPortalPath(true);
+        if (path !== targetPath) window.history.replaceState({}, '', targetPath);
+      } else {
+        const targetSection: NavSectionKey = sectionAllowed('dashboard') ? 'dashboard' : 'staff_portal';
+        setPublicView('home');
+        if (currentSection !== targetSection) setCurrentSection(targetSection);
+        const targetPath = targetSection === 'staff_portal' ? '/staff-portal' : dashboardPath;
         if (path !== targetPath) window.history.replaceState({}, '', targetPath);
       }
+      return;
     }
-  }, [user, currentSection, isPlatformAdmin]);
+
+    const loginOrCallbackPath =
+      path.startsWith('/auth/callback') ||
+      path.startsWith('/login') ||
+      path.startsWith('/signin') ||
+      path.startsWith('/register') ||
+      path.startsWith('/signup');
+
+    const requestedModule = new URLSearchParams(window.location.search).get('module');
+    const allowedModules = new Set([
+      'dashboard', 'clients', 'crm', 'engagement', 'email_marketing', 'intelligence', 'staff_portal',
+      'marketing', 'content', 'ads', 'inbox', 'programmatic', 'publishers',
+      'inventory', 'supply', 'ai', 'ai_video', 'automation', 'finance',
+      'contracts', 'integrations', 'imports', 'team', 'billing', 'upgrade',
+      'reports', 'settings', 'platform_admin',
+    ]);
+    if (path === '/' && requestedModule && allowedModules.has(requestedModule)) {
+      setPublicView('home');
+      if (sectionAllowed(requestedModule)) setCurrentSection(requestedModule as NavSectionKey);
+      return;
+    }
+
+    const isRecoveryLink =
+      new URLSearchParams(window.location.search).get('type') === 'recovery' ||
+      window.location.hash.includes('type=recovery');
+    if (path === '/' && isAppExperienceHost(window.location.hostname) && !isRecoveryLink) {
+      const appLandingPath = user.isPlatformSuperAdmin || isPlatformAdmin
+        ? '/admin-dashboard'
+        : `/${dashboardSlug.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace'}-dashboard`;
+      setPublicView('home');
+      setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard');
+      window.history.replaceState({}, '', appLandingPath);
+      return;
+    }
+
+    if (path === '/') { setPublicView('home'); return; }
+    if (loginOrCallbackPath) {
+      const targetPath = currentSection === 'upgrade'
+        ? '/upgrade'
+        : currentSection === 'platform_admin' || user.isPlatformSuperAdmin || isPlatformAdmin
+        ? '/admin-dashboard'
+        : dashboardPath;
+      if (path !== targetPath) window.history.replaceState({}, '', targetPath);
+      setPublicView('home');
+    }
+  }
 
   useEffect(() => {
     if (
@@ -363,6 +372,14 @@ const DspSmartShell: React.FC = () => {
         isPlatformAdminPortal={publicView === 'admin_login'}
         onBackToHome={() => { window.location.assign(`${PUBLIC_SITE_URL}/`); }}
       />
+    );
+  }
+
+  if (user && currentSection === 'platform_admin' && (user.isPlatformSuperAdmin || isPlatformAdmin)) {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#07100c] text-[#c3d3ca] flex items-center justify-center text-sm">Securing Platform Admin…</div>}>
+        <PlatformAdminPortalShell />
+      </Suspense>
     );
   }
 
