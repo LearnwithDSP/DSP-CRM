@@ -19,7 +19,7 @@ export const TeamApprovalsModule: React.FC = () => {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState('client_marketing_manager');
+  const [inviteRole, setInviteRole] = useState('client_staff');
   const [inviting, setInviting] = useState(false);
   const [inviteResult, setInviteResult] = useState<{ inviteUrl: string; emailSent: boolean; expiresAt: string; message: string } | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
@@ -302,12 +302,9 @@ export const TeamApprovalsModule: React.FC = () => {
             <div>
               <label className="block text-[11px] font-bold text-[#69776e] mb-1">Workspace role</label>
               <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs">
-                <option value="client_admin">Client Admin</option>
-                <option value="client_marketing_manager">Marketing Manager</option>
-                <option value="client_sales_manager">Sales Manager</option>
-                <option value="client_salesperson">Salesperson</option>
-                <option value="client_content_manager">Content Manager</option>
-                <option value="client_viewer">Viewer</option>
+                <option value="client_admin">Workspace Admin</option>
+                <option value="client_manager">Manager</option>
+                <option value="client_staff">Team Member</option>
               </select>
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t border-[#e6ece8]">
