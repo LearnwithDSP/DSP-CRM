@@ -52,7 +52,7 @@ function createAutomationMemoryDb() {
       { id: USER_OWNER_B, full_name: 'Bola Beta', email: 'bola@beta.test', is_platform_super_admin: false },
     ],
     organization_roles: [
-      { id: 'role_admin', role_key: 'client_admin' },
+      { id: 'role_admin', organization_id: ORG_A, role_key: 'client_admin' },
       { id: 'role_viewer', role_key: 'client_viewer' },
     ],
     organization_members: [
