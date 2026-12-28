@@ -17,7 +17,6 @@ const ALL_MODULE_OPTIONS = [
   { key: 'inbox', label: 'Unified Inbox' },
   { key: 'ai', label: 'DSP AI Brain' },
   { key: 'automation', label: 'Automations' },
-  { key: 'students', label: 'Students & Coaching' },
   { key: 'finance', label: 'Finance & Ledger' },
   { key: 'integrations', label: 'Integrations' },
   { key: 'imports', label: 'Data Import Centre' },
