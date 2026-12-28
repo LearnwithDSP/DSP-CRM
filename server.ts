@@ -1120,7 +1120,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         configured: true,
         currentLevel: data.currentLevel || 'aal1',
         nextLevel: data.nextLevel || null,
-        requiredForPlatformAdmins: process.env.DSP_REQUIRE_PLATFORM_ADMIN_MFA === 'true',
+        requiredForPlatformAdmins: true,
         isPlatformAdmin: Boolean(req.isPlatformAdmin),
       });
     } catch {
