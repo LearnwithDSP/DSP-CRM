@@ -29,7 +29,7 @@ import { PlatformAdminMfaPanel } from './PlatformAdminMfaPanel';
 import type { AdminTabKey, PlatformAdminBootstrap } from './platformAdminTypes';
 import type { PlatformTeamRole } from '../../types/dspSmart';
 
-const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] = [
+export const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: 'Platform Overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
   { key: 'organizations', label: 'Organisations', icon: <Building2 className="w-3.5 h-3.5" /> },
   { key: 'sales_leads', label: 'Sales Leads', icon: <UserCog className="w-3.5 h-3.5" /> },
@@ -43,7 +43,17 @@ const ADMIN_TABS: { key: AdminTabKey; label: string; icon: React.ReactNode }[] =
   { key: 'knowledge_base', label: 'Knowledge Base', icon: <FileSearch className="w-3.5 h-3.5" /> },
 ];
 
-export const PlatformAdminModule: React.FC = () => {
+export interface PlatformAdminModuleProps {
+  activeTab?: AdminTabKey;
+  onActiveTabChange?: (tab: AdminTabKey) => void;
+  showTabNavigation?: boolean;
+}
+
+export const PlatformAdminModule: React.FC<PlatformAdminModuleProps> = ({
+  activeTab: controlledActiveTab,
+  onActiveTabChange,
+  showTabNavigation = true,
+}) => {
   const {
     user,
     platformRole,
@@ -54,7 +64,12 @@ export const PlatformAdminModule: React.FC = () => {
 
   const hasInternalAccess = Boolean(user?.isPlatformSuperAdmin || isPlatformAdmin);
 
-  const [activeTab, setActiveTab] = useState<AdminTabKey>('overview');
+  const [localActiveTab, setLocalActiveTab] = useState<AdminTabKey>('overview');
+  const activeTab = controlledActiveTab ?? localActiveTab;
+  const setActiveTab = (tab: AdminTabKey) => {
+    if (onActiveTabChange) onActiveTabChange(tab);
+    else setLocalActiveTab(tab);
+  };
   const [data, setData] = useState<PlatformAdminBootstrap | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -319,30 +334,33 @@ export const PlatformAdminModule: React.FC = () => {
         }
       />
 
-      {/* Horizontal Admin Module Tabs */}
-      <div className="bg-white border border-[#e6ece8] rounded-[12px] p-1.5 mb-5 flex flex-wrap gap-1">
-        {ADMIN_TABS.map((tab) => {
-          const isCurrent = activeTab === tab.key;
-          const adminOnlyTab =
-            tab.key === 'sales_leads' || tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions' || tab.key === 'workspace_pricing' || tab.key === 'knowledge_base';
-          if (adminOnlyTab && !data.isPlatformAdmin) return null;
-          return (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`px-3 py-2 rounded-[8px] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                isCurrent
-                  ? 'bg-[#16834b] text-white'
-                  : 'text-[#52635a] hover:bg-[#f5f8f6] hover:text-[#15221b]'
-              }`}
-            >
-              {tab.icon}
-              <span>{tab.key === 'organizations' ? `Organisations (${data.organizations.length})` : tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
+      {showTabNavigation && (
+        <div className="bg-white border border-[#e6ece8] rounded-[12px] p-1.5 mb-5 flex flex-wrap gap-1">
+          {ADMIN_TABS.map((tab) => {
+            const isCurrent = activeTab === tab.key;
+            const adminOnlyTab =
+              tab.key === 'sales_leads' || tab.key === 'settings' || tab.key === 'team_permissions' || tab.key === 'subscriptions' || tab.key === 'workspace_pricing' || tab.key === 'knowledge_base';
+            if (adminOnlyTab && !data.isPlatformAdmin) return null;
+            return (
+              <button
+                key={tab.key}
+                onClick={() => setActiveTab(tab.key)}
+                className={`px-3 py-2 rounded-[8px] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  isCurrent
+                    ? 'bg-[#16834b] text-white'
+                    : 'text-[#52635a] hover:bg-[#f5f8f6] hover:text-[#15221b]'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.key === 'organizations' ? `Organisations (${data.organizations.length})` : tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+  
+  
+      )}
+      
       {/* 1. PLATFORM OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
