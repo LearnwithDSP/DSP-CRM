@@ -29,6 +29,11 @@ test('app domain keeps public and legal pages local so authenticated users retai
   assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/terms-of-service', ''), null);
 });
 
+test('platform admin typo route is routed to the protected app surface', () => {
+  assert.equal(resolveDomainSurfaceRedirect('dsp-smart.com.ng', '/plaform-admin', ''), 'https://app.dsp-smart.com.ng/plaform-admin');
+  assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/plaform-admin', ''), null);
+});
+
 test('dashboard module deep links from the public host are routed to the app origin', () => {
   assert.equal(
     resolveDomainSurfaceRedirect('dsp-smart.com.ng', '/', '?module=content'),
