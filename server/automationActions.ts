@@ -575,13 +575,24 @@ export async function executeAutomationAction(
       } else if (mode === 'assigned_owner' && UUID_REGEX.test(String(trigger.assignedTo || ''))) {
         recipientIds.add(String(trigger.assignedTo));
       } else {
+        let adminRoleIds: string[] = [];
+        if (mode === 'admins') {
+          const { data: roles, error: rolesError } = await db
+            .from('organization_roles')
+            .select('id, role_key')
+            .eq('organization_id', orgId)
+            .in('role_key', ['org_owner', 'org_admin', 'client_owner', 'client_admin']);
+          if (rolesError) throw new Error('Unable to resolve workspace administrator roles.');
+          adminRoleIds = (roles || []).map((role: any) => String(role.id || '')).filter(Boolean);
+        }
         let membersQuery = db
           .from('organization_members')
-          .select('user_id, membership_status, organization_roles!inner(role_key)')
+          .select('user_id, membership_status, role_id')
           .eq('organization_id', orgId)
           .eq('membership_status', 'active');
         if (mode === 'admins') {
-          membersQuery = membersQuery.in('organization_roles.role_key', ['org_owner', 'org_admin']);
+          if (adminRoleIds.length > 0) membersQuery = membersQuery.in('role_id', adminRoleIds);
+          else membersQuery = membersQuery.in('role_id', ['__no_admin_role__']);
         }
         const { data: members, error: membersError } = await membersQuery.limit(mode === 'admins' ? 100 : 250);
         if (membersError) throw new Error('Unable to resolve workspace notification recipients.');
