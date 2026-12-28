@@ -11,11 +11,11 @@ const modules = [
   ['crm','CRM'],['marketing','Marketing'],['content','Content'],['ads','Advertising'],
   ['inbox','Unified Inbox'],['automation','Automations'],['engagement','Engagement'],
   ['reports','Reports'],['intelligence','Intelligence'],['finance','Finance'],
-  ['contracts','Contracts'],['students','Students'],['programmatic','Programmatic'],
+  ['contracts','Contracts'],['programmatic','Programmatic'],
 ] as const;
 
 export const WorkspaceTeamsPanel: React.FC = () => {
-  const { activeOrgId, hasPermission, showToast } = useApp();
+  const { activeOrgId, hasPermission, showToast, workspace } = useApp();
   const [teams, setTeams] = useState<WorkspaceTeam[]>([]);
   const [eligibleMembers, setEligibleMembers] = useState<TeamPayload['eligibleMembers']>([]);
   const [projects, setProjects] = useState<TeamPayload['projects']>([]);
@@ -49,7 +49,7 @@ export const WorkspaceTeamsPanel: React.FC = () => {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { void load(); }, [activeOrgId, hasPermission]);
+  useEffect(() => { void load(); }, [activeOrgId, hasPermission, workspace?.teamMembers.length]);
 
   const createTeam = async (event: React.FormEvent) => {
     event.preventDefault();
