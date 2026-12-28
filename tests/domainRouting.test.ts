@@ -23,9 +23,10 @@ test('app domain keeps authentication and dashboard routes in the app', () => {
   assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/patrick-dashboard', ''), null);
 });
 
-test('app domain sends public content back to the public website', () => {
-  assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/help', ''), 'https://dsp-smart.com.ng/help');
-  assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/terms-of-service', ''), 'https://dsp-smart.com.ng/terms-of-service');
+test('app domain keeps public and legal pages local so authenticated users retain the dashboard shortcut', () => {
+  assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/help', ''), null);
+  assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/privacy-policy', ''), null);
+  assert.equal(resolveDomainSurfaceRedirect('app.dsp-smart.com.ng', '/terms-of-service', ''), null);
 });
 
 test('dashboard module deep links from the public host are routed to the app origin', () => {
