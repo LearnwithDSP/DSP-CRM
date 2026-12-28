@@ -13,6 +13,7 @@ import {
   stripProviderOAuthQueryParams,
   type MetaOAuthNotice,
 } from '../modules/integrations/metaOAuthFeedback';
+import { getSocialAuthRedirectUrl, getSocialAuthScopes, type SocialAuthProvider } from '../modules/auth/socialAuth';
 import type {
   UserProfile,
   Organization,
@@ -119,6 +120,8 @@ interface AppContextValue {
   hasPermission: (perm: string) => boolean;
   showToast: (msg: string) => void;
   login: (email: string, password: string) => Promise<void>;
+  startSocialSignIn: (provider: SocialAuthProvider) => Promise<void>;
+  completeSocialSignup: (payload: { organizationName: string; industry: string }) => Promise<void>;
   registerSaas: (
     payload: {
       fullName: string;
@@ -392,6 +395,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Welcome back.');
   };
 
+  const startSocialSignIn = async (provider: SocialAuthProvider) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error(getSupabaseConfigurationError() || 'Social sign-in is not configured for this environment.');
+    }
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const redirectTo = getSocialAuthRedirectUrl(origin);
+    const scopes = getSocialAuthScopes(provider);
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo, ...(scopes ? { scopes } : {}) },
+    });
+    if (error) {
+      const message = error.message || 'Unable to start social sign-in.';
+      if (/unsupported provider|provider .* not enabled|provider is not enabled/i.test(message)) {
+        throw new Error(provider + ' sign-in has not been enabled in Supabase yet. Please use email sign-in for now.');
+      }
+      throw new Error(message);
+    }
+  };
+
   const registerSaas = async (
     payload: {
       fullName: string;
@@ -433,6 +456,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await loadAuthStatus();
     showToast(`Workspace "${payload.organizationName}" ready.`);
     return 'authenticated';
+  };
+
+  const completeSocialSignup = async (payload: { organizationName: string; industry: string }) => {
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase Auth is not configured.');
+    const organizationName = String(payload.organizationName || '').trim().slice(0, 120);
+    const industry = String(payload.industry || 'General Business').trim().slice(0, 140) || 'General Business';
+    if (organizationName.length < 2) throw new Error('Workspace name must contain at least 2 characters.');
+    const { error } = await supabase.auth.updateUser({ data: { organization_name: organizationName, industry } });
+    if (error) throw new Error(error.message || 'Unable to save your workspace details.');
+    const { data, error: refreshError } = await supabase.auth.refreshSession();
+    const token = data.session?.access_token;
+    if (refreshError || !token) throw new Error('Your social account was connected, but its session could not be refreshed. Please sign in again.');
+    await hydrateAfterAuth(token);
+    await loadAuthStatus();
+    showToast('Workspace "' + organizationName + '" is ready.');
   };
 
   const requestPasswordReset = async (email: string) => {
@@ -551,6 +589,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hasPermission,
         showToast,
         login,
+        startSocialSignIn,
+        completeSocialSignup,
         registerSaas,
         requestPasswordReset,
         updateRecoveredPassword,
