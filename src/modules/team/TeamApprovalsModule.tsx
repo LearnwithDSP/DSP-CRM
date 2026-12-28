@@ -332,7 +332,7 @@ export const TeamApprovalsModule: React.FC = () => {
             <label className="block text-[11px] font-bold text-[#69776e] mb-1">Workspace role</label>
             <select
               value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value)}
+              onChange={(e) => setInviteRole(e.target.value as 'client_admin' | 'client_manager' | 'client_staff')}
               className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs"
             >
               <option value="client_admin">Workspace Admin</option>
