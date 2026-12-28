@@ -17,7 +17,6 @@ import {
   BrainCircuit,
   MessageCircle,
   Settings,
-  GraduationCap,
   Database,
   LogOut,
   Radio,
@@ -28,6 +27,7 @@ import {
   ShieldCheck,
   ClipboardCheck,
   Clapperboard,
+  LockKeyhole,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import type { NavSectionKey } from '../../types/dspSmart';
@@ -347,7 +347,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                           {item.icon}
                         </span>
                         <span className="truncate">{item.label}</span>
-                        {item.status && <span className="ml-auto shrink-0 rounded-full border border-[#d3b76b]/30 bg-[#8b6a25]/20 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#f2d58b]">{item.status}</span>}
+                        {item.status && <span className="ml-auto shrink-0 inline-flex items-center gap-1 rounded-full border border-[#d3b76b]/30 bg-[#8b6a25]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#f2d58b]">{item.locked && <LockKeyhole className="h-3 w-3" />}{item.status}</span>}
                         {sectionHelp[item.key] && <span className="ml-auto shrink-0" onClick={(event) => event.stopPropagation()}><HelpTip title={item.label}>{sectionHelp[item.key]}</HelpTip></span>}
                         {item.badge !== undefined && (
                           <span className="ml-auto bg-[#bdebd0] text-[#155b35] rounded-full px-[7px] py-[1px] text-[11px] font-extrabold tabular-nums">
