@@ -357,10 +357,8 @@ export const PlatformAdminModule: React.FC<PlatformAdminModuleProps> = ({
             );
           })}
         </div>
-  
-  
       )}
-      
+
       {/* 1. PLATFORM OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
