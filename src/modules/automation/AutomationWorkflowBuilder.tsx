@@ -1651,17 +1651,17 @@ export const AutomationWorkflowBuilder: React.FC<BuilderProps> = ({
               </div>
               <datalist id="automation-workspace-context-fields">
                 <option value="workspace.crm.contactCount" />
-                <option value="workspace.crm.openOpportunityCount" />
-                <option value="workspace.crm.pipelineValueMinor" />
+                <option value="workspace.crm.opportunityCount" />
+                <option value="workspace.crm.recentPipelineValueMinor" />
                 <option value="workspace.staff.activeCount" />
                 <option value="workspace.staff.invitedCount" />
-                <option value="workspace.business.activeProjectCount" />
+                <option value="workspace.business.projectCount" />
                 <option value="workspace.operations.openTaskCount" />
                 <option value="workspace.operations.pendingApprovalCount" />
                 <option value="workspace.operations.overdueTaskCount" />
-                <option value="workspace.finance.outstandingInvoiceCount" />
-                <option value="workspace.finance.overdueInvoiceCount" />
-                <option value="workspace.finance.outstandingAmountMinor" />
+                <option value="workspace.finance.invoiceCount" />
+                <option value="workspace.finance.recentOverdueInvoiceCount" />
+                <option value="workspace.finance.recentOutstandingAmountMinor" />
               </datalist>
               {(definition.triggerFilters || []).map((f, idx) => (
                 <div key={idx} className="space-y-1.5 rounded-lg border border-[#edf1ee] bg-[#fafbfa] p-2.5">
