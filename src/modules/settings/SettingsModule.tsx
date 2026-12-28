@@ -3,6 +3,7 @@ import { Settings, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import { PageHeader, StatusLabel } from '../../components/ui/DataPrimitives';
+import { isComingSoonSection } from '../../utils/sectionAvailability';
 import type { CurrencyCode, Organization } from '../../types/dspSmart';
 
 const ALL_MODULE_OPTIONS = [
@@ -17,7 +18,6 @@ const ALL_MODULE_OPTIONS = [
   { key: 'inbox', label: 'Unified Inbox' },
   { key: 'ai', label: 'DSP AI Brain' },
   { key: 'automation', label: 'Automations' },
-  { key: 'students', label: 'Students & Coaching' },
   { key: 'finance', label: 'Finance & Ledger' },
   { key: 'integrations', label: 'Integrations' },
   { key: 'imports', label: 'Data Import Centre' },
@@ -206,6 +206,7 @@ export const SettingsModule: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {ALL_MODULE_OPTIONS.map((mod) => {
                     const checked = entitledModules.includes(mod.key);
+                    const locked = isComingSoonSection(mod.key, workspace);
                     return (
                       <label
                         key={mod.key}
@@ -217,12 +218,12 @@ export const SettingsModule: React.FC = () => {
                       >
                         <input
                           type="checkbox"
-                          disabled={!canManage}
+                          disabled={!canManage || locked}
                           checked={checked}
                           onChange={() => toggleModule(mod.key)}
                           className="accent-[#16834b]"
                         />
-                        <span className="truncate">{mod.label}</span>
+                        <span className="truncate">{mod.label}{locked ? ' · Coming soon (locked)' : ''}</span>
                       </label>
                     );
                   })}

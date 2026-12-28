@@ -169,6 +169,7 @@ export const AUTOMATION_ACTION_CATALOG: AutomationCatalogAction[] = [
     description: 'Appends notes or updates safe CRM contact attributes.',
     defaultConfig: {
       appendNote: 'Processed by automation workflow',
+      addTag: '',
     },
   },
   {
@@ -177,6 +178,7 @@ export const AUTOMATION_ACTION_CATALOG: AutomationCatalogAction[] = [
     label: 'Assign Team Owner',
     description: 'Assigns the contact and opportunity to a verified workspace team member.',
     defaultConfig: {
+      assignmentMode: 'specific_user',
       assigneeUserId: '',
     },
   },

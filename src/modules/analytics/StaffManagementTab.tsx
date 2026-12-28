@@ -20,6 +20,8 @@ import {
   Mail,
 } from 'lucide-react';
 import { apiRequest } from '../../services/apiClient';
+import { useApp } from '../../contexts/AppContext';
+import { getComingSoonSections } from '../../utils/sectionAvailability';
 import type {
   StaffAccessInvitationSummary,
   StaffModuleKey,
@@ -48,7 +50,6 @@ const TASK_MODULE_OPTIONS: Array<{ key: StaffModuleKey; label: string }> = [
   { key: 'automation', label: 'Automations' },
   { key: 'reports', label: 'Reports & Analytics' },
   { key: 'intelligence', label: 'Business Intelligence' },
-  { key: 'students', label: 'Students & Coaching' },
   { key: 'programmatic', label: 'DSP Command Desk' },
   { key: 'finance', label: 'Media Finance' },
   { key: 'contracts', label: 'Contracts & Invoices' },
@@ -85,6 +86,12 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { workspace } = useApp();
+  const comingSoonSections = useMemo(() => getComingSoonSections(workspace), [workspace]);
+  const availableTaskModuleOptions = useMemo(
+    () => TASK_MODULE_OPTIONS.filter((module) => !comingSoonSections.has(module.key as any)),
+    [comingSoonSections]
+  );
   const [directStaff, setDirectStaff] = useState<StaffProfileRecord[] | null>(null);
   const [staffLoading, setStaffLoading] = useState(false);
   const [staffLoadError, setStaffLoadError] = useState<string | null>(null);
@@ -1308,7 +1315,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                 className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
               >
                 <option value="">General operations</option>
-                {TASK_MODULE_OPTIONS.map((m) => (
+                {availableTaskModuleOptions.map((m) => (
                   <option key={m.key} value={m.key}>
                     {m.label}
                   </option>

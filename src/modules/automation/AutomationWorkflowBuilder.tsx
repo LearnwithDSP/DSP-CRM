@@ -1030,24 +1030,41 @@ export const AutomationWorkflowBuilder: React.FC<BuilderProps> = ({
     }
 
     if (step.actionKey === 'assign_owner') {
+      const assignmentMode = cfg.assignmentMode === 'round_robin' ? 'round_robin' : 'specific_user';
       return (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
           <div>
-            <label className="block text-[11px] font-bold text-[#52635a] mb-1">Assign To Workspace Member</label>
+            <label className="block text-[11px] font-bold text-[#52635a] mb-1">Assignment strategy</label>
             <select
-              value={cfg.assigneeUserId || ''}
+              value={assignmentMode}
               disabled={!canWrite}
-              onChange={(e) => updateCfg({ assigneeUserId: e.target.value })}
+              onChange={(e) => updateCfg(e.target.value === 'round_robin' ? { assignmentMode: 'round_robin', assigneeUserId: '' } : { assignmentMode: 'specific_user' })}
               className="w-full px-3 py-2 rounded-lg border border-[#dce4df] bg-white text-xs"
             >
-              <option value="">Select workspace member...</option>
-              {catalog.teamMembers.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.fullName} ({m.roleKey})
-                </option>
-              ))}
+              <option value="specific_user">Choose a specific member</option>
+              <option value="round_robin">Balanced round-robin</option>
             </select>
           </div>
+          {assignmentMode === 'specific_user' ? (
+            <div>
+              <label className="block text-[11px] font-bold text-[#52635a] mb-1">Assign To Workspace Member</label>
+              <select
+                value={cfg.assigneeUserId || ''}
+                disabled={!canWrite}
+                onChange={(e) => updateCfg({ assigneeUserId: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-[#dce4df] bg-white text-xs"
+              >
+                <option value="">Select workspace member...</option>
+                {catalog.teamMembers.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.fullName} ({m.roleKey})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <p className="text-[11px] text-[#647168] self-end">The workflow selects an active workspace member with the lowest current opportunity assignment count.</p>
+          )}
         </div>
       );
     }
@@ -1074,6 +1091,18 @@ export const AutomationWorkflowBuilder: React.FC<BuilderProps> = ({
               onChange={(e) => updateCfg({ leadSource: e.target.value })}
               className="w-full px-3 py-2 rounded-lg border border-[#dce4df] bg-white text-xs"
             />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-[11px] font-bold text-[#52635a] mb-1">Add Tag (optional)</label>
+            <input
+              type="text"
+              value={cfg.addTag || ''}
+              disabled={!canWrite}
+              onChange={(e) => updateCfg({ addTag: e.target.value })}
+              placeholder="e.g. sales-ready"
+              className="w-full px-3 py-2 rounded-lg border border-[#dce4df] bg-white text-xs"
+            />
+            <p className="text-[10px] text-[#718078] mt-1">Adding a new tag emits the Contact Tagged trigger for this workspace.</p>
           </div>
         </div>
       );

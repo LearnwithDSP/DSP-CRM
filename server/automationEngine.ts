@@ -707,21 +707,28 @@ export async function runExecutionCycle(params: {
           finished_at: new Date().toISOString(),
         });
 
-        if (!dryRun && outcome.emittedEvent && depth < MAX_EVENT_DEPTH) {
-          await emitWorkflowEvent({
-            db,
-            orgId,
-            eventType: outcome.emittedEvent.eventType,
-            entityType: outcome.emittedEvent.entityType,
-            entityId: outcome.emittedEvent.entityId,
-            payload: outcome.emittedEvent.payload,
-            idempotencyKey: `chained:${executionId}:${step.id}:${outcome.emittedEvent.eventType}`,
-            depth: depth + 1,
-            rootEventId,
-            runImmediately: false,
-            textClient,
-            fetchImpl,
-          });
+        const emittedEvents = [
+          ...(outcome.emittedEvents || []),
+          ...(outcome.emittedEvent ? [outcome.emittedEvent] : []),
+        ];
+        if (!dryRun && emittedEvents.length > 0 && depth < MAX_EVENT_DEPTH) {
+          for (const emittedEvent of emittedEvents) {
+            await emitWorkflowEvent({
+              db,
+              orgId,
+              eventType: emittedEvent.eventType,
+              entityType: emittedEvent.entityType,
+              entityId: emittedEvent.entityId,
+              payload: emittedEvent.payload,
+              idempotencyKey: `chained:${executionId}:${step.id}:${emittedEvent.eventType}`,
+              depth: depth + 1,
+              rootEventId,
+              originWorkflowId: execRow.workflow_id,
+              runImmediately: false,
+              textClient,
+              fetchImpl,
+            });
+          }
         }
 
         remaining = remaining.slice(1);

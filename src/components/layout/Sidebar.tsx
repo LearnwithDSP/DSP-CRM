@@ -17,7 +17,6 @@ import {
   BrainCircuit,
   MessageCircle,
   Settings,
-  GraduationCap,
   Database,
   LogOut,
   Radio,
@@ -38,7 +37,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-export const SECTION_LABELS: Record<NavSectionKey, string> = {
+export const SECTION_LABELS: Partial<Record<NavSectionKey, string>> = {
   contracts: 'Client contracts & invoices',
   dashboard: 'Command centre',
   clients: 'Client workspaces',
@@ -58,7 +57,6 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   ai: 'DSP AI Brain',
   ai_video: 'AI Video Generation',
   automation: 'Automations',
-  students: 'Students & coaching',
   finance: 'Media finance',
   integrations: 'Integrations',
   imports: 'Data import & sync',
@@ -122,7 +120,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
     publishers: 'Manage publisher partners, properties and verification.',
     inventory: 'Review available ad placements and inventory.',
     supply: 'Manage exchanges, supply partners and delivery connections.',
-    students: 'Track learner records, coaching and education delivery.',
     imports: 'Bring existing records into the workspace and review import jobs.',
     team: 'Manage team responsibilities, pending tasks and approvals.',
     billing: 'Review subscription plans, invoices and billing status.',
@@ -212,7 +209,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       items: [
         { key: 'ai', label: 'DSP AI Brain', icon: <Sparkles className="w-4 h-4" />, visible: canOpen(['ai.use']) },
         { key: 'automation', label: 'Automations', icon: <RefreshCw className="w-4 h-4" />, visible: canOpen(['automation.read','automation.write']) },
-        { key: 'students', label: 'Students & coaching', icon: <GraduationCap className="w-4 h-4" />, visible: !isPureStaff },
         { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, visible: canOpen(['integrations.read','integrations.write']) },
         { key: 'imports', label: 'Data import & sync', icon: <Database className="w-4 h-4" />, visible: !isPureStaff && canOpen(['imports.write','crm.write']) },
         {
@@ -335,12 +331,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                     return (
                       <button
                         key={item.key}
+                        disabled={item.status === 'Coming soon'}
+                        aria-disabled={item.status === 'Coming soon'}
+                        title={item.status === 'Coming soon' ? 'This module is not available yet.' : undefined}
                         onClick={() => {
+                          if (item.status === 'Coming soon') return;
                           setCurrentSection(item.key);
                           onCloseMobile();
                         }}
                         className={`w-full border-0 text-left px-[11px] py-[9px] rounded-[8px] flex items-center gap-[11px] text-[13px] transition-colors cursor-pointer ${
-                          isActive
+                          item.status === 'Coming soon'
+                            ? 'bg-transparent text-[#829d8b] opacity-50 cursor-not-allowed'
+                            : isActive
                             ? 'bg-[#254b34] text-white font-semibold shadow-[inset_3px_0_#48d084]'
                             : 'bg-transparent text-[#c6d7cb] hover:bg-[#254b34]/60 hover:text-white'
                         }`}

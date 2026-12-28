@@ -1376,6 +1376,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         existingContact = data;
       }
 
+      const isNewContact = !existingContact;
       let contactRow = existingContact;
       if (!contactRow) {
         const { data, error } = await db
@@ -1469,7 +1470,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         nextAction: oppRow.next_action || '',
         assignedTo: oppRow.assigned_to || req.user!.id,
       };
-      void Promise.all([
+      const leadEvents = [
         emitWorkflowEvent({
           db: eventDb,
           orgId,
@@ -1486,8 +1487,19 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           entityId: oppRow.id,
           payload: eventPayload,
         }),
-      ]).catch((wfErr: any) => {
-        console.warn('[automation] lead/opportunity event skipped:', wfErr?.message || wfErr);
+        ...(isNewContact ? [
+          emitWorkflowEvent({
+            db: eventDb,
+            orgId,
+            eventType: 'contact.created',
+            entityType: 'contacts',
+            entityId: contactRow.id,
+            payload: eventPayload,
+          }),
+        ] : []),
+      ];
+      void Promise.all(leadEvents).catch((wfErr: any) => {
+        console.warn('[automation] lead/contact/opportunity event skipped:', wfErr?.message || wfErr);
       });
 
       res.status(201).json({ contact: contactRow, opportunity: oppRow });
@@ -1531,7 +1543,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
       const prev = opp.stage_name;
+      const previousQualificationStatus = String(opp.qualification_status || 'pending');
+      const nextQualificationStatus = stageName === 'Qualified' ? 'qualified' : previousQualificationStatus;
       const updatePayload: Record<string, any> = { stage_name: stageName };
+      if (nextQualificationStatus !== previousQualificationStatus) updatePayload.qualification_status = nextQualificationStatus;
       if (nextAction) updatePayload.next_action = String(nextAction);
 
       const { data: updated, error } = await db
@@ -1581,6 +1596,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           title: opp.title,
           previousStage: prev,
           stageName,
+          previousQualificationStatus,
+          qualificationStatus: nextQualificationStatus,
+          leadScore: Number(opp.lead_score || 0),
           estimatedValueNaira: Math.round(Number(opp.estimated_value_minor || 0) / 100),
           leadSource: opp.lead_source || '',
         };
@@ -1606,6 +1624,16 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             db: stageEventDb,
             orgId: opp.organization_id,
             eventType: 'opportunity.lost',
+            entityType: 'opportunities',
+            entityId: opp.id,
+            payload: stagePayload,
+          });
+        }
+        if (nextQualificationStatus !== previousQualificationStatus) {
+          await emitWorkflowEvent({
+            db: stageEventDb,
+            orgId: opp.organization_id,
+            eventType: 'lead.qualification_changed',
             entityType: 'opportunities',
             entityId: opp.id,
             payload: stagePayload,

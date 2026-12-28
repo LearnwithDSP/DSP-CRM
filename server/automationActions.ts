@@ -5,6 +5,22 @@ import { interpolateObjectTemplates } from './automationCatalog.ts';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/**
+ * Deterministic least-loaded rotation used by round-robin automation assignment.
+ * Counts are derived from the active workspace's own opportunity assignments.
+ */
+export function selectRoundRobinAssignee(activeUserIds: string[], assignedUserIds: string[]): string | null {
+  const members = Array.from(new Set(activeUserIds.filter((id) => UUID_REGEX.test(id))));
+  if (members.length === 0) return null;
+  const counts = new Map<string, number>(members.map((id) => [id, 0] as const));
+  for (const id of assignedUserIds) {
+    if (counts.has(id)) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return members.reduce((best, candidate) =>
+    (counts.get(candidate) || 0) < (counts.get(best) || 0) ? candidate : best
+  , members[0]);
+}
+
 const VALID_STAGES: PipelineStageName[] = [
   'New Lead',
   'Contacted',
@@ -40,6 +56,12 @@ export interface ActionExecutionOutcome {
     entityId: string;
     payload: Record<string, any>;
   } | null;
+  emittedEvents?: Array<{
+    eventType: string;
+    entityType: string;
+    entityId: string;
+    payload: Record<string, any>;
+  }>;
 }
 
 function makeUnsubscribeUrl(orgId: string, email: string): string | null {
@@ -254,7 +276,7 @@ export async function executeAutomationAction(
 
       const { data: opp, error: fetchErr } = await db
         .from('opportunities')
-        .select('id, title, stage_name, contact_id, estimated_value_minor')
+        .select('id, title, stage_name, qualification_status, lead_score, lead_source, contact_id, estimated_value_minor')
         .eq('id', opportunityId)
         .eq('organization_id', orgId)
         .maybeSingle();
@@ -262,7 +284,10 @@ export async function executeAutomationAction(
         throw new Error('Target opportunity not found in this workspace.');
       }
       const previousStage = opp.stage_name;
+      const previousQualificationStatus = String(opp.qualification_status || 'pending');
+      const nextQualificationStatus = stageName === 'Qualified' ? 'qualified' : previousQualificationStatus;
       const updatePayload: Record<string, any> = { stage_name: stageName };
+      if (nextQualificationStatus !== previousQualificationStatus) updatePayload.qualification_status = nextQualificationStatus;
       if (resolvedConfig.nextAction) {
         updatePayload.next_action = String(resolvedConfig.nextAction).slice(0, 300);
       }
@@ -283,7 +308,7 @@ export async function executeAutomationAction(
         details: String(resolvedConfig.nextAction || 'Updated by workflow automation.'),
       });
 
-      const output = { opportunityId: opp.id, previousStage, stageName };
+      const output = { opportunityId: opp.id, previousStage, stageName, previousQualificationStatus, qualificationStatus: nextQualificationStatus };
       await recordActionLog(db, {
         orgId,
         executionId,
@@ -297,33 +322,48 @@ export async function executeAutomationAction(
         responseSummary: output,
       });
 
-      const emittedType =
-        stageName === 'Won'
-          ? 'opportunity.won'
-          : stageName === 'Lost'
-          ? 'opportunity.lost'
-          : 'opportunity.stage_changed';
-
-      return {
-        status: 'succeeded',
-        output,
-        emittedEvent:
-          previousStage !== stageName
-            ? {
-                eventType: emittedType,
-                entityType: 'opportunities',
-                entityId: opp.id,
-                payload: {
-                  opportunityId: opp.id,
-                  contactId: opp.contact_id || contactId || null,
-                  title: opp.title,
-                  previousStage,
-                  stageName,
-                  estimatedValueNaira: Math.round(Number(opp.estimated_value_minor || 0) / 100),
-                },
-              }
-            : null,
+      const contactInfo = UUID_REGEX.test(opp.contact_id || '')
+        ? (await db.from('contacts').select('first_name, last_name, email, phone, company').eq('id', opp.contact_id).eq('organization_id', orgId).maybeSingle()).data
+        : null;
+      const contactName = contactInfo
+        ? `${contactInfo.first_name || ''} ${contactInfo.last_name || ''}`.trim()
+        : opp.title;
+      const sharedPayload = {
+        opportunityId: opp.id,
+        contactId: opp.contact_id || contactId || null,
+        contactName,
+        firstName: contactInfo?.first_name || '',
+        lastName: contactInfo?.last_name || '',
+        email: contactInfo?.email || String(trigger.email || ''),
+        phone: contactInfo?.phone || String(trigger.phone || ''),
+        company: contactInfo?.company || '',
+        title: opp.title,
+        previousStage,
+        stageName,
+        qualificationStatus: nextQualificationStatus,
+        previousQualificationStatus,
+        leadScore: Number(opp.lead_score || 0),
+        estimatedValueNaira: Math.round(Number(opp.estimated_value_minor || 0) / 100),
+        leadSource: opp.lead_source || '',
       };
+      const emittedEvents: NonNullable<ActionExecutionOutcome['emittedEvents']> = [];
+      if (previousStage !== stageName) {
+        emittedEvents.push({
+          eventType: stageName === 'Won' ? 'opportunity.won' : stageName === 'Lost' ? 'opportunity.lost' : 'opportunity.stage_changed',
+          entityType: 'opportunities',
+          entityId: opp.id,
+          payload: sharedPayload,
+        });
+      }
+      if (previousQualificationStatus !== nextQualificationStatus) {
+        emittedEvents.push({
+          eventType: 'lead.qualification_changed',
+          entityType: 'opportunities',
+          entityId: opp.id,
+          payload: sharedPayload,
+        });
+      }
+      return { status: 'succeeded', output, emittedEvents };
     }
 
     if (actionKey === 'update_contact') {
@@ -332,7 +372,7 @@ export async function executeAutomationAction(
       }
       const { data: contact, error: cErr } = await db
         .from('contacts')
-        .select('id, notes, lead_source')
+        .select('id, notes, lead_source, tags, first_name, last_name, email, phone, company')
         .eq('id', contactId)
         .eq('organization_id', orgId)
         .maybeSingle();
@@ -346,6 +386,13 @@ export async function executeAutomationAction(
       if (resolvedConfig.leadSource) {
         updateFields.lead_source = String(resolvedConfig.leadSource).slice(0, 80);
       }
+      const requestedTags = Array.isArray(resolvedConfig.addTags)
+        ? resolvedConfig.addTags
+        : resolvedConfig.addTag ? [resolvedConfig.addTag] : [];
+      const currentTags = Array.isArray(contact.tags) ? contact.tags.map((tag: unknown) => String(tag)) : [];
+      const tagsToAdd = Array.from(new Set(requestedTags.map((tag: unknown) => String(tag).trim()).filter(Boolean)))
+        .filter((tag) => !currentTags.includes(tag));
+      if (tagsToAdd.length > 0) updateFields.tags = [...currentTags, ...tagsToAdd].slice(0, 100);
 
       if (Object.keys(updateFields).length > 0) {
         const { error: uErr } = await db
@@ -356,7 +403,8 @@ export async function executeAutomationAction(
         if (uErr) throw new Error(uErr.message);
       }
 
-      const output = { contactId: contact.id, updatedFields: Object.keys(updateFields) };
+      const contactName = `${contact.first_name || ''} ${contact.last_name || ''}`.trim() || contact.email || 'Contact';
+      const output = { contactId: contact.id, updatedFields: Object.keys(updateFields), tagsAdded: tagsToAdd };
       await recordActionLog(db, {
         orgId,
         executionId,
@@ -369,13 +417,71 @@ export async function executeAutomationAction(
         requestSummary: resolvedConfig,
         responseSummary: output,
       });
-      return { status: 'succeeded', output };
+      return {
+        status: 'succeeded',
+        output,
+        emittedEvent: tagsToAdd.length > 0
+          ? {
+              eventType: 'contact.tagged',
+              entityType: 'contacts',
+              entityId: contact.id,
+              payload: {
+                contactId: contact.id,
+                contactName,
+                tag: tagsToAdd[0],
+                tags: [...currentTags, ...tagsToAdd],
+                email: contact.email || '',
+                leadSource: String(updateFields.lead_source || contact.lead_source || ''),
+              },
+            }
+          : Object.keys(updateFields).length > 0
+          ? {
+              eventType: 'contact.updated',
+              entityType: 'contacts',
+              entityId: contact.id,
+              payload: {
+                contactId: contact.id,
+                contactName,
+                firstName: contact.first_name || '',
+                lastName: contact.last_name || '',
+                email: contact.email || '',
+                phone: contact.phone || '',
+                company: contact.company || '',
+                leadSource: String(updateFields.lead_source || contact.lead_source || ''),
+                notes: String(updateFields.notes || contact.notes || ''),
+              },
+            }
+          : null,
+      };
     }
 
     if (actionKey === 'assign_owner') {
-      const assigneeUserId = String(resolvedConfig.assigneeUserId || '').trim();
+      let assigneeUserId = String(resolvedConfig.assigneeUserId || '').trim();
+      if (!UUID_REGEX.test(assigneeUserId) && String(resolvedConfig.assignmentMode || '') === 'round_robin') {
+        const { data: activeMembers, error: memberListError } = await db
+          .from('organization_members')
+          .select('user_id')
+          .eq('organization_id', orgId)
+          .eq('membership_status', 'active')
+          .order('created_at', { ascending: true })
+          .limit(250);
+        if (memberListError) throw new Error('Could not load active workspace members for round-robin assignment.');
+        const activeUserIds = (activeMembers || []).map((member: any) => String(member.user_id || '')).filter(Boolean);
+        const { data: assignments, error: assignmentError } = await db
+          .from('opportunities')
+          .select('assigned_to')
+          .eq('organization_id', orgId)
+          .not('assigned_to', 'is', null)
+          .limit(5000);
+        if (assignmentError) throw new Error('Could not calculate current workspace assignment balance.');
+        assigneeUserId = selectRoundRobinAssignee(
+          activeUserIds,
+          (assignments || []).map((row: any) => String(row.assigned_to || '')).filter(Boolean)
+        ) || '';
+        if (!assigneeUserId) throw new Error('No active workspace members are available for automatic assignment.');
+      }
       if (!UUID_REGEX.test(assigneeUserId)) {
-        throw new Error('Select a valid workspace team member to assign.');
+        throw new Error('Select a valid workspace team member or choose round-robin assignment.');
       }
       const { data: member } = await db
         .from('organization_members')
@@ -387,20 +493,25 @@ export async function executeAutomationAction(
       if (!member) {
         throw new Error('Selected assignee is not an active member of this workspace.');
       }
+      if (!UUID_REGEX.test(opportunityId) && !UUID_REGEX.test(contactId)) {
+        throw new Error('The trigger does not identify a CRM contact or opportunity to assign.');
+      }
 
       if (UUID_REGEX.test(opportunityId)) {
-        await db
+        const { error: opportunityUpdateError } = await db
           .from('opportunities')
           .update({ assigned_to: assigneeUserId })
           .eq('id', opportunityId)
           .eq('organization_id', orgId);
+        if (opportunityUpdateError) throw new Error(opportunityUpdateError.message);
       }
       if (UUID_REGEX.test(contactId)) {
-        await db
+        const { error: contactUpdateError } = await db
           .from('contacts')
           .update({ assigned_owner_id: assigneeUserId })
           .eq('id', contactId)
           .eq('organization_id', orgId);
+        if (contactUpdateError) throw new Error(contactUpdateError.message);
       }
 
       const output = { assigneeUserId, opportunityId: opportunityId || null, contactId: contactId || null };
@@ -464,14 +575,29 @@ export async function executeAutomationAction(
       } else if (mode === 'assigned_owner' && UUID_REGEX.test(String(trigger.assignedTo || ''))) {
         recipientIds.add(String(trigger.assignedTo));
       } else {
-        const { data: members } = await db
+        let adminRoleIds: string[] = [];
+        if (mode === 'admins') {
+          const { data: roles, error: rolesError } = await db
+            .from('organization_roles')
+            .select('id, role_key')
+            .eq('organization_id', orgId)
+            .in('role_key', ['org_owner', 'org_admin', 'client_owner', 'client_admin']);
+          if (rolesError) throw new Error('Unable to resolve workspace administrator roles.');
+          adminRoleIds = (roles || []).map((role: any) => String(role.id || '')).filter(Boolean);
+        }
+        let membersQuery = db
           .from('organization_members')
-          .select('user_id, membership_status')
+          .select('user_id, membership_status, role_id')
           .eq('organization_id', orgId)
-          .eq('membership_status', 'active')
-          .limit(15);
-        for (const m of members || []) {
-          if (m.user_id) recipientIds.add(String(m.user_id));
+          .eq('membership_status', 'active');
+        if (mode === 'admins') {
+          if (adminRoleIds.length > 0) membersQuery = membersQuery.in('role_id', adminRoleIds);
+          else membersQuery = membersQuery.in('role_id', ['__no_admin_role__']);
+        }
+        const { data: members, error: membersError } = await membersQuery.limit(mode === 'admins' ? 100 : 250);
+        if (membersError) throw new Error('Unable to resolve workspace notification recipients.');
+        for (const member of members || []) {
+          if (member.user_id) recipientIds.add(String(member.user_id));
         }
         if (recipientIds.size === 0) {
           const { data: orgRow } = await db
@@ -520,7 +646,7 @@ export async function executeAutomationAction(
       if (UUID_REGEX.test(contactId)) {
         const { data: c } = await db
           .from('contacts')
-          .select('id, email, first_name, consent, consent_status')
+          .select('id, email, first_name, last_name, consent, consent_status')
           .eq('id', contactId)
           .eq('organization_id', orgId)
           .maybeSingle();
@@ -655,7 +781,22 @@ export async function executeAutomationAction(
           requestSummary: { to: recipientEmail, subject },
           responseSummary: output,
         });
-        return { status: 'succeeded', output };
+        return {
+          status: 'succeeded',
+          output,
+          emittedEvent: {
+            eventType: 'email.sent',
+            entityType: 'contacts',
+            entityId: contactRow?.id || recipientEmail,
+            payload: {
+              contactId: contactRow?.id || null,
+              contactName: contactRow ? `${contactRow.first_name || ''} ${contactRow.last_name || ''}`.trim() || recipientEmail : recipientEmail,
+              email: recipientEmail,
+              subject,
+              providerMessageId: payload.id,
+            },
+          },
+        };
       } catch (sendErr) {
         await db.rpc('finish_email_quota', { p_reservation_id: reservationId, p_status: 'failed' });
         throw sendErr;

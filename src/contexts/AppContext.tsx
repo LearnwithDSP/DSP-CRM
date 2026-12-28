@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { dashboardPathForSection } from '../utils/dashboardNavigation';
+import { isComingSoonSection } from '../utils/sectionAvailability';
 import { apiRequest, setApiToken, setApiOrgId } from '../services/apiClient';
 import {
   supabase,
@@ -151,7 +152,7 @@ function resolveInitialSectionFromPath(): NavSectionKey {
     ['/intelligence', 'intelligence'], ['/marketing', 'marketing'], ['/content', 'content'],
     ['/ads', 'ads'], ['/inbox', 'inbox'], ['/programmatic', 'programmatic'],
     ['/publishers', 'publishers'], ['/inventory', 'inventory'], ['/supply', 'supply'],
-    ['/ai', 'ai'], ['/automation', 'automation'], ['/students', 'students'],
+    ['/ai', 'ai'], ['/automation', 'automation'],
     ['/finance', 'finance'], ['/contracts', 'contracts'], ['/integrations', 'integrations'],
     ['/imports', 'imports'], ['/team', 'team'], ['/billing', 'billing'],
     ['/reports', 'reports'], ['/settings', 'settings'], ['/dashboard', 'dashboard'],
@@ -183,15 +184,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hydrationPromiseRef = useRef<{ token: string; promise: Promise<void> } | null>(null);
 
   const setCurrentSection = useCallback((section: NavSectionKey) => {
-    setCurrentSectionState(section);
+    const blocked = section === 'students' || Boolean(workspace && isComingSoonSection(section, workspace));
+    const safeSection: NavSectionKey = blocked ? 'dashboard' : section;
+    setCurrentSectionState(safeSection);
     if (typeof window !== 'undefined') {
       if (window.location.pathname.toLowerCase().startsWith('/staff-invite')) return;
-      const targetPath = dashboardPathForSection(user, section);
+      const targetPath = dashboardPathForSection(user, safeSection);
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
     }
-  }, [user, isPlatformAdmin]);
+  }, [user, isPlatformAdmin, workspace]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -350,6 +353,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
         setApiToken(session.access_token);
+        if (event === 'SIGNED_IN' && session.user?.id && typeof window !== 'undefined') {
+          try { window.localStorage.setItem(`dsp-smart:last-activity:${session.user.id}`, String(Date.now())); } catch { /* Storage may be unavailable. */ }
+        }
         if (event === 'SIGNED_IN' && !urlSignalsRecovery) {
           hydrateAfterAuth(session.access_token).catch(() => {});
         }
@@ -389,6 +395,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (!data.session?.access_token) {
       throw new Error('Unable to establish an authenticated Supabase session.');
+    }
+    if (typeof window !== 'undefined' && data.user?.id) {
+      try { window.localStorage.setItem(`dsp-smart:last-activity:${data.user.id}`, String(Date.now())); } catch { /* Storage may be unavailable. */ }
     }
 
     await hydrateAfterAuth(data.session.access_token);
@@ -522,6 +531,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = () => {
     hydrationPromiseRef.current = null;
+    if (typeof window !== 'undefined' && user?.id) {
+      try { window.localStorage.removeItem(`dsp-smart:last-activity:${user.id}`); } catch { /* Storage may be unavailable. */ }
+    }
     void supabase?.auth.signOut();
     setApiToken(null);
     setUser(null);
@@ -534,6 +546,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentSection('dashboard');
     showToast('Signed out safely.');
   };
+
+  // Protect unattended sessions without interrupting active work in another tab.
+  // Thirty minutes balances shared-device protection with normal business workflows.
+  const IDLE_SESSION_TIMEOUT_MS = 30 * 60 * 1000;
+  const logoutRef = useRef(logout);
+  logoutRef.current = logout;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return;
+
+    const storageKey = `dsp-smart:last-activity:${user.id}`;
+    let lastActivityAt = 0;
+    let lastBroadcastAt = 0;
+    let idleTimer: number | null = null;
+
+    try {
+      const saved = Number(window.localStorage.getItem(storageKey));
+      lastActivityAt = Number.isFinite(saved) && saved > 0 ? saved : Date.now();
+    } catch {
+      lastActivityAt = Date.now();
+    }
+
+    const stopTimer = () => {
+      if (idleTimer) window.clearTimeout(idleTimer);
+      idleTimer = null;
+    };
+
+    const checkExpiry = () => {
+      const remaining = IDLE_SESSION_TIMEOUT_MS - (Date.now() - lastActivityAt);
+      if (remaining <= 0) {
+        stopTimer();
+        logoutRef.current();
+        return;
+      }
+      stopTimer();
+      idleTimer = window.setTimeout(checkExpiry, remaining);
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityAt >= IDLE_SESSION_TIMEOUT_MS) {
+        stopTimer();
+        logoutRef.current();
+        return;
+      }
+      lastActivityAt = now;
+      checkExpiry();
+      if (lastActivityAt - lastBroadcastAt < 5000) return;
+      lastBroadcastAt = lastActivityAt;
+      try { window.localStorage.setItem(storageKey, String(lastActivityAt)); } catch { /* Storage may be unavailable. */ }
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== storageKey || !event.newValue) return;
+      const remoteActivity = Number(event.newValue);
+      if (Number.isFinite(remoteActivity) && remoteActivity > lastActivityAt) {
+        lastActivityAt = remoteActivity;
+        checkExpiry();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      checkExpiry();
+      if (Date.now() - lastActivityAt < IDLE_SESSION_TIMEOUT_MS) recordActivity();
+    };
+
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll',
+    ];
+    activityEvents.forEach((eventName) => window.addEventListener(eventName, recordActivity, { passive: true }));
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    // A stale timestamp is checked immediately, including after a sleeping laptop wakes.
+    checkExpiry();
+
+    return () => {
+      stopTimer();
+      activityEvents.forEach((eventName) => window.removeEventListener(eventName, recordActivity));
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [user?.id]);
 
   const switchOrganization = async (orgId: string) => {
     await loadWorkspaceData(orgId);
