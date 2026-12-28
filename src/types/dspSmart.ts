@@ -2101,6 +2101,11 @@ export type AutomationTriggerKey =
   | 'task.created'
   | 'task.completed'
   | 'approval.reviewed'
+  | 'staff.invitation_created'
+  | 'staff.member_joined'
+  | 'staff.task_assigned'
+  | 'business.project_created'
+  | 'finance.invoice_overdue'
   | 'schedule.recurring'
   | 'manual.triggered';
 
