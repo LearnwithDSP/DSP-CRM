@@ -30,7 +30,6 @@ const UnifiedInboxModule = React.lazy(() => import('./modules/inbox/UnifiedInbox
 const AiBrainModule = React.lazy(() => import('./modules/ai/AiBrainModule').then((m) => ({ default: m.AiBrainModule })));
 const AiVideoGenerationModule = React.lazy(() => import('./modules/ai/AiVideoGenerationModule').then((m) => ({ default: m.AiVideoGenerationModule })));
 const AutomationModule = React.lazy(() => import('./modules/automation/AutomationModule').then((m) => ({ default: m.AutomationModule })));
-const StudentsModule = React.lazy(() => import('./modules/students/StudentsModule').then((m) => ({ default: m.StudentsModule })));
 const FinanceModule = React.lazy(() => import('./modules/finance/FinanceModule').then((m) => ({ default: m.FinanceModule })));
 const ContractsModule = React.lazy(() => import('./modules/contracts/ContractsModule').then((m) => ({ default: m.ContractsModule })));
 const IntegrationsModule = React.lazy(() => import('./modules/integrations/IntegrationsModule').then((m) => ({ default: m.IntegrationsModule })));
@@ -253,6 +252,10 @@ const DspSmartShell: React.FC = () => {
   const navigatePublic = (view: PublicView, targetPath: string) => {
     if (typeof window !== 'undefined') {
       if (view === 'home' && isAppExperienceHost(window.location.hostname)) {
+        if (user) {
+          goToDashboard();
+          return;
+        }
         window.location.assign(`${PUBLIC_SITE_URL}${targetPath}`);
         return;
       }
@@ -388,6 +391,7 @@ const DspSmartShell: React.FC = () => {
   }
 
   const renderSection = () => {
+    if (!sectionAllowed(currentSection)) return <StaffPortalModule />;
     if (isComingSoonLocked(currentSection)) {
       return (
         <section className="min-h-[420px] flex items-center justify-center rounded-2xl border border-[#e4ebe6] bg-white p-8 text-center shadow-sm">
@@ -400,7 +404,6 @@ const DspSmartShell: React.FC = () => {
         </section>
       );
     }
-    if (!sectionAllowed(currentSection)) return <StaffPortalModule />;
     switch (currentSection) {
       case 'dashboard':
         return <CommandCentreModule />;
