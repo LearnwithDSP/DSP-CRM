@@ -70,6 +70,50 @@ async function notifyWorkspaceAdminsOnFailure(
   }
 }
 
+async function buildAutomationWorkspaceContext(db: SupabaseClient, orgId: string): Promise<Record<string, any>> {
+  const rows = async (table: string, columns: string, limit = 12): Promise<any[]> => {
+    try {
+      const { data, error } = await db.from(table).select(columns).eq('organization_id', orgId).order('created_at', { ascending: false }).limit(limit);
+      return error || !Array.isArray(data) ? [] : data;
+    } catch { return []; }
+  };
+  const count = async (table: string): Promise<number> => {
+    try { const result = await db.from(table).select('id', { count: 'exact', head: true }).eq('organization_id', orgId); return Number(result.count || 0); }
+    catch { return 0; }
+  };
+  const [org, projects, contacts, opportunities, staff, tasks, deliverables, objectives, invoices, contactCount, opportunityCount, staffCount, projectCount, taskCount, invoiceCount] = await Promise.all([
+    db.from('organizations').select('id,name,industry,timezone,currency').eq('id', orgId).maybeSingle().then((r: any) => r.error ? null : r.data).catch(() => null),
+    rows('dsp_projects', 'id,name,project_type,status,project_manager_id,budget_minor,expenditure_minor,target_end_date'),
+    rows('contacts', 'id,first_name,last_name,company,lead_source,source,tags,assigned_owner_id'),
+    rows('opportunities', 'id,title,stage,stage_name,estimated_value_minor,currency,lead_source,assigned_to,next_action,next_action_due,qualification_status'),
+    rows('staff_profiles', 'id,first_name,last_name,department,job_title,employment_status,manager_staff_id,last_active_at'),
+    rows('tasks_and_approvals', 'id,title,category,assigned_to,assigned_staff_id,due_at,priority,status,review_status,project_id,module_key'),
+    rows('daily_deliverables', 'id,title,assigned_staff_id,due_date,priority,execution_status,review_status,completion_ratio,project_id,module_key'),
+    rows('okr_objectives', 'id,title,status,starts_on,due_on,timeframe_label'),
+    rows('invoices', 'id,invoice_number,status,currency,total_minor,amount_paid_minor,due_at,project_id'),
+    count('contacts'), count('opportunities'), count('staff_profiles'), count('dsp_projects'), count('tasks_and_approvals'), count('invoices'),
+  ]);
+  const activeOpportunities = opportunities.filter((row) => !['won','lost'].includes(String(row.stage_name || row.stage || '').toLowerCase()));
+  const openTasks = tasks.filter((row) => !['completed','approved','rejected','cancelled'].includes(String(row.status || '').toLowerCase()));
+  const overdueTasks = openTasks.filter((row) => row.due_at && Date.parse(row.due_at) < Date.now());
+  const pendingApprovals = tasks.filter((row) => String(row.status || '').toLowerCase() === 'pending' || String(row.review_status || '').toLowerCase() === 'pending_review');
+  const unpaid = invoices.filter((row) => !['paid','void','cancelled'].includes(String(row.status || '').toLowerCase()));
+  const overdueInvoices = unpaid.filter((row) => row.due_at && Date.parse(row.due_at) < Date.now());
+  const cleanStaff = staff.map((row) => ({ id: row.id, name: [row.first_name,row.last_name].filter(Boolean).join(' '), department: row.department || '', jobTitle: row.job_title || '', status: row.employment_status || 'active', managerStaffId: row.manager_staff_id || null, lastActiveAt: row.last_active_at || null }));
+  const activeStaffCount = staff.filter((row) => row.employment_status === 'active').length;
+  const invitedStaffCount = staff.filter((row) => row.employment_status === 'invited').length;
+  const overdueAmountMinor = unpaid.reduce((sum, row) => sum + Math.max(0, Number(row.total_minor || 0) - Number(row.amount_paid_minor || 0)), 0);
+  return {
+    generatedAt: new Date().toISOString(), organizationId: orgId,
+    business: { name: org?.name || 'Workspace', industry: org?.industry || '', timezone: org?.timezone || 'Africa/Lagos', currency: org?.currency || 'NGN', projectCount, activeProjectCount: projects.filter((row) => !['archived','completed','cancelled'].includes(String(row.status || '').toLowerCase())).length, projects },
+    crm: { contactCount, contacts, opportunityCount, openOpportunityCount: activeOpportunities.length, pipelineValueMinor: activeOpportunities.reduce((sum, row) => sum + Number(row.estimated_value_minor || 0), 0), opportunities },
+    staff: { totalCount: staffCount, activeCount: activeStaffCount, invitedCount: invitedStaffCount, members: cleanStaff },
+    operations: { taskCount, openTaskCount: openTasks.length, pendingApprovalCount: pendingApprovals.length, overdueTaskCount: overdueTasks.length, tasks, deliverables, objectives },
+    finance: { invoiceCount, outstandingInvoiceCount: unpaid.length, overdueInvoiceCount: overdueInvoices.length, outstandingAmountMinor: overdueAmountMinor, invoices },
+    dataSources: ['organizations','dsp_projects','contacts','opportunities','staff_profiles','tasks_and_approvals','daily_deliverables','okr_objectives','invoices'],
+  };
+}
+
 export async function emitWorkflowEvent(params: EmitWorkflowEventParams): Promise<{
   eventId: string | null;
   executionsCreated: string[];
@@ -163,6 +207,7 @@ export async function emitWorkflowEvent(params: EmitWorkflowEventParams): Promis
   }
 
   const executionsCreated: string[] = [];
+  const workspaceContext = await buildAutomationWorkspaceContext(db, orgId);
 
   for (const wf of workflowsList) {
     // Prevent direct self-retriggering automation loops
@@ -187,7 +232,7 @@ export async function emitWorkflowEvent(params: EmitWorkflowEventParams): Promis
     const filterPassed = evaluateConditionRules(
       normalizedDef.triggerFilters,
       'all',
-      { trigger: enrichedPayload }
+      { trigger: enrichedPayload, workspace: workspaceContext }
     );
     if (!filterPassed) continue;
 
@@ -200,6 +245,7 @@ export async function emitWorkflowEvent(params: EmitWorkflowEventParams): Promis
         currency: orgMeta?.currency || 'NGN',
       },
       trigger: enrichedPayload,
+      workspace: workspaceContext,
       steps: {},
       __depth: depth,
       __rootEventId: rootEventId || eventRow.id,
@@ -304,6 +350,7 @@ export async function startManualOrDryRunExecution(params: {
     organizationName: orgMeta?.name || 'Workspace',
   };
 
+  const workspaceContext = await buildAutomationWorkspaceContext(db, orgId);
   const execKey = `${wf.id}:${dryRun ? 'dry' : 'manual'}:${crypto.randomUUID()}`;
   const contextSnapshot = {
     org: {
@@ -313,6 +360,7 @@ export async function startManualOrDryRunExecution(params: {
       currency: orgMeta?.currency || 'NGN',
     },
     trigger: enrichedPayload,
+    workspace: workspaceContext,
     steps: {},
     __depth: 0,
     __rootEventId: null,
