@@ -1,12 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  ArrowRight,
   LockKeyhole,
   LogOut,
   ShieldAlert,
   ShieldCheck,
-  UserRound,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { supabase } from '../../lib/supabase';
