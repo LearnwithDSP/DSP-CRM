@@ -6,6 +6,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
+import { SocialSignupWorkspaceSetup } from './modules/auth/SocialSignupWorkspaceSetup';
 import { PublicHomepage } from './modules/marketing/PublicHomepage';
 import { PublicSalesPage } from './modules/marketing/PublicSalesPage';
 import { SalesThankYouPage } from './modules/marketing/SalesThankYouPage';
@@ -77,6 +78,7 @@ function resolveInitialPublicView(): PublicView {
 const DspSmartShell: React.FC = () => {
   const {
     user,
+    organizations,
     loading,
     currentSection,
     setCurrentSection,
@@ -317,6 +319,10 @@ const DspSmartShell: React.FC = () => {
   if (publicView === 'help') return <HelpCenter />;
   if (publicView === 'privacy') return <LegalPage kind="privacy" onBack={() => navigatePublic('home', '/')} />;
   if (publicView === 'terms') return <LegalPage kind="terms" onBack={() => navigatePublic('home', '/')} />;
+
+  if (user && organizations.length === 0 && !isPlatformAdmin && !user.isPlatformSuperAdmin && currentSection !== 'staff_portal') {
+    return <SocialSignupWorkspaceSetup />;
+  }
 
   if (supabaseRecoveryMode) {
     return (
