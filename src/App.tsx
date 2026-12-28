@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import React, { Suspense, useEffect, useState } from 'react';
+import { LockKeyhole } from 'lucide-react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
@@ -12,7 +13,7 @@ import { PublicSalesPage } from './modules/marketing/PublicSalesPage';
 import { SalesThankYouPage } from './modules/marketing/SalesThankYouPage';
 import { HelpCenter } from './modules/marketing/HelpCenter';
 import { LegalPage } from './modules/marketing/LegalPage';
-import { Sidebar } from './components/layout/Sidebar';
+import { Sidebar, SECTION_LABELS } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { SectionGuide } from './components/layout/SectionGuide';
 const CommandCentreModule = React.lazy(() => import('./modules/dashboard/CommandCentreModule').then((m) => ({ default: m.CommandCentreModule })));
@@ -29,7 +30,6 @@ const UnifiedInboxModule = React.lazy(() => import('./modules/inbox/UnifiedInbox
 const AiBrainModule = React.lazy(() => import('./modules/ai/AiBrainModule').then((m) => ({ default: m.AiBrainModule })));
 const AiVideoGenerationModule = React.lazy(() => import('./modules/ai/AiVideoGenerationModule').then((m) => ({ default: m.AiVideoGenerationModule })));
 const AutomationModule = React.lazy(() => import('./modules/automation/AutomationModule').then((m) => ({ default: m.AutomationModule })));
-const StudentsModule = React.lazy(() => import('./modules/students/StudentsModule').then((m) => ({ default: m.StudentsModule })));
 const FinanceModule = React.lazy(() => import('./modules/finance/FinanceModule').then((m) => ({ default: m.FinanceModule })));
 const ContractsModule = React.lazy(() => import('./modules/contracts/ContractsModule').then((m) => ({ default: m.ContractsModule })));
 const IntegrationsModule = React.lazy(() => import('./modules/integrations/IntegrationsModule').then((m) => ({ default: m.IntegrationsModule })));
@@ -66,7 +66,7 @@ function resolveInitialPublicView(): PublicView {
   if (path.startsWith('/privacy-policy')) return 'privacy';
   if (path.startsWith('/terms-of-service')) return 'terms';
   if (path === '/sale-pitch' || path.startsWith('/sale-pitch/')) return 'sales_pitch';
-  if (path.startsWith('/platform-admin') || path === '/admin-dashboard') return 'admin_login';
+  if (path.startsWith('/platform-admin') || path.startsWith('/plaform-admin') || path === '/admin-dashboard') return 'admin_login';
   if (path.startsWith('/thank-you')) return 'thank_you';
   if (path.startsWith('/register') || path.startsWith('/signup')) return 'register';
   if (path.startsWith('/login') || path.startsWith('/signin') || path.startsWith('/upgrade')) {
@@ -106,7 +106,7 @@ const DspSmartShell: React.FC = () => {
     content: ['content.read','content.write'], ads: ['ads.read','ads.write'], inbox: ['inbox.read','inbox.write','inbox.reply'],
     programmatic: ['programmatic.read','programmatic.write'], publishers: ['publishers.read','publishers.write'],
     inventory: ['inventory.read','inventory.write'], supply: ['supply.read','supply.write'], ai: ['ai.use'], ai_video: ['ai.use','content.read','content.write'],
-    automation: ['automation.read','automation.write'], students: ['students.read','students.write'],
+    automation: ['automation.read','automation.write'],
     finance: ['finance.read','finance.write'], contracts: ['contracts.read','contracts.write'],
     integrations: ['integrations.read','integrations.write'], imports: ['imports.write','crm.write'],
     team: ['team.manage','staff.manage','approvals.review'], billing: ['billing.read','org.manage'],
@@ -174,7 +174,7 @@ const DspSmartShell: React.FC = () => {
       const allowedModules = new Set([
         'dashboard', 'clients', 'crm', 'engagement', 'email_marketing', 'intelligence', 'staff_portal',
         'marketing', 'content', 'ads', 'inbox', 'programmatic', 'publishers',
-        'inventory', 'supply', 'ai', 'ai_video', 'automation', 'students', 'finance',
+        'inventory', 'supply', 'ai', 'ai_video', 'automation', 'finance',
         'contracts', 'integrations', 'imports', 'team', 'billing', 'upgrade',
         'reports', 'settings', 'platform_admin',
       ]);
@@ -207,12 +207,12 @@ const DspSmartShell: React.FC = () => {
         return;
       }
       if (path === '/') { setPublicView('home'); return; }
-      if (path === '/platform-admin' && (user.isPlatformSuperAdmin || isPlatformAdmin)) {
+      if ((path === '/platform-admin' || path === '/plaform-admin') && (user.isPlatformSuperAdmin || isPlatformAdmin)) {
         if (currentSection !== 'platform_admin') setCurrentSection('platform_admin');
         window.history.replaceState({}, '', '/admin-dashboard');
         return;
       }
-      if (loginOrCallbackPath || path === '/platform-admin') {
+      if (loginOrCallbackPath || path === '/platform-admin' || path === '/plaform-admin') {
         const targetPath = currentSection === 'upgrade'
           ? '/upgrade'
           : currentSection === 'platform_admin' || user.isPlatformSuperAdmin || isPlatformAdmin
@@ -252,6 +252,10 @@ const DspSmartShell: React.FC = () => {
   const navigatePublic = (view: PublicView, targetPath: string) => {
     if (typeof window !== 'undefined') {
       if (view === 'home' && isAppExperienceHost(window.location.hostname)) {
+        if (user) {
+          goToDashboard();
+          return;
+        }
         window.location.assign(`${PUBLIC_SITE_URL}${targetPath}`);
         return;
       }
@@ -269,6 +273,28 @@ const DspSmartShell: React.FC = () => {
     }
     setPublicView(view);
   };
+
+  const isComingSoonLocked = (section: string) => {
+    if (section === 'ai_video') return true;
+    if (section === 'programmatic') {
+      const live = (workspace?.programmaticCampaigns || []).some((c) => c.status === 'delivering');
+      const pending = (workspace?.programmaticCampaigns || []).some((c) => c.status === 'pending_approval');
+      return !live && !pending;
+    }
+    if (section === 'publishers') return !(workspace?.publisherProperties || []).some((p) => p.verificationStatus === 'verified' && p.eligibility === 'eligible');
+    if (section === 'inventory') return !(workspace?.publisherPlacements || []).some((p) => p.status === 'approved');
+    if (section === 'supply') return !(workspace?.supplyPartners || []).some((p) => p.healthStatus === 'healthy');
+    return false;
+  };
+
+  const withDashboardAvatar = (content: React.ReactNode) => user ? (
+    <>
+      <button type="button" onClick={goToDashboard} title="Return to your DSP SMART dashboard" aria-label="Return to your DSP SMART dashboard" className="fixed top-4 right-4 z-[100] h-10 min-w-10 rounded-full border border-[#cfe5d6] bg-white/95 px-2.5 text-[#17683c] shadow-lg backdrop-blur flex items-center justify-center font-extrabold text-xs hover:bg-[#eaf5ee] cursor-pointer">
+        {user.avatarInitials || String(user.fullName || 'U').slice(0, 2).toUpperCase()}
+      </button>
+      {content}
+    </>
+  ) : content;
 
   const goToDashboard = () => {
     if (!user) return;
@@ -302,11 +328,11 @@ const DspSmartShell: React.FC = () => {
   }
 
   if (isStaffInviteRoute) {
-    return <StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />;
+    return withDashboardAvatar(<StaffInvitationOnboarding onDone={() => setIsStaffInviteRoute(false)} />);
   }
 
   if (publicView === 'sales_pitch') {
-    return (
+    return withDashboardAvatar(
       <PublicSalesPage
         onLogin={() => { window.location.assign(`${APP_BASE_URL}/login`); }}
         onStartTrial={() => { window.location.assign(`${APP_BASE_URL}/register`); }}
@@ -315,13 +341,13 @@ const DspSmartShell: React.FC = () => {
       />
     );
   }
-  if (publicView === 'thank_you') return <SalesThankYouPage />;
-  if (publicView === 'help') return <HelpCenter />;
-  if (publicView === 'privacy') return <LegalPage kind="privacy" onBack={() => navigatePublic('home', '/')} />;
-  if (publicView === 'terms') return <LegalPage kind="terms" onBack={() => navigatePublic('home', '/')} />;
+  if (publicView === 'thank_you') return withDashboardAvatar(<SalesThankYouPage />);
+  if (publicView === 'help') return withDashboardAvatar(<HelpCenter />);
+  if (publicView === 'privacy') return withDashboardAvatar(<LegalPage kind="privacy" onBack={() => navigatePublic('home', '/')} />);
+  if (publicView === 'terms') return withDashboardAvatar(<LegalPage kind="terms" onBack={() => navigatePublic('home', '/')} />);
 
   if (user && organizations.length === 0 && !isPlatformAdmin && !user.isPlatformSuperAdmin && currentSection !== 'staff_portal') {
-    return <SocialSignupWorkspaceSetup />;
+    return withDashboardAvatar(<SocialSignupWorkspaceSetup />);
   }
 
   if (supabaseRecoveryMode) {
@@ -335,7 +361,7 @@ const DspSmartShell: React.FC = () => {
   }
 
   if (user && typeof window !== 'undefined' && window.location.pathname === '/' && !new URLSearchParams(window.location.search).has('module')) {
-    return (
+    return withDashboardAvatar(
       <PublicHomepage
         onLogin={() => setCurrentSection(user.isPlatformSuperAdmin || isPlatformAdmin ? 'platform_admin' : 'dashboard')}
         onStartTrial={() => setCurrentSection('dashboard')}
@@ -366,6 +392,18 @@ const DspSmartShell: React.FC = () => {
 
   const renderSection = () => {
     if (!sectionAllowed(currentSection)) return <StaffPortalModule />;
+    if (isComingSoonLocked(currentSection)) {
+      return (
+        <section className="min-h-[420px] flex items-center justify-center rounded-2xl border border-[#e4ebe6] bg-white p-8 text-center shadow-sm">
+          <div className="max-w-md">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#e8dfc5] bg-[#faf6e9] text-[#8a6a22]"><LockKeyhole className="h-6 w-6" /></div>
+            <div className="mb-2 text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#98772b]">Coming Soon · Locked</div>
+            <h2 className="m-0 text-xl font-bold text-[#15221b]">{SECTION_LABELS[currentSection] || 'This feature'}</h2>
+            <p className="mt-2 text-sm leading-6 text-[#718078]">This module is not available yet. It will remain locked until it is ready for use. Your workspace data and existing settings are not affected.</p>
+          </div>
+        </section>
+      );
+    }
     switch (currentSection) {
       case 'dashboard':
         return <CommandCentreModule />;
@@ -403,8 +441,6 @@ const DspSmartShell: React.FC = () => {
         return <AiVideoGenerationModule />;
       case 'automation':
         return <AutomationModule />;
-      case 'students':
-        return <StudentsModule />;
       case 'finance':
         return <FinanceModule />;
       case 'contracts':

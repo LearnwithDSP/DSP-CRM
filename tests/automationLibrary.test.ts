@@ -15,6 +15,7 @@ import {
   AUTOMATION_TEMPLATES,
   getValueByPath,
   interpolateTemplate,
+  evaluateConditionRules,
   validateAutomationDefinition,
 } from '../server/automationCatalog.ts';
 import { emitWorkflowEvent, reviewWorkflowApproval } from '../server/automationEngine.ts';
@@ -279,6 +280,28 @@ function createLibraryMemoryDb() {
   };
 }
 
+test('workspace-scoped business context supports nested trigger filters and Paddy tokens', () => {
+  const context = {
+    trigger: { eventType: 'staff.invitation_created', staffId: 'staff-1' },
+    workspace: {
+      crm: { contactCount: 42, opportunityCount: 9 },
+      staff: { activeCount: 4, invitedCount: 1 },
+      operations: { overdueTaskCount: 2 },
+    },
+  };
+  assert.equal(getValueByPath(context, 'workspace.crm.contactCount'), 42);
+  assert.equal(interpolateTemplate('Active staff: {{workspace.staff.activeCount}}', context), 'Active staff: 4');
+  assert.equal(evaluateConditionRules([
+    { field: 'workspace.crm.contactCount', operator: 'greater_than', value: 30 },
+    { field: 'workspace.operations.overdueTaskCount', operator: 'equals', value: 2 },
+  ], 'all', context), true);
+  const validated = validateAutomationDefinition({
+    triggerEvent: 'staff.invitation_created',
+    triggerFilters: [{ field: 'workspace.staff.activeCount', operator: 'greater_than', value: 0 }],
+    steps: [{ id: 'notify_1', type: 'action', label: 'Notify', actionKey: 'notify_team', config: { title: 'New staff invitation' } }],
+  });
+  assert.equal(validated.valid, true);
+});
 test('all Automation Library templates pass strict schema validation and safety rules', () => {
   assert.ok(AUTOMATION_TEMPLATES.length >= 45, `Expected at least 45 templates, got ${AUTOMATION_TEMPLATES.length}`);
   assert.equal(AUTOMATION_LIBRARY_CATEGORIES.length, 12, 'Expected 12 library categories');

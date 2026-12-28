@@ -490,6 +490,29 @@ function splitFullNameParts(fullName: string, email: string): { firstName: strin
   return { firstName: first, lastName: last };
 }
 
+async function emitStaffLifecycleWorkflowEvent(
+  db: SupabaseClient,
+  organizationId: string,
+  eventType: 'staff.invitation_created' | 'staff.member_joined',
+  staffId: string,
+  payload: Record<string, any>
+): Promise<void> {
+  try {
+    const { emitWorkflowEvent } = await import('./automationEngine.ts');
+    await emitWorkflowEvent({
+      db,
+      orgId: organizationId,
+      eventType,
+      entityType: 'staff_profiles',
+      entityId: staffId,
+      payload: { ...payload, staffId },
+      idempotencyKey: eventType + ':' + staffId + ':' + String(payload.invitationId || payload.joinedAt || Date.now()),
+      runImmediately: true,
+    });
+  } catch {
+    // Invitations and onboarding must never fail because an optional automation event could not be queued.
+  }
+}
 function generateUniqueOrgUsername(
   firstName: string,
   lastName: string,
@@ -2441,6 +2464,269 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
     }
   });
 
+  // Invite a workspace team member through the same secure, single-use
+  // staff onboarding flow used by the Staff Execution Portal.
+  app.post('/api/team/invitations', requireAuth, async (req: any, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const { orgId, mismatchError } = getValidatedOrgId(req);
+      if (mismatchError) return res.status(400).json({ error: mismatchError });
+      if (!orgId || !isUuid(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
+
+      const fullName = String(req.body?.fullName || '').trim().slice(0, 120);
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const requestedRole = String(req.body?.roleKey || 'client_staff').trim();
+      if (fullName.length < 2 || !isValidStaffEmail(email)) {
+        return res.status(400).json({ error: 'Enter the team member’s full name and a valid work email.' });
+      }
+
+      const roleKey: 'client_admin' | 'client_manager' | 'client_staff' =
+        requestedRole === 'client_admin'
+          ? 'client_admin'
+          : ['client_marketing_manager', 'client_sales_manager', 'client_manager'].includes(requestedRole)
+          ? 'client_manager'
+          : 'client_staff';
+
+      const { data: org, error: orgErr } = await db
+        .from('organizations')
+        .select('id, name, status')
+        .eq('id', orgId)
+        .maybeSingle();
+      if (orgErr) return res.status(400).json({ error: orgErr.message });
+      if (!org || org.status === 'archived') return res.status(404).json({ error: 'Workspace not found or unavailable.' });
+
+      const profileQuery = db.from('user_profiles').select('id, email, full_name, status') as any;
+      const { data: existingProfile, error: profileErr } = typeof profileQuery.ilike === 'function'
+        ? await profileQuery.ilike('email', email).maybeSingle()
+        : await profileQuery.eq('email', email).maybeSingle();
+      if (profileErr) return res.status(400).json({ error: profileErr.message });
+
+      if (existingProfile?.id) {
+        const { data: activeMembership, error: membershipErr } = await db
+          .from('organization_members')
+          .select('id')
+          .eq('organization_id', orgId)
+          .eq('user_id', existingProfile.id)
+          .eq('membership_status', 'active')
+          .maybeSingle();
+        if (membershipErr) return res.status(503).json({ error: 'Could not verify current workspace membership.' });
+        if (activeMembership) return res.status(409).json({ error: 'This person is already an active member of this workspace.' });
+      }
+
+
+      const { firstName, lastName } = splitFullNameParts(fullName, email);
+      const { data: staffRows, error: staffListErr } = await db
+        .from('staff_profiles')
+        .select('*')
+        .eq('organization_id', orgId);
+      if (staffListErr) return res.status(400).json({ error: staffListErr.message });
+
+      const priorStaff = (staffRows || []).find(
+        (row: any) => String(row.email || '').trim().toLowerCase() === email
+      );
+      if (priorStaff && priorStaff.employment_status !== 'invited') {
+        return res.status(409).json({
+          error: priorStaff.employment_status === 'deactivated'
+            ? 'This staff record is deactivated. Reactivate it before sending another invitation.'
+            : 'A staff record already exists for this email in this workspace.',
+        });
+      }
+
+      const usernameSet = new Set(
+        (staffRows || [])
+          .filter((row: any) => row.id !== priorStaff?.id)
+          .map((row: any) => String(row.username || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const username = priorStaff?.username || generateUniqueOrgUsername(firstName, lastName, email, usernameSet);
+
+      // An invited staff row already reserves a seat; only brand-new invitations add one.
+      const seatGate = await checkMutationAllowedAndQuotaLive(db, orgId, 'seats', priorStaff ? 0 : 1);
+      if (!seatGate.allowed) {
+        return res.status(seatGate.statusCode).json({
+          error: seatGate.reason,
+          upgradeRequired: true,
+          upgradePrompt: seatGate.upgradePrompt,
+        });
+      }
+      const authAdmin = getAuthAdmin(req);
+      let existingAuthUser: any = null;
+      if (existingProfile?.id) {
+        existingAuthUser = { id: existingProfile.id, email };
+      } else {
+        existingAuthUser = await findAuthUserByEmail(authAdmin, email);
+      }
+
+      // Ensure a pre-existing Auth account is visible to the onboarding validator.
+      if (existingAuthUser?.id && !existingProfile?.id) {
+        const { error: profileUpsertErr } = await db.from('user_profiles').upsert({
+          id: existingAuthUser.id,
+          email,
+          full_name: fullName,
+          avatar_initials: (firstName[0] || '') + (lastName[0] || ''),
+          status: 'active',
+        }, { onConflict: 'id' });
+        if (profileUpsertErr) return res.status(400).json({ error: profileUpsertErr.message });
+      }
+
+      let staff = priorStaff;
+      if (staff) {
+        const { data: updatedStaff, error: updateStaffErr } = await db
+          .from('staff_profiles')
+          .update({
+            auth_user_id: existingAuthUser?.id || null,
+            first_name: firstName,
+            last_name: lastName,
+            username,
+            email,
+            job_title: staffJobTitleForRoleKey(roleKey),
+            role_key: roleKey,
+            employment_status: 'invited',
+            invite_status: 'invited',
+            password_setup_required: !existingAuthUser?.id,
+            last_invited_at: new Date().toISOString(),
+          })
+          .eq('id', staff.id)
+          .eq('organization_id', orgId)
+          .select('*')
+          .single();
+        if (updateStaffErr || !updatedStaff) return res.status(400).json({ error: updateStaffErr?.message || 'Could not refresh the pending staff record.' });
+        staff = updatedStaff;
+      } else {
+        const { data: createdStaff, error: createStaffErr } = await db
+          .from('staff_profiles')
+          .insert({
+            organization_id: orgId,
+            auth_user_id: existingAuthUser?.id || null,
+            first_name: firstName,
+            last_name: lastName,
+            username,
+            email,
+            phone: '',
+            department: 'Operations',
+            job_title: staffJobTitleForRoleKey(roleKey),
+            employment_status: 'invited',
+            role_key: roleKey,
+            daily_success_threshold: 85,
+            invite_status: 'invited',
+            password_setup_required: !existingAuthUser?.id,
+            last_invited_at: new Date().toISOString(),
+            created_by: req.user.id,
+          })
+          .select('*')
+          .single();
+        if (createStaffErr || !createdStaff) return res.status(400).json({ error: createStaffErr?.message || 'Could not create the pending staff record.' });
+        staff = createdStaff;
+      }
+
+      const nowIso = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const { error: revokeErr } = await db
+        .from('staff_access_invitations')
+        .update({ status: 'revoked', revoked_at: nowIso, revoked_by: req.user.id })
+        .eq('organization_id', orgId)
+        .eq('staff_id', staff.id)
+        .eq('status', 'pending');
+      if (revokeErr) return res.status(503).json({ error: 'Could not safely replace the previous invitation link.' });
+
+      const rawToken = generateRawInviteToken();
+      const tokenHash = hashInviteToken(rawToken);
+      const { data: invitation, error: inviteErr } = await db
+        .from('staff_access_invitations')
+        .insert({
+          organization_id: orgId,
+          staff_id: staff.id,
+          email,
+          token_hash: tokenHash,
+          status: 'pending',
+          expires_at: expiresAt,
+          created_by: req.user.id,
+          last_generated_at: nowIso,
+        })
+        .select('id, organization_id, staff_id, email, status, expires_at, last_generated_at, accepted_at, revoked_at, created_at')
+        .single();
+      if (inviteErr || !invitation) return res.status(400).json({ error: inviteErr?.message || 'Could not create a secure invitation.' });
+
+      const inviteUrl = resolveCanonicalAppOrigin() + '/staff-invite?token=' + encodeURIComponent(rawToken);
+      let emailSent = false;
+      let emailStatus: 'sent' | 'not_configured' | 'failed' = 'not_configured';
+
+      try {
+        const [{ data: mailSettings }, { data: resendKey }] = await Promise.all([
+          db.from('platform_email_settings')
+            .select('sending_domain, verified_at')
+            .eq('id', true)
+            .maybeSingle(),
+          db.rpc('get_platform_provider_secret', { p_provider_key: 'resend' }),
+        ]);
+        const sendingDomain = String(mailSettings?.sending_domain || '').trim().toLowerCase();
+        if (mailSettings?.verified_at && sendingDomain && typeof resendKey === 'string' && resendKey) {
+          const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+          }[ch] || ch));
+          const safeName = escapeHtml(fullName);
+          const safeOrg = escapeHtml(String(org.name || 'your workspace'));
+          const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + resendKey,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from: 'DSP SMART <invitations@' + sendingDomain + '>',
+              to: [email],
+              subject: 'You have been invited to join ' + (org.name || 'DSP SMART'),
+              html: '<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#15221b"><h2>You’re invited to join ' + safeOrg + '</h2><p>Hello ' + safeName + ',</p><p>You have been invited to join <strong>' + safeOrg + '</strong> on DSP SMART.</p><p>Use the secure link below to create your password and activate your workspace access:</p><p><a href="' + inviteUrl + '" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#16834b;color:#fff;text-decoration:none;font-weight:bold">Accept invitation</a></p><p>This link expires in 7 days and can only be used once. Your workspace membership becomes active only after you complete this step.</p><p>If you were not expecting this invitation, you can ignore this email.</p></div>',
+              text: 'Hello ' + fullName + ', you have been invited to join ' + (org.name || 'DSP SMART') + '. Create your password and activate access using this secure, one-time link (expires in 7 days): ' + inviteUrl,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const payload = await response.json().catch(() => ({})) as { id?: string; message?: string };
+          if (response.ok && payload.id) {
+            emailSent = true;
+            emailStatus = 'sent';
+          } else {
+            emailStatus = 'failed';
+          }
+        }
+      } catch {
+        emailStatus = 'failed';
+      }
+
+      await emitStaffLifecycleWorkflowEvent(db, orgId, 'staff.invitation_created', staff.id, {
+        roleKey,
+        inviteStatus: 'invited',
+        invitationId: invitation.id,
+      });
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user.id,
+        actorName: req.user.fullName,
+        action: 'TEAM_MEMBER_INVITATION_CREATED',
+        entityType: 'staff_access_invitations',
+        entityId: invitation.id,
+        details: 'Generated a secure workspace invitation for ' + email + '; email status: ' + emailStatus + '.',
+      });
+
+      return res.status(201).json({
+        invitation: mapStaffAccessInvitation(invitation),
+        inviteUrl,
+        expiresAt,
+        emailSent,
+        emailStatus,
+        message: emailSent
+          ? 'Invitation email sent to ' + email + '. The account will activate after acceptance.'
+          : 'Secure invitation link generated. Automatic email delivery is not configured or could not be completed; copy the link and send it to the invitee.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.post('/api/bi/staff/:staffId/access-link', requireAuth, async (req: any, res, next) => {
     try {
       const db = getDb(req);
@@ -2703,6 +2989,12 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         p_user_email: cleanEmail,
       });
       if (!rpcRes.error && rpcRes.data) {
+        await emitStaffLifecycleWorkflowEvent(db, invite.organization_id, 'staff.member_joined', staff.id, {
+          roleKey: staff.role_key,
+          userId,
+          invitationId: invite.id,
+          joinedAt: new Date().toISOString(),
+        });
         return { ok: true as const };
       }
       if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
@@ -2795,6 +3087,12 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       return { ok: false as const, status: 400, error: spErr.message };
     }
 
+    await emitStaffLifecycleWorkflowEvent(db, invite.organization_id, 'staff.member_joined', staff.id, {
+      roleKey: staff.role_key,
+      userId,
+      invitationId: invite.id,
+      joinedAt: new Date().toISOString(),
+    });
     return { ok: true as const };
   }
 

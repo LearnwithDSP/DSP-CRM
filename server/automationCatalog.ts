@@ -123,18 +123,39 @@ export const AUTOMATION_TRIGGER_CATALOG: AutomationCatalogTrigger[] = [
     sampleFields: ['title', 'status', 'relatedEntityType'],
   },
   {
+    key: 'staff.invitation_created',
+    label: 'Staff Invitation Created',
+    category: 'operations',
+    description: 'Fires when an owner creates a secure pending invitation for a team member.',
+    sampleFields: ['staffId', 'roleKey', 'inviteStatus', 'workspace.crm.contactCount', 'workspace.staff.activeCount', 'workspace.business.projectCount'],
+  },
+  {
+    key: 'staff.member_joined',
+    label: 'Staff Member Joined',
+    category: 'operations',
+    description: 'Fires only after an invitee accepts their staff invitation and activates workspace membership.',
+    sampleFields: ['staffId', 'userId', 'roleKey', 'workspace.staff.activeCount', 'workspace.operations.openTaskCount'],
+  },
+  {
+    key: 'staff.task_assigned',
+    label: 'Staff Task Assigned',
+    category: 'operations',
+    description: 'Fires when a new deliverable or task is assigned to a staff member.',
+    sampleFields: ['staffId', 'taskId', 'title', 'priority', 'dueAt', 'workspace.staff.activeCount'],
+  },
+  {
     key: 'schedule.recurring',
     label: 'Recurring Schedule',
     category: 'schedule',
     description: 'Runs on a recurring hourly, daily, weekly, or monthly schedule in your workspace timezone.',
-    sampleFields: ['scheduledAt', 'timezone', 'scheduleType'],
+    sampleFields: ['scheduledAt', 'timezone', 'scheduleType', 'workspace.crm.contactCount', 'workspace.staff.activeCount', 'workspace.business.projectCount', 'workspace.operations.overdueTaskCount', 'workspace.finance.overdueInvoiceCount'],
   },
   {
     key: 'manual.triggered',
     label: 'Manual Run',
     category: 'operations',
     description: 'Triggered directly from the Automation Centre on demand.',
-    sampleFields: ['triggeredBy', 'notes'],
+    sampleFields: ['triggeredBy', 'notes', 'workspace.crm.opportunityCount', 'workspace.staff.invitedCount', 'workspace.operations.pendingApprovalCount', 'workspace.finance.recentOutstandingAmountMinor'],
   },
 ];
 

@@ -55,11 +55,9 @@ export function resolveDomainSurfaceRedirect(
   const appModuleLink = params.has('module');
 
   if (isAppExperienceHost(host)) {
-    // Marketing pages stay on the public site. The app root is handled by
-    // App.tsx as login (signed out) or dashboard (signed in).
-    if (path !== '/' && isPublicPath(path)) {
-      return `${PUBLIC_SITE_URL}${path}${query}${fragment}`;
-    }
+    // Keep public/legal routes on the app origin when opened from an authenticated
+    // dashboard. This preserves the session so the return-to-dashboard avatar
+    // remains available when the user visits a page away from the dashboard.
     return null;
   }
 

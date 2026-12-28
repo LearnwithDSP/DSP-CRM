@@ -28,7 +28,7 @@ export function registerWorkspaceTeamRoutes(
     try {
       const orgId = clean(req.header('x-organization-id'), 64);
       if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
       if (!serviceDb) return res.status(503).json({ error: 'Team service unavailable.' });
 
       const { data: teams, error: teamError } = await serviceDb.from('workspace_teams')
@@ -84,7 +84,7 @@ export function registerWorkspaceTeamRoutes(
     try {
       const orgId = clean(req.header('x-organization-id'), 64);
       if (!UUID.test(orgId)) return res.status(400).json({ error: 'Select one active workspace.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
       if (!serviceDb) return res.status(503).json({ error: 'Team service unavailable.' });
       const name = clean(req.body?.name, 100);
       if (name.length < 2) return res.status(400).json({ error: 'Team name must contain at least 2 characters.' });
@@ -105,7 +105,7 @@ export function registerWorkspaceTeamRoutes(
       const orgId = clean(req.header('x-organization-id'), 64);
       const teamId = clean(req.params.teamId, 64);
       if (!UUID.test(orgId) || !UUID.test(teamId)) return res.status(400).json({ error: 'Invalid workspace or team.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
       if (!serviceDb) return res.status(503).json({ error: 'Team service unavailable.' });
       const { data: team } = await serviceDb.from('workspace_teams').select('id').eq('id', teamId).eq('organization_id', orgId).eq('status', 'active').maybeSingle();
       if (!team) return res.status(404).json({ error: 'Team not found in this workspace.' });
@@ -130,7 +130,7 @@ export function registerWorkspaceTeamRoutes(
       const teamId = clean(req.params.teamId, 64);
       const userId = clean(req.params.userId, 64);
       if (!UUID.test(orgId) || !UUID.test(teamId) || !UUID.test(userId)) return res.status(400).json({ error: 'Invalid workspace, team, or member.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
       if (!serviceDb) return res.status(503).json({ error: 'Team service unavailable.' });
       const { error } = await serviceDb.from('workspace_team_members').delete().eq('organization_id', orgId).eq('team_id', teamId).eq('user_id', userId);
       if (error) return res.status(400).json({ error: error.message });
@@ -143,7 +143,7 @@ export function registerWorkspaceTeamRoutes(
       const orgId = clean(req.header('x-organization-id'), 64);
       const teamId = clean(req.params.teamId, 64);
       if (!UUID.test(orgId) || !UUID.test(teamId)) return res.status(400).json({ error: 'Invalid workspace or team.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
       if (!serviceDb) return res.status(503).json({ error: 'Team service unavailable.' });
       const { data: team } = await serviceDb.from('workspace_teams').select('id').eq('id', teamId).eq('organization_id', orgId).eq('status', 'active').maybeSingle();
       if (!team) return res.status(404).json({ error: 'Team not found in this workspace.' });
@@ -182,7 +182,7 @@ export function registerWorkspaceTeamRoutes(
       const teamId = clean(req.params.teamId, 64);
       const assignmentId = clean(req.params.assignmentId, 64);
       if (!UUID.test(orgId) || !UUID.test(teamId) || !UUID.test(assignmentId)) return res.status(400).json({ error: 'Invalid workspace, team, or assignment.' });
-      if (!(await assertOrgAccess(req, res, orgId, 'team.manage'))) return;
+      if (!(await assertOrgAccess(req, res, orgId, ['team.manage', 'staff.manage', 'org.manage']))) return;
       if (!serviceDb) return res.status(503).json({ error: 'Team service unavailable.' });
       const status = req.body?.status;
       if (!['active','suspended','revoked'].includes(status)) return res.status(400).json({ error: 'Invalid access status.' });

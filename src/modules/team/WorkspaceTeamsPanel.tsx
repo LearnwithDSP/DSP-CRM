@@ -16,6 +16,7 @@ const modules = [
 
 export const WorkspaceTeamsPanel: React.FC = () => {
   const { activeOrgId, hasPermission, showToast } = useApp();
+  const canManageTeams = hasPermission('team.manage') || hasPermission('staff.manage') || hasPermission('org.manage');
   const [teams, setTeams] = useState<WorkspaceTeam[]>([]);
   const [eligibleMembers, setEligibleMembers] = useState<TeamPayload['eligibleMembers']>([]);
   const [projects, setProjects] = useState<TeamPayload['projects']>([]);
@@ -34,7 +35,7 @@ export const WorkspaceTeamsPanel: React.FC = () => {
   const selectedTeam = useMemo(() => teams.find((team) => team.id === selectedTeamId) || teams[0] || null, [teams, selectedTeamId]);
 
   const load = async () => {
-    if (!activeOrgId || activeOrgId === 'all' || !hasPermission('team.manage')) {
+    if (!activeOrgId || activeOrgId === 'all' || !canManageTeams) {
       setTeams([]); setEligibleMembers([]); setProjects([]); setSelectedTeamId(''); return;
     }
     setLoading(true); setError('');
@@ -49,7 +50,7 @@ export const WorkspaceTeamsPanel: React.FC = () => {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { void load(); }, [activeOrgId, hasPermission]);
+  useEffect(() => { void load(); }, [activeOrgId, canManageTeams]);
 
   const createTeam = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -119,7 +120,7 @@ export const WorkspaceTeamsPanel: React.FC = () => {
     finally { setSaving(false); }
   };
 
-  if (!activeOrgId || activeOrgId === 'all' || !hasPermission('team.manage')) return null;
+  if (!activeOrgId || activeOrgId === 'all' || !canManageTeams) return null;
 
   return (
     <section className="bg-white border border-[#e6ece8] rounded-[13px] p-4 mb-5">
