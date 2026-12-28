@@ -559,7 +559,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const storageKey = `dsp-smart:last-activity:${user.id}`;
     let lastActivityAt = 0;
     let lastBroadcastAt = 0;
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let idleTimer: number | null = null;
 
     try {
       const saved = Number(window.localStorage.getItem(storageKey));
