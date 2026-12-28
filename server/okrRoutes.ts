@@ -490,6 +490,29 @@ function splitFullNameParts(fullName: string, email: string): { firstName: strin
   return { firstName: first, lastName: last };
 }
 
+async function emitStaffLifecycleWorkflowEvent(
+  db: SupabaseClient,
+  organizationId: string,
+  eventType: 'staff.invitation_created' | 'staff.member_joined',
+  staffId: string,
+  payload: Record<string, any>
+): Promise<void> {
+  try {
+    const { emitWorkflowEvent } = await import('./automationEngine.ts');
+    await emitWorkflowEvent({
+      db,
+      orgId: organizationId,
+      eventType,
+      entityType: 'staff_profiles',
+      entityId: staffId,
+      payload: { ...payload, staffId },
+      idempotencyKey: eventType + ':' + staffId + ':' + String(payload.invitationId || payload.joinedAt || Date.now()),
+      runImmediately: true,
+    });
+  } catch {
+    // Invitations and onboarding must never fail because an optional automation event could not be queued.
+  }
+}
 function generateUniqueOrgUsername(
   firstName: string,
   lastName: string,
@@ -2671,6 +2694,12 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         emailStatus = 'failed';
       }
 
+      await emitStaffLifecycleWorkflowEvent(db, orgId, 'staff.invitation_created', staff.id, {
+        roleKey,
+        inviteStatus: 'invited',
+        invitationId: invitation.id,
+      });
+
       await recordAuditLogDb(db, {
         organizationId: orgId,
         actorUserId: req.user.id,
@@ -2958,6 +2987,12 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         p_user_email: cleanEmail,
       });
       if (!rpcRes.error && rpcRes.data) {
+        await emitStaffLifecycleWorkflowEvent(db, invite.organization_id, 'staff.member_joined', staff.id, {
+          roleKey: staff.role_key,
+          userId,
+          invitationId: invite.id,
+          joinedAt: new Date().toISOString(),
+        });
         return { ok: true as const };
       }
       if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
@@ -3050,6 +3085,12 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       return { ok: false as const, status: 400, error: spErr.message };
     }
 
+    await emitStaffLifecycleWorkflowEvent(db, invite.organization_id, 'staff.member_joined', staff.id, {
+      roleKey: staff.role_key,
+      userId,
+      invitationId: invite.id,
+      joinedAt: new Date().toISOString(),
+    });
     return { ok: true as const };
   }
 
