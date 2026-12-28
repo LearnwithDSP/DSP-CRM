@@ -127,7 +127,7 @@ export const AUTOMATION_TRIGGER_CATALOG: AutomationCatalogTrigger[] = [
     label: 'Staff Invitation Created',
     category: 'operations',
     description: 'Fires when an owner creates a secure pending invitation for a team member.',
-    sampleFields: ['staffId', 'roleKey', 'inviteStatus', 'workspace.crm.contactCount', 'workspace.staff.activeCount', 'workspace.business.activeProjectCount'],
+    sampleFields: ['staffId', 'roleKey', 'inviteStatus', 'workspace.crm.contactCount', 'workspace.staff.activeCount', 'workspace.business.projectCount'],
   },
   {
     key: 'staff.member_joined',
@@ -148,14 +148,14 @@ export const AUTOMATION_TRIGGER_CATALOG: AutomationCatalogTrigger[] = [
     label: 'Recurring Schedule',
     category: 'schedule',
     description: 'Runs on a recurring hourly, daily, weekly, or monthly schedule in your workspace timezone.',
-    sampleFields: ['scheduledAt', 'timezone', 'scheduleType', 'workspace.crm.contactCount', 'workspace.staff.activeCount', 'workspace.business.activeProjectCount', 'workspace.operations.overdueTaskCount', 'workspace.finance.overdueInvoiceCount'],
+    sampleFields: ['scheduledAt', 'timezone', 'scheduleType', 'workspace.crm.contactCount', 'workspace.staff.activeCount', 'workspace.business.projectCount', 'workspace.operations.overdueTaskCount', 'workspace.finance.overdueInvoiceCount'],
   },
   {
     key: 'manual.triggered',
     label: 'Manual Run',
     category: 'operations',
     description: 'Triggered directly from the Automation Centre on demand.',
-    sampleFields: ['triggeredBy', 'notes', 'workspace.crm.openOpportunityCount', 'workspace.staff.invitedCount', 'workspace.operations.pendingApprovalCount', 'workspace.finance.outstandingAmountMinor'],
+    sampleFields: ['triggeredBy', 'notes', 'workspace.crm.opportunityCount', 'workspace.staff.invitedCount', 'workspace.operations.pendingApprovalCount', 'workspace.finance.recentOutstandingAmountMinor'],
   },
 ];
 
