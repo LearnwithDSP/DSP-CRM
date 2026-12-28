@@ -57,6 +57,7 @@ export const SECTION_LABELS: Record<NavSectionKey, string> = {
   supply: 'Supply partners',
   ai: 'DSP AI Brain',
   ai_video: 'AI Video Generation',
+  students: 'Students & coaching',
   automation: 'Automations',
   finance: 'Media finance',
   integrations: 'Integrations',
