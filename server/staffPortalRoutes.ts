@@ -1277,11 +1277,14 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
 
       const { data: staff } = await db
         .from('staff_profiles')
-        .select('id, auth_user_id, first_name, last_name')
+        .select('id, auth_user_id, first_name, last_name, employment_status')
         .eq('id', staffId)
         .eq('organization_id', orgId)
         .maybeSingle();
       if (!staff) return res.status(404).json({ error: 'Staff member not found in workspace.' });
+      if (staff.employment_status !== 'active' || !staff.auth_user_id) {
+        return res.status(409).json({ error: 'This team member must accept their invitation and activate their workspace account before tasks can be assigned.' });
+      }
 
       const moduleKey = body.moduleKey && ALLOWED_STAFF_MODULES_SET.has(String(body.moduleKey))
         ? String(body.moduleKey)
@@ -1337,6 +1340,29 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
         entityId: created.id,
         summary: `Assigned task "${title}" (${priority}).`,
       });
+
+      try {
+        const { emitWorkflowEvent } = await import('./automationEngine.ts');
+        await emitWorkflowEvent({
+          db,
+          orgId,
+          eventType: 'staff.task_assigned',
+          entityType: 'tasks_and_approvals',
+          entityId: created.id,
+          payload: {
+            staffId: staff.id,
+            taskId: created.id,
+            title: created.title,
+            priority: created.priority,
+            dueAt: created.due_at || null,
+            moduleKey: created.module_key || null,
+            projectId: created.project_id || null,
+          },
+          runImmediately: true,
+        });
+      } catch {
+        // Task creation remains successful even when an optional workflow event fails.
+      }
 
       if (staff.auth_user_id) {
         try {
