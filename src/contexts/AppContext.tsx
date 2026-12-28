@@ -151,7 +151,7 @@ function resolveInitialSectionFromPath(): NavSectionKey {
     ['/intelligence', 'intelligence'], ['/marketing', 'marketing'], ['/content', 'content'],
     ['/ads', 'ads'], ['/inbox', 'inbox'], ['/programmatic', 'programmatic'],
     ['/publishers', 'publishers'], ['/inventory', 'inventory'], ['/supply', 'supply'],
-    ['/ai', 'ai'], ['/automation', 'automation'], ['/students', 'students'],
+    ['/ai', 'ai'], ['/automation', 'automation'],
     ['/finance', 'finance'], ['/contracts', 'contracts'], ['/integrations', 'integrations'],
     ['/imports', 'imports'], ['/team', 'team'], ['/billing', 'billing'],
     ['/reports', 'reports'], ['/settings', 'settings'], ['/dashboard', 'dashboard'],
@@ -183,6 +183,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hydrationPromiseRef = useRef<{ token: string; promise: Promise<void> } | null>(null);
 
   const setCurrentSection = useCallback((section: NavSectionKey) => {
+    if (section === 'students') {
+      setCurrentSectionState('dashboard');
+      return;
+    }
     setCurrentSectionState(section);
     if (typeof window !== 'undefined') {
       if (window.location.pathname.toLowerCase().startsWith('/staff-invite')) return;
