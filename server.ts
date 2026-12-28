@@ -797,6 +797,46 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     return res.status(200).json({ status: 'ok', product: 'DSP SMART' });
   });
 
+  // Public setup-state signal only. Never reveal user records or auth/provider configuration.
+  app.get('/api/auth/status', async (_req, res) => {
+    try {
+      const adminDb = options.platformAuth?.supabaseClient !== undefined
+        ? options.platformAuth.supabaseClient
+        : supabaseServer;
+      if (!adminDb) return res.status(200).json({ adminClaimed: false });
+
+      const [profilesRes, teamRes] = await Promise.all([
+        adminDb.from('user_profiles')
+          .select('id, status, is_platform_super_admin'),
+        adminDb.from('platform_team_members')
+          .select('user_id, platform_role, is_active'),
+      ]);
+      if (profilesRes.error || teamRes.error) {
+        return res.status(503).json({ error: 'Admin setup status is temporarily unavailable.' });
+      }
+
+      const teamRows = Array.isArray(teamRes.data) ? teamRes.data : [];
+      const profileRows = Array.isArray(profilesRes.data) ? profilesRes.data : [];
+      const activePlatformUsers = teamRows.filter((member: any) =>
+        member.is_active === true &&
+        ['super_admin', 'platform_admin'].includes(String(member.platform_role || ''))
+      );
+      const profileBasedAdmins = profileRows.filter((profile: any) => {
+        if (profile.is_platform_super_admin !== true || profile.status !== 'active') return false;
+        const membership = teamRows.find((member: any) => member.user_id === profile.id);
+        return !membership || (
+          membership.is_active === true &&
+          ['super_admin', 'platform_admin'].includes(String(membership.platform_role || ''))
+        );
+      });
+      return res.status(200).json({
+        adminClaimed: activePlatformUsers.length > 0 || profileBasedAdmins.length > 0,
+      });
+    } catch {
+      return res.status(503).json({ error: 'Admin setup status is temporarily unavailable.' });
+    }
+  });
+
   // Public demo enquiries are captured directly as CRM contacts and opportunities
   // in the DSP Academy-owned internal agency workspace (never in a customer tenant).
   // Vercel Firewall enforces the shared edge limit for this public endpoint.
