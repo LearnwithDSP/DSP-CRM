@@ -575,14 +575,18 @@ export async function executeAutomationAction(
       } else if (mode === 'assigned_owner' && UUID_REGEX.test(String(trigger.assignedTo || ''))) {
         recipientIds.add(String(trigger.assignedTo));
       } else {
-        const { data: members } = await db
+        let membersQuery = db
           .from('organization_members')
-          .select('user_id, membership_status')
+          .select('user_id, membership_status, organization_roles!inner(role_key)')
           .eq('organization_id', orgId)
-          .eq('membership_status', 'active')
-          .limit(15);
-        for (const m of members || []) {
-          if (m.user_id) recipientIds.add(String(m.user_id));
+          .eq('membership_status', 'active');
+        if (mode === 'admins') {
+          membersQuery = membersQuery.in('organization_roles.role_key', ['org_owner', 'org_admin']);
+        }
+        const { data: members, error: membersError } = await membersQuery.limit(mode === 'admins' ? 100 : 250);
+        if (membersError) throw new Error('Unable to resolve workspace notification recipients.');
+        for (const member of members || []) {
+          if (member.user_id) recipientIds.add(String(member.user_id));
         }
         if (recipientIds.size === 0) {
           const { data: orgRow } = await db
