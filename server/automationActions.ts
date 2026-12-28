@@ -5,6 +5,22 @@ import { interpolateObjectTemplates } from './automationCatalog.ts';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/**
+ * Deterministic least-loaded rotation used by round-robin automation assignment.
+ * Counts are derived from the active workspace's own opportunity assignments.
+ */
+export function selectRoundRobinAssignee(activeUserIds: string[], assignedUserIds: string[]): string | null {
+  const members = Array.from(new Set(activeUserIds.filter((id) => UUID_REGEX.test(id))));
+  if (members.length === 0) return null;
+  const counts = new Map(members.map((id) => [id, 0]));
+  for (const id of assignedUserIds) {
+    if (counts.has(id)) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return members.reduce((best, candidate) =>
+    (counts.get(candidate) || 0) < (counts.get(best) || 0) ? candidate : best
+  , members[0]);
+}
+
 const VALID_STAGES: PipelineStageName[] = [
   'New Lead',
   'Contacted',
@@ -332,7 +348,7 @@ export async function executeAutomationAction(
       }
       const { data: contact, error: cErr } = await db
         .from('contacts')
-        .select('id, notes, lead_source')
+        .select('id, notes, lead_source, tags, first_name, last_name, email, phone, company')
         .eq('id', contactId)
         .eq('organization_id', orgId)
         .maybeSingle();
@@ -346,6 +362,13 @@ export async function executeAutomationAction(
       if (resolvedConfig.leadSource) {
         updateFields.lead_source = String(resolvedConfig.leadSource).slice(0, 80);
       }
+      const requestedTags = Array.isArray(resolvedConfig.addTags)
+        ? resolvedConfig.addTags
+        : resolvedConfig.addTag ? [resolvedConfig.addTag] : [];
+      const currentTags = Array.isArray(contact.tags) ? contact.tags.map((tag: unknown) => String(tag)) : [];
+      const tagsToAdd = Array.from(new Set(requestedTags.map((tag: unknown) => String(tag).trim()).filter(Boolean)))
+        .filter((tag) => !currentTags.includes(tag));
+      if (tagsToAdd.length > 0) updateFields.tags = [...currentTags, ...tagsToAdd].slice(0, 100);
 
       if (Object.keys(updateFields).length > 0) {
         const { error: uErr } = await db
@@ -356,7 +379,8 @@ export async function executeAutomationAction(
         if (uErr) throw new Error(uErr.message);
       }
 
-      const output = { contactId: contact.id, updatedFields: Object.keys(updateFields) };
+      const contactName = `${contact.first_name || ''} ${contact.last_name || ''}`.trim() || contact.email || 'Contact';
+      const output = { contactId: contact.id, updatedFields: Object.keys(updateFields), tagsAdded: tagsToAdd };
       await recordActionLog(db, {
         orgId,
         executionId,
@@ -369,13 +393,71 @@ export async function executeAutomationAction(
         requestSummary: resolvedConfig,
         responseSummary: output,
       });
-      return { status: 'succeeded', output };
+      return {
+        status: 'succeeded',
+        output,
+        emittedEvent: tagsToAdd.length > 0
+          ? {
+              eventType: 'contact.tagged',
+              entityType: 'contacts',
+              entityId: contact.id,
+              payload: {
+                contactId: contact.id,
+                contactName,
+                tag: tagsToAdd[0],
+                tags: [...currentTags, ...tagsToAdd],
+                email: contact.email || '',
+                leadSource: String(updateFields.lead_source || contact.lead_source || ''),
+              },
+            }
+          : Object.keys(updateFields).length > 0
+          ? {
+              eventType: 'contact.updated',
+              entityType: 'contacts',
+              entityId: contact.id,
+              payload: {
+                contactId: contact.id,
+                contactName,
+                firstName: contact.first_name || '',
+                lastName: contact.last_name || '',
+                email: contact.email || '',
+                phone: contact.phone || '',
+                company: contact.company || '',
+                leadSource: String(updateFields.lead_source || contact.lead_source || ''),
+                notes: String(updateFields.notes || contact.notes || ''),
+              },
+            }
+          : null,
+      };
     }
 
     if (actionKey === 'assign_owner') {
-      const assigneeUserId = String(resolvedConfig.assigneeUserId || '').trim();
+      let assigneeUserId = String(resolvedConfig.assigneeUserId || '').trim();
+      if (!UUID_REGEX.test(assigneeUserId) && String(resolvedConfig.assignmentMode || '') === 'round_robin') {
+        const { data: activeMembers, error: memberListError } = await db
+          .from('organization_members')
+          .select('user_id')
+          .eq('organization_id', orgId)
+          .eq('membership_status', 'active')
+          .order('created_at', { ascending: true })
+          .limit(250);
+        if (memberListError) throw new Error('Could not load active workspace members for round-robin assignment.');
+        const activeUserIds = (activeMembers || []).map((member: any) => String(member.user_id || '')).filter(Boolean);
+        const { data: assignments, error: assignmentError } = await db
+          .from('opportunities')
+          .select('assigned_to')
+          .eq('organization_id', orgId)
+          .not('assigned_to', 'is', null)
+          .limit(5000);
+        if (assignmentError) throw new Error('Could not calculate current workspace assignment balance.');
+        assigneeUserId = selectRoundRobinAssignee(
+          activeUserIds,
+          (assignments || []).map((row: any) => String(row.assigned_to || '')).filter(Boolean)
+        ) || '';
+        if (!assigneeUserId) throw new Error('No active workspace members are available for automatic assignment.');
+      }
       if (!UUID_REGEX.test(assigneeUserId)) {
-        throw new Error('Select a valid workspace team member to assign.');
+        throw new Error('Select a valid workspace team member or choose round-robin assignment.');
       }
       const { data: member } = await db
         .from('organization_members')
@@ -387,20 +469,25 @@ export async function executeAutomationAction(
       if (!member) {
         throw new Error('Selected assignee is not an active member of this workspace.');
       }
+      if (!UUID_REGEX.test(opportunityId) && !UUID_REGEX.test(contactId)) {
+        throw new Error('The trigger does not identify a CRM contact or opportunity to assign.');
+      }
 
       if (UUID_REGEX.test(opportunityId)) {
-        await db
+        const { error: opportunityUpdateError } = await db
           .from('opportunities')
           .update({ assigned_to: assigneeUserId })
           .eq('id', opportunityId)
           .eq('organization_id', orgId);
+        if (opportunityUpdateError) throw new Error(opportunityUpdateError.message);
       }
       if (UUID_REGEX.test(contactId)) {
-        await db
+        const { error: contactUpdateError } = await db
           .from('contacts')
           .update({ assigned_owner_id: assigneeUserId })
           .eq('id', contactId)
           .eq('organization_id', orgId);
+        if (contactUpdateError) throw new Error(contactUpdateError.message);
       }
 
       const output = { assigneeUserId, opportunityId: opportunityId || null, contactId: contactId || null };
