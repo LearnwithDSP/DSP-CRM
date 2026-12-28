@@ -5,7 +5,8 @@ const ADMIN_PORTAL_PREFIXES = ['/platform-admin', '/plaform-admin'] as const;
  * that has already been shared as a public URL.
  */
 export function isPlatformAdminPortalPath(rawPath: string): boolean {
-  const path = String(rawPath || '').split(/[?#]/, 1)[0].toLowerCase().replace(/\\/+$/, '') || '/';
+  const raw = String(rawPath || '').split(/[?#]/, 1)[0].toLowerCase();
+  const path = raw.length > 1 && raw.endsWith('/') ? raw.slice(0, -1) : raw || '/';
   return path === '/admin-dashboard' || ADMIN_PORTAL_PREFIXES.some(
     (prefix) => path === prefix || path.startsWith(prefix + '/')
   );
