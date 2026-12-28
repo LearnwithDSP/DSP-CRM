@@ -368,7 +368,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSupabaseRecoveryMode(true);
         return;
       }
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'MFA_CHALLENGE_VERIFIED') && session?.access_token) {
         setApiToken(session.access_token);
         if (event === 'SIGNED_IN' && session.user?.id && typeof window !== 'undefined') {
           try { window.localStorage.setItem(`dsp-smart:last-activity:${session.user.id}`, String(Date.now())); } catch { /* Storage may be unavailable. */ }
