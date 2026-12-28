@@ -1649,6 +1649,20 @@ export const AutomationWorkflowBuilder: React.FC<BuilderProps> = ({
                   </button>
                 )}
               </div>
+              <datalist id="automation-workspace-context-fields">
+                <option value="workspace.crm.contactCount" />
+                <option value="workspace.crm.openOpportunityCount" />
+                <option value="workspace.crm.pipelineValueMinor" />
+                <option value="workspace.staff.activeCount" />
+                <option value="workspace.staff.invitedCount" />
+                <option value="workspace.business.activeProjectCount" />
+                <option value="workspace.operations.openTaskCount" />
+                <option value="workspace.operations.pendingApprovalCount" />
+                <option value="workspace.operations.overdueTaskCount" />
+                <option value="workspace.finance.outstandingInvoiceCount" />
+                <option value="workspace.finance.overdueInvoiceCount" />
+                <option value="workspace.finance.outstandingAmountMinor" />
+              </datalist>
               {(definition.triggerFilters || []).map((f, idx) => (
                 <div key={idx} className="space-y-1.5 rounded-lg border border-[#edf1ee] bg-[#fafbfa] p-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1656,7 +1670,8 @@ export const AutomationWorkflowBuilder: React.FC<BuilderProps> = ({
                       type="text"
                       value={f.field}
                       disabled={!canWrite}
-                      placeholder="field (e.g. stageName)"
+                      placeholder="field (e.g. stageName or workspace.crm.contactCount)"
+                      list="automation-workspace-context-fields"
                       onChange={(e) => {
                         const next = [...(definition.triggerFilters || [])];
                         next[idx] = { ...f, field: e.target.value };
@@ -1716,13 +1731,14 @@ export const AutomationWorkflowBuilder: React.FC<BuilderProps> = ({
               <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#718078]">
                 Available Trigger Tokens
               </div>
+              <p className="m-0 text-[10px] leading-relaxed text-[#718078]">Workspace context is also available in filters and Paddy decisions. It is refreshed for this workspace each time the workflow runs.</p>
               <div className="flex flex-wrap gap-1.5">
                 {selectedTrigger.sampleFields.map((field) => (
                   <code
                     key={field}
                     className="px-2 py-0.5 rounded bg-[#f4f7f5] border border-[#e6ece8] font-mono text-[10px] text-[#33453a]"
                   >
-                    {`{{trigger.${field}}}`}
+                    {field.startsWith('workspace.') ? `{{${field}}}` : `{{trigger.${field}}}`}
                   </code>
                 ))}
               </div>
