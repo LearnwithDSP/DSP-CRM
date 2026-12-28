@@ -22,7 +22,6 @@ const ALL_MODULES: Array<{ key: StaffModuleKey; label: string }> = [
   { key: 'automation', label: 'Automations' },
   { key: 'reports', label: 'Reports & Analytics' },
   { key: 'intelligence', label: 'Business Intelligence' },
-  { key: 'students', label: 'Students & Coaching' },
   { key: 'programmatic', label: 'DSP Command Desk' },
   { key: 'finance', label: 'Media Finance' },
   { key: 'contracts', label: 'Contracts & Invoices' },
