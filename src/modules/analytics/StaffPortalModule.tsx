@@ -65,7 +65,6 @@ const MODULE_LABELS: Record<string, string> = {
   automation: 'Automations',
   reports: 'Reports & Analytics',
   intelligence: 'Business Intelligence',
-  students: 'Students & Coaching',
   programmatic: 'DSP Command Desk',
   finance: 'Media Finance',
   contracts: 'Contracts & Invoices',
