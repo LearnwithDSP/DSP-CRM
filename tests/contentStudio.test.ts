@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApiApp } from '../server.ts';
 import {
+  enforceContentUploadRateLimit,
   expandPlannedDates,
   localDateTimeToUtcIso,
   processDueContentPosts,
@@ -1420,3 +1421,96 @@ test('formatContentStudioError categorizes storage, permission, quota, and AI pr
   assert.equal(aiErr.retryable, true);
 });
 
+
+test('content upload limiter uses a shared atomic bucket for the authenticated user and workspace', async () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  const calls: Array<{ name: string; args: any }> = [];
+  const headers: Record<string, string> = {};
+  let responseStatus = 200;
+  let responseBody: any = null;
+  const res: any = {
+    setHeader: (name: string, value: string) => { headers[name] = value; },
+    status: (status: number) => { responseStatus = status; return res; },
+    json: (body: any) => { responseBody = body; return res; },
+  };
+  try {
+    const serviceDb: any = {
+      rpc: async (name: string, args: any) => {
+        calls.push({ name, args });
+        return { data: [{ allowed: true, retry_after_seconds: 0, remaining_requests: 4 }], error: null };
+      },
+    };
+    const allowed = await enforceContentUploadRateLimit(
+      serviceDb,
+      { user: { id: USER_MARKETER } },
+      res,
+      ORG_VISION,
+      'init',
+      600,
+      5,
+      'limited'
+    );
+    assert.equal(allowed, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].name, 'consume_rate_limit_bucket');
+    assert.equal(calls[0].args.p_bucket_key, `content-upload:init:${USER_MARKETER}:${ORG_VISION}`);
+    assert.equal(calls[0].args.p_window_seconds, 600);
+    assert.equal(calls[0].args.p_max_requests, 5);
+    assert.equal(responseStatus, 200);
+    assert.equal(responseBody, null);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+  }
+});
+
+test('content upload limiter rejects excessive requests with Retry-After', async () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  const headers: Record<string, string> = {};
+  let responseStatus = 200;
+  let responseBody: any = null;
+  const res: any = {
+    setHeader: (name: string, value: string) => { headers[name] = value; },
+    status: (status: number) => { responseStatus = status; return res; },
+    json: (body: any) => { responseBody = body; return res; },
+  };
+  try {
+    const serviceDb: any = {
+      rpc: async () => ({ data: [{ allowed: false, retry_after_seconds: 37, remaining_requests: 0 }], error: null }),
+    };
+    const allowed = await enforceContentUploadRateLimit(
+      serviceDb, { user: { id: USER_MARKETER } }, res, ORG_VISION,
+      'direct', 600, 10, 'Too many uploads.'
+    );
+    assert.equal(allowed, false);
+    assert.equal(responseStatus, 429);
+    assert.equal(headers['Retry-After'], '37');
+    assert.equal(responseBody.error, 'Too many uploads.');
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+  }
+});
+
+test('content upload limiter fails closed when shared storage is unavailable', async () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  let responseStatus = 200;
+  let responseBody: any = null;
+  const res: any = {
+    setHeader: () => {},
+    status: (status: number) => { responseStatus = status; return res; },
+    json: (body: any) => { responseBody = body; return res; },
+  };
+  try {
+    const allowed = await enforceContentUploadRateLimit(
+      null, { user: { id: USER_MARKETER } }, res, ORG_VISION,
+      'finalize', 600, 10, 'Too many uploads.'
+    );
+    assert.equal(allowed, false);
+    assert.equal(responseStatus, 503);
+    assert.match(responseBody.error, /protection/i);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+  }
+});
