@@ -28,7 +28,6 @@ const navItems: { page: NavPage; icon: string; label: string }[] = [
   { page: 'Contacts', icon: '♧', label: 'Contacts' },
   { page: 'Programs', icon: '▤', label: 'Programs' },
   { page: 'Sales Pipeline', icon: '◫', label: 'Sales Pipeline' },
-  { page: 'Students', icon: '♧', label: 'Students' },
   { page: 'Sessions', icon: '▣', label: 'Sessions' },
   { page: 'Tasks', icon: '☑', label: 'Tasks' },
   { page: 'Team', icon: '♙', label: 'Team' },
