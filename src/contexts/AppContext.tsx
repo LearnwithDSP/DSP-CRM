@@ -586,7 +586,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const recordActivity = () => {
-      lastActivityAt = Date.now();
+      const now = Date.now();
+      if (now - lastActivityAt >= IDLE_SESSION_TIMEOUT_MS) {
+        stopTimer();
+        logoutRef.current();
+        return;
+      }
+      lastActivityAt = now;
       checkExpiry();
       if (lastActivityAt - lastBroadcastAt < 5000) return;
       lastBroadcastAt = lastActivityAt;
