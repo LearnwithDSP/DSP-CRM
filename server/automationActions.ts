@@ -631,7 +631,7 @@ export async function executeAutomationAction(
       if (UUID_REGEX.test(contactId)) {
         const { data: c } = await db
           .from('contacts')
-          .select('id, email, first_name, consent, consent_status')
+          .select('id, email, first_name, last_name, consent, consent_status')
           .eq('id', contactId)
           .eq('organization_id', orgId)
           .maybeSingle();
@@ -775,7 +775,7 @@ export async function executeAutomationAction(
             entityId: contactRow?.id || recipientEmail,
             payload: {
               contactId: contactRow?.id || null,
-              contactName: contactRow ? String(contactRow.first_name || '') : recipientEmail,
+              contactName: contactRow ? `${contactRow.first_name || ''} ${contactRow.last_name || ''}`.trim() || recipientEmail : recipientEmail,
               email: recipientEmail,
               subject,
               providerMessageId: payload.id,
