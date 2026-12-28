@@ -180,7 +180,7 @@ export const PlatformAdminPortalShell: React.FC = () => {
                   </div>
                 </div>
                 <p className="mb-0 mt-4 max-w-3xl text-sm leading-6 text-[#bdccc2]">
-                  Before platform data or controls can load, verify a second factor for this session and register two authenticator devices. This protects against password-only access and provides a separate backup device.
+                  Before platform data or controls can load, verify a second factor for this session and register two authenticator devices. Every privileged API call independently checks the AAL2 session, while the second device provides a recovery path.
                 </p>
                 <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-[#344a39] bg-[#0a160e] p-4">
