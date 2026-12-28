@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Briefcase, Plus, Ban, CheckCircle2, PauseCircle, Activity } from 'lucide-react';
 import { apiRequest } from '../../services/apiClient';
+import { useApp } from '../../contexts/AppContext';
+import { getComingSoonSections } from '../../utils/sectionAvailability';
 import { ModalShell, StatusLabel } from '../../components/ui/DataPrimitives';
 import type {
   StaffAccessLevel,
@@ -60,6 +62,9 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
   onClose,
   onNotify,
 }) => {
+  const { workspace } = useApp();
+  const comingSoonSections = useMemo(() => getComingSoonSections(workspace), [workspace]);
+  const availableModules = useMemo(() => ALL_MODULES.filter((module) => !comingSoonSections.has(module.key as any)), [comingSoonSections]);
   const [assignments, setAssignments] = useState<StaffWorkspaceAssignment[]>([]);
   const [projects, setProjects] = useState<StaffProjectSummary[]>([]);
   const [logs, setLogs] = useState<StaffActivityLogEntry[]>([]);
@@ -100,6 +105,10 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
       setLoading(false);
     }
   }, [orgId, staff]);
+
+  useEffect(() => {
+    if (comingSoonSections.has(moduleKey as any)) setModuleKey('content');
+  }, [comingSoonSections, moduleKey]);
 
   useEffect(() => {
     if (staff) {
@@ -244,7 +253,7 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                       onChange={(e) => setModuleKey(e.target.value as StaffModuleKey)}
                       className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
                     >
-                      {ALL_MODULES.map((m) => (
+                      {availableModules.map((m) => (
                         <option key={m.key} value={m.key}>
                           {m.label}
                         </option>
