@@ -440,8 +440,7 @@ const DspSmartShell: React.FC = () => {
         return <ReportsModule />;
       case 'settings':
         return <SettingsModule />;
-      case 'platform_admin':
-        return <PlatformAdminModule />;
+      // Platform Admin is rendered above in its own isolated shell, never inside this customer dashboard.
       default:
         return <CommandCentreModule />;
     }
