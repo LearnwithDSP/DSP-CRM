@@ -28,7 +28,7 @@ export const TeamApprovalsModule: React.FC = () => {
   const assignments = workspace?.agencyAssignments || [];
   const items = workspace?.tasksAndApprovals || [];
   const canApprove = hasPermission('approvals.review');
-  const canManageTeam = hasPermission('team.manage');
+  const canManageTeam = hasPermission('team.manage') || hasPermission('staff.manage') || hasPermission('org.manage');
 
   const pendingItems = items.filter((i) => i.status === 'pending');
 
