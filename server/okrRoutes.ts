@@ -2836,6 +2836,9 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
           status: check.code,
           canOpenPortal,
           ...(organizationId ? { organizationId } : {}),
+          ...(check.code === 'account_already_activated' && (check as any).activatedStaff?.email
+            ? { staffEmail: String((check as any).activatedStaff.email).trim().toLowerCase() }
+            : {}),
           error: check.error,
         });
       }
