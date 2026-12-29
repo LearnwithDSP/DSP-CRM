@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   CheckCircle2,
@@ -112,6 +112,14 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
   const [thresholdDraft, setThresholdDraft] = useState<number>(
     Number(selectedGoal?.default_daily_success_threshold ?? 85)
   );
+  const [planSaveState, setPlanSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [planSavedAt, setPlanSavedAt] = useState<string | null>(null);
+  const lastPlanSnapshotRef = useRef<string | null>(null);
+  const planAutosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const planAutosaveBusyRef = useRef(false);
+  const additionalDraftHydratedKeyRef = useRef<string | null>(null);
+  const clearAdditionalDraftRef = useRef(false);
+  const additionalDraftStorageKey = `dsp-smart:additional-deliverable-draft:${orgId}:${selectedGoal?.id || selectedGoalId || 'new'}`;
 
   useEffect(() => {
     setEditObjective(activeObj);
@@ -119,7 +127,176 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
     setEditKpis(goalKpis);
     setEditDeliverables(goalDeliverables);
     setThresholdDraft(Number(selectedGoal?.default_daily_success_threshold ?? 85));
+    lastPlanSnapshotRef.current = JSON.stringify({
+      goalId: selectedGoal?.id || '',
+      threshold: Number(selectedGoal?.default_daily_success_threshold ?? 85),
+      objective: activeObj,
+      keyResults: goalKrs,
+      kpis: goalKpis,
+      deliverables: goalDeliverables,
+    });
+    setPlanSaveState('idle');
   }, [selectedGoal?.id, objectives, keyResults, kpis, deliverables]);
+
+  const currentPlanSnapshot = JSON.stringify({
+    goalId: selectedGoal?.id || '',
+    threshold: thresholdDraft,
+    objective: editObjective,
+    keyResults: editKrs,
+    kpis: editKpis,
+    deliverables: editDeliverables,
+  });
+
+  useEffect(() => {
+    if (!canManagePlans || !selectedGoal || !activeObj) return;
+    if (currentPlanSnapshot === lastPlanSnapshotRef.current) return;
+    // The full-plan endpoint inserts new records without returning their IDs.
+    // Do not auto-submit transient client-only rows; those remain in the manual
+    // deliverable composer until the administrator explicitly saves them.
+    if (
+      editDeliverables.some((item) => !item.id) ||
+      editKrs.some((item) => !item.id) ||
+      editKpis.some((item) => !item.id)
+    ) {
+      return;
+    }
+
+    if (planAutosaveTimerRef.current) clearTimeout(planAutosaveTimerRef.current);
+    const snapshot = currentPlanSnapshot;
+    let cancelled = false;
+    const persist = async () => {
+      if (cancelled) return;
+      // Serialize writes. If another save is still running, retry this latest
+      // snapshot instead of silently dropping the subsequent edit.
+      if (planAutosaveBusyRef.current) {
+        planAutosaveTimerRef.current = setTimeout(persist, 300);
+        return;
+      }
+      if (snapshot === lastPlanSnapshotRef.current) return;
+
+      planAutosaveBusyRef.current = true;
+      setPlanSaveState('saving');
+      try {
+        const payload = JSON.parse(snapshot) as {
+          goalId: string;
+          threshold: number;
+          objective: OkrObjective | null;
+          keyResults: OkrKeyResult[];
+          kpis: OkrKpi[];
+          deliverables: DailyDeliverable[];
+        };
+        await apiRequest('/api/bi/goals/' + payload.goalId + '/plan', {
+          method: 'PUT',
+          headers: { 'X-Organization-Id': orgId },
+          body: JSON.stringify({
+            organizationId: orgId,
+            defaultDailySuccessThreshold: payload.threshold,
+            objective: payload.objective,
+            keyResults: payload.keyResults,
+            kpis: payload.kpis,
+            deliverables: payload.deliverables,
+          }),
+        });
+        lastPlanSnapshotRef.current = snapshot;
+        setPlanSaveState('saved');
+        setPlanSavedAt(new Date().toISOString());
+        setErrorMsg(null);
+      } catch (err: any) {
+        setPlanSaveState('error');
+        setErrorMsg(err?.message || 'Auto-save failed. Use Save edits to retry.');
+      } finally {
+        planAutosaveBusyRef.current = false;
+      }
+    };
+
+    planAutosaveTimerRef.current = setTimeout(persist, 850);
+    return () => {
+      cancelled = true;
+      if (planAutosaveTimerRef.current) clearTimeout(planAutosaveTimerRef.current);
+    };
+  }, [currentPlanSnapshot, canManagePlans, selectedGoal?.id, activeObj?.id, editDeliverables, editKrs, editKpis, orgId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    additionalDraftHydratedKeyRef.current = null;
+    try {
+      const raw = window.sessionStorage.getItem(additionalDraftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setAdditionalDeliverable((current) => ({ ...current, ...parsed }));
+          setShowAdditionalDeliverableForm(true);
+        } else {
+          setShowAdditionalDeliverableForm(false);
+        }
+      } else {
+        setShowAdditionalDeliverableForm(false);
+        setAdditionalDeliverable((current) => ({
+          ...current,
+          title: '',
+          instructions: '',
+          expectedOutput: '',
+          successCriteriaText: '',
+          expectedKrContribution: '',
+          keyResultId: '',
+          requiresEvidence: false,
+        }));
+      }
+    } catch {
+      window.sessionStorage.removeItem(additionalDraftStorageKey);
+      setShowAdditionalDeliverableForm(false);
+    }
+    additionalDraftHydratedKeyRef.current = additionalDraftStorageKey;
+  }, [additionalDraftStorageKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || additionalDraftHydratedKeyRef.current !== additionalDraftStorageKey) return;
+    if (clearAdditionalDraftRef.current) {
+      window.sessionStorage.removeItem(additionalDraftStorageKey);
+      clearAdditionalDraftRef.current = false;
+      return;
+    }
+    const hasDraftContent = Boolean(
+      additionalDeliverable.title.trim() ||
+      additionalDeliverable.instructions.trim() ||
+      additionalDeliverable.expectedOutput.trim() ||
+      additionalDeliverable.successCriteriaText.trim() ||
+      additionalDeliverable.expectedKrContribution.trim() ||
+      additionalDeliverable.keyResultId ||
+      additionalDeliverable.requiresEvidence
+    );
+    try {
+      if (hasDraftContent) {
+        window.sessionStorage.setItem(additionalDraftStorageKey, JSON.stringify(additionalDeliverable));
+      } else {
+        window.sessionStorage.removeItem(additionalDraftStorageKey);
+      }
+    } catch {
+      setErrorMsg('This browser could not retain the deliverable draft. Please use Save and assign before leaving.');
+    }
+  }, [additionalDraftStorageKey, additionalDeliverable]);
+
+  const discardAdditionalDeliverableDraft = () => {
+    clearAdditionalDraftRef.current = true;
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(additionalDraftStorageKey);
+    }
+    setAdditionalDeliverable({
+      title: '',
+      assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
+      dueDate: new Date().toISOString().slice(0, 10),
+      dueTime: '17:00',
+      priority: 'medium',
+      weightPoints: 10,
+      keyResultId: '',
+      instructions: '',
+      expectedOutput: '',
+      successCriteriaText: '',
+      expectedKrContribution: '',
+      requiresEvidence: false,
+    });
+    setShowAdditionalDeliverableForm(false);
+  };
 
   const handleGeneratePlan = async () => {
     if (!selectedGoal || !canManagePlans) return;
@@ -282,6 +459,10 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
       });
 
       await onRefresh();
+      clearAdditionalDraftRef.current = true;
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(additionalDraftStorageKey);
+      }
       setAdditionalDeliverable({
         title: '',
         assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
@@ -410,6 +591,15 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
             </div>
             {canManagePlans && activeObj && (
               <div className="flex items-center gap-2">
+                <span className="text-[10px] text-[#718078]" aria-live="polite">
+                  {planSaveState === 'saving'
+                    ? 'Auto-saving…'
+                    : planSaveState === 'saved'
+                      ? 'Auto-saved' + (planSavedAt ? ' · ' + new Date(planSavedAt).toLocaleTimeString() : '')
+                      : planSaveState === 'error'
+                        ? 'Auto-save failed · use Save edits'
+                        : 'Changes auto-save'}
+                </span>
                 <button
                   type="button"
                   onClick={handleSavePlan}
@@ -769,11 +959,19 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
             <div>
               <h4 className="text-sm font-bold text-[#15221b]">Create an additional daily deliverable</h4>
               <p className="text-[11px] text-[#647168] mt-1">
-                This is saved separately from the AI plan editor. Assign it to a staff member and choose its due date.
+                Your unfinished entries are automatically retained in this browser when you switch tabs. Click Save and assign to create the deliverable in the workspace.
                 {planApproved
                   ? ' It will appear in the staff member’s Execution Portal as soon as it is saved.'
                   : ' It will remain a draft until this goal plan is approved.'}
               </p>
+              {(additionalDeliverable.title.trim() ||
+                additionalDeliverable.instructions.trim() ||
+                additionalDeliverable.expectedOutput.trim() ||
+                additionalDeliverable.successCriteriaText.trim()) && (
+                <p className="mt-1 text-[10px] font-semibold text-[#16834b]" role="status">
+                  <span className="inline-flex items-center gap-1"><Save className="w-3 h-3"/> Draft retained on this browser</span>
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -924,11 +1122,11 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
             <div className="flex flex-wrap justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowAdditionalDeliverableForm(false)}
+                onClick={discardAdditionalDeliverableDraft}
                 disabled={savingAdditionalDeliverable}
                 className="rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#52635a] cursor-pointer"
               >
-                Cancel
+                Discard draft
               </button>
               <button
                 type="submit"

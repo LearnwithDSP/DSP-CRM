@@ -440,20 +440,25 @@ export const BusinessIntelligenceModule: React.FC = () => {
         </div>
       )}
 
-      {singleOrgSelected && activeTab === 'okr_planner' && (
-        <OkrPlannerTab
-          orgId={activeOrgId}
-          goals={goals}
-          objectives={okrSummary?.objectives || []}
-          keyResults={okrSummary?.keyResults || []}
-          kpis={okrSummary?.kpis || []}
-          deliverables={okrSummary?.deliverables || []}
-          staff={okrSummary?.staff || []}
-          canManagePlans={Boolean(okrSummary?.canManagePlans || canManageGoals)}
-          initialGoalId={plannerGoalId}
-          onRefresh={loadBiData}
-          onNotify={showToast}
-        />
+      {singleOrgSelected && (
+        <div
+          className={activeTab === 'okr_planner' ? 'block' : 'hidden'}
+          aria-hidden={activeTab !== 'okr_planner'}
+        >
+          <OkrPlannerTab
+            orgId={activeOrgId}
+            goals={goals}
+            objectives={okrSummary?.objectives || []}
+            keyResults={okrSummary?.keyResults || []}
+            kpis={okrSummary?.kpis || []}
+            deliverables={okrSummary?.deliverables || []}
+            staff={okrSummary?.staff || []}
+            canManagePlans={Boolean(okrSummary?.canManagePlans || canManageGoals)}
+            initialGoalId={plannerGoalId}
+            onRefresh={loadBiData}
+            onNotify={showToast}
+          />
+        </div>
       )}
 
       {singleOrgSelected && activeTab === 'staff' && (
