@@ -5,6 +5,7 @@ import { resolveTrustedActiveWorkspaceOrgId, UUID_REGEX, detectMagicMimeType, AL
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { isR2Configured, putR2Object, R2_STORAGE_BUCKET } from './r2Storage.ts';
 import { scanUploadedBuffer } from './malwareScanner.ts';
+import { enforceSharedApiRateLimit } from './sharedApiRateLimit.ts';
 
 type Auth = (req: any, res: Response, next: NextFunction) => any;
 type Authorize = (req: any, res: Response, orgId: string, permission?: string | string[]) => Promise<boolean>;
@@ -82,6 +83,13 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
   app.post('/api/ai-video/connect', requireAuth, async (req: any, res) => {
     const db = dbOrFail(res); if (!db) return;
     const orgId = await resolveOrg(req, res, 'ai.use'); if (!orgId) return;
+    if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+      scope: 'ai-video-connect',
+      organizationId: orgId,
+      windowSeconds: 3600,
+      maxRequests: 5,
+      message: 'Video-provider connection checks are temporarily rate-limited. Please wait before trying another API key.',
+    }))) return;
     const userId = String(req.user?.id || '');
     const apiKey = String(req.body?.apiKey || '').trim();
     const projectLabel = String(req.body?.projectLabel || 'DSP SMART Video Studio').trim().slice(0, 120);
@@ -132,6 +140,13 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
     const db = dbOrFail(res); if (!db) return;
     const orgId = await resolveOrg(req, res, 'ai.use'); if (!orgId) return;
     if (!(await assertOrgAccess(req, res, orgId, 'content.write'))) return;
+    if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+      scope: 'ai-video-generate',
+      organizationId: orgId,
+      windowSeconds: 3600,
+      maxRequests: 3,
+      message: 'Video generation is temporarily rate-limited to protect your workspace and provider credits. Please wait before starting another video.',
+    }))) return;
     const userId = String(req.user?.id || '');
     if (!UUID_REGEX.test(userId)) return res.status(401).json({ error: 'Authentication required.' });
     if (!isR2Configured()) return res.status(503).json({ error: 'A supported media storage provider must be configured before generating videos so completed files can be stored securely.' });

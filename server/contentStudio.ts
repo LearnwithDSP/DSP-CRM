@@ -41,6 +41,7 @@ import { userHasStaffModuleCapability } from './staffPortalRoutes.ts';
 import { checkMutationAllowedAndQuotaLive, incrementUsageCounterLive } from './trialEngine.ts';
 import { normalizeEnvValue } from './dataStore.ts';
 import { consumeSharedRateLimit } from './sharedRateLimit.ts';
+import { enforceSharedApiRateLimit } from './sharedApiRateLimit.ts';
 
 export async function enforceContentUploadRateLimit(
   serviceDb: SupabaseClient | null,
@@ -1552,6 +1553,13 @@ export function registerContentStudioRoutes(
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'content-brainstorm',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 10,
+        message: 'Paddy content brainstorming is temporarily rate-limited. Please wait before requesting another brainstorm.',
+      }))) return;
 
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'ai_requests', 1);
       if (!gate.allowed) {
@@ -1659,6 +1667,13 @@ STRICT GROUNDING RULES:
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'content-plan-generate',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 6,
+        message: 'Content plan generation is temporarily rate-limited. Please wait before generating another plan.',
+      }))) return;
 
       const gate = await checkMutationAllowedAndQuotaLive(db, orgId, 'ai_requests', 1);
       if (!gate.allowed) {
@@ -2967,6 +2982,13 @@ const { data: updated, error: updateErr } = await db
       if (!req.isPlatformAdmin) {
         if (!(await assertOrgAccess(req, res, orgId, ['content.write', 'org.manage']))) return;
       }
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'content-creative-generate',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 5,
+        message: 'AI creative generation is temporarily rate-limited. Please wait before generating another creative.',
+      }))) return;
 
       const postId = String(req.params.id || '');
       if (!UUID_REGEX.test(postId)) return res.status(400).json({ error: 'Invalid post ID.' });
