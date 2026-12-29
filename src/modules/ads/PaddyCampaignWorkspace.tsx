@@ -1654,6 +1654,11 @@ export const PaddyCampaignWorkspace: React.FC = () => {
                         .join(', ') || 'Broad'}
                     </div>
                   </div>
+                  <div className="text-[11px] text-[#65746a] bg-[#f7faf8] border border-[#e7eee9] rounded-lg px-3 py-2">
+                    {adSet.targetingAutomationMode === 'advantage_plus_audience'
+                      ? 'Advantage+ Audience: age and gender are suggestions. Meta may reach beyond these preferences to improve delivery.'
+                      : 'Manual audience: the selected age, gender and eligible interest settings are applied as targeting controls.'}
+                  </div>
                   {adSet.targeting?.exclusions?.length > 0 && (
                     <div className="text-[11px] text-[#718078]">
                       <strong>Exclusions:</strong> {adSet.targeting.exclusions.join(', ')}
