@@ -83,6 +83,13 @@ export function registerAiVideoRoutes(app: Express, options: Options): void {
   app.post('/api/ai-video/connect', requireAuth, async (req: any, res) => {
     const db = dbOrFail(res); if (!db) return;
     const orgId = await resolveOrg(req, res, 'ai.use'); if (!orgId) return;
+    if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+      scope: 'ai-video-connect',
+      organizationId: orgId,
+      windowSeconds: 3600,
+      maxRequests: 5,
+      message: 'Video-provider connection checks are temporarily rate-limited. Please wait before trying another API key.',
+    }))) return;
     const userId = String(req.user?.id || '');
     const apiKey = String(req.body?.apiKey || '').trim();
     const projectLabel = String(req.body?.projectLabel || 'DSP SMART Video Studio').trim().slice(0, 120);
