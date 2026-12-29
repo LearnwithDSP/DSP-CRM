@@ -44,6 +44,7 @@ import {
   buildAndromedaReadinessReport,
 } from './paddyAndromedaEngine.ts';
 import { recordPaddyApprovalEventDb } from './paddyArchitect.ts';
+import { enforceSharedApiRateLimit } from './sharedApiRateLimit.ts';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type OrgAuthorizer = (
@@ -424,6 +425,13 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['ads.write']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'paddy-campaign-plan',
+        organizationId: orgId,
+        windowSeconds: 300,
+        maxRequests: 8,
+        message: 'Paddy campaign planning is temporarily rate-limited for this user. Please wait before generating another plan.',
+      }))) return;
 
       const actor = req.user as UserProfile;
       const caps = await fetchMetaCapabilitiesForOrg(db, orgId, fetchImpl);
@@ -493,6 +501,13 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['ads.write']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'paddy-creative-generate',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 5,
+        message: 'Creative generation is temporarily rate-limited. Please wait before generating more images.',
+      }))) return;
 
       const actor = req.user as UserProfile;
       const result = await generateCreativeVisualDb({
@@ -520,6 +535,13 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['ads.write']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'paddy-creative-edit',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 5,
+        message: 'Creative editing is temporarily rate-limited. Please wait before requesting another AI edit.',
+      }))) return;
 
       const editInstruction = typeof req.body?.editInstruction === 'string' ? req.body.editInstruction.trim() : '';
       if (!editInstruction) {
@@ -753,6 +775,13 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, 'ads.write'))) return;
       if (!(await assertOrgAccess(req, res, orgId, 'approvals.review'))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'paddy-meta-publish',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 4,
+        message: 'Meta campaign publishing is temporarily rate-limited. Please inspect the existing launch status before retrying.',
+      }))) return;
 
       const actor = req.user as UserProfile;
       const result = await publishApprovedCampaignToMetaDb({
@@ -827,6 +856,13 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['ads.read', 'reports.read', 'approvals.review']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'paddy-continuous-analysis',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 12,
+        message: 'Campaign analysis is temporarily rate-limited. Please wait before requesting another analysis.',
+      }))) return;
 
       const creativePerformance = Array.isArray(req.body?.creativePerformance)
         ? req.body.creativePerformance
