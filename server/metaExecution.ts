@@ -575,7 +575,12 @@ export async function authorizeCampaignLaunchDb(params: {
   return (await getCampaignBlueprintByIdDb(db, orgId, blueprintId))!;
 }
 
-function buildMetaTargetingJson(adSet: PaddyAdSetPlan, specialAdCategories: string[]): Record<string, any> {
+export function buildMetaTargetingJson(
+  adSet: PaddyAdSetPlan,
+  specialAdCategories: string[],
+  options: { includeThreadsFeed?: boolean } = {}
+): Record<string, any> {
+  const includeThreadsFeed = options.includeThreadsFeed !== false;
   const isSpecial = specialAdCategories.some((c) => c && c !== 'NONE');
   const countries: string[] = [];
   for (const geo of adSet.targeting?.geoLocations || []) {
@@ -618,14 +623,27 @@ function buildMetaTargetingJson(adSet: PaddyAdSetPlan, specialAdCategories: stri
   }
 
   if (adSet.placementsMode === 'manual') {
-    if (adSet.publisherPlatforms?.length) {
-      targeting.publisher_platforms = adSet.publisherPlatforms;
+    const publisherPlatforms = new Set(adSet.publisherPlatforms || []);
+    if (includeThreadsFeed) {
+      // Meta requires Instagram Feed to remain selected when Threads Feed is selected.
+      publisherPlatforms.add('instagram');
+      publisherPlatforms.add('threads');
+    } else {
+      publisherPlatforms.delete('threads');
+    }
+    if (publisherPlatforms.size > 0) {
+      targeting.publisher_platforms = Array.from(publisherPlatforms);
     }
     if (adSet.facebookPositions?.length) {
       targeting.facebook_positions = adSet.facebookPositions;
     }
-    if (adSet.instagramPositions?.length) {
-      targeting.instagram_positions = adSet.instagramPositions;
+    const instagramPositions = new Set(adSet.instagramPositions || []);
+    if (includeThreadsFeed) instagramPositions.add('stream');
+    if (instagramPositions.size > 0) {
+      targeting.instagram_positions = Array.from(instagramPositions);
+    }
+    if (includeThreadsFeed) {
+      targeting.threads_positions = ['threads_stream'];
     }
   }
 
@@ -935,7 +953,14 @@ export async function publishApprovedCampaignToMetaDb(params: {
       body.set(
         'targeting',
         JSON.stringify(
-          buildMetaTargetingJson(adSet, current.aiBlueprint.overview?.specialAdCategories || [])
+          buildMetaTargetingJson(
+            {
+              ...adSet,
+              placementsMode: current.aiBlueprint.placements?.mode || adSet.placementsMode,
+            },
+            current.aiBlueprint.overview?.specialAdCategories || [],
+            { includeThreadsFeed: current.aiBlueprint.placements?.includeThreadsFeed !== false }
+          )
         )
       );
       if (current.aiBlueprint.conversion?.pixelOrDatasetId) {
