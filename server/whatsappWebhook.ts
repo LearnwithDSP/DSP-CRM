@@ -27,10 +27,22 @@ export function registerWhatsAppWebhookRoutes(app: Express, options: WhatsAppWeb
   // Register before express.json(): Meta's POST signature must be checked against the exact raw bytes.
   app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const mode = req.query['hub.mode'];
-    const token = req.query['hub.verify_token'];
-    const challenge = req.query['hub.challenge'];
-    if (mode !== 'subscribe' || typeof token !== 'string' || typeof challenge !== 'string') {
+
+    // Meta uses dotted query-string keys (hub.mode, hub.verify_token, hub.challenge).
+    // Read them from the original URL instead of Express's configurable query parser:
+    // deployments may disable or customise req.query parsing, which would otherwise
+    // make valid Meta verification requests look like missing parameters.
+    let params: URLSearchParams;
+    try {
+      params = new URL(req.originalUrl || req.url, 'http://localhost').searchParams;
+    } catch {
+      return res.sendStatus(400);
+    }
+
+    const mode = params.get('hub.mode');
+    const token = params.get('hub.verify_token');
+    const challenge = params.get('hub.challenge');
+    if (mode !== 'subscribe' || token === null || challenge === null) {
       return res.sendStatus(400);
     }
     if (!verifyToken || !safeEqualText(token, verifyToken)) return res.sendStatus(403);
