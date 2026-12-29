@@ -533,14 +533,14 @@ test('Workspace assignment permission derivation & capability gating enforce lea
   assert.equal(managerCapabilities.includes('publish'), true);
   assert.equal(managerCapabilities.includes('delete'), true);
 
-  const viewerPerms = derivePermissionsFromAssignments([
+  const viewerAdsPerms = derivePermissionsFromAssignments([
     { module_key: 'ads', access_level: 'viewer', capabilities: allCapabilities, status: 'active' },
   ]);
-  assert.ok(viewerPerms.includes('ads.read'));
-  assert.equal(viewerPerms.includes('ads.write'), false);
-  assert.equal(viewerPerms.includes('ads.approve'), false);
-  assert.equal(viewerPerms.includes('ads.publish'), false);
-  assert.equal(viewerPerms.includes('ads.delete'), false);
+  assert.ok(viewerAdsPerms.includes('ads.read'));
+  assert.equal(viewerAdsPerms.includes('ads.write'), false);
+  assert.equal(viewerAdsPerms.includes('ads.approve'), false);
+  assert.equal(viewerAdsPerms.includes('ads.publish'), false);
+  assert.equal(viewerAdsPerms.includes('ads.delete'), false);
 
   const contributorPerms = derivePermissionsFromAssignments([
     { module_key: 'content', access_level: 'contributor', capabilities: allCapabilities, status: 'active' },
