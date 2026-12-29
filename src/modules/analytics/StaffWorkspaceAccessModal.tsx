@@ -29,25 +29,12 @@ const ALL_MODULES: Array<{ key: StaffModuleKey; label: string }> = [
   { key: 'contracts', label: 'Contracts & Invoices' },
 ];
 
-const LEVEL_CAPS: Record<StaffAccessLevel, StaffCapability[]> = {
-  viewer: ['view'],
-  contributor: ['view', 'create', 'edit', 'submit_for_review'],
-  operator: ['view', 'create', 'edit', 'submit_for_review', 'reply', 'export'],
-  manager: ['view', 'create', 'edit', 'submit_for_review', 'approve', 'publish', 'delete', 'export', 'reply', 'manage'],
+const ACCESS_LEVEL_DESCRIPTIONS: Record<StaffAccessLevel, string> = {
+  viewer: 'Read-only access. Can open the assigned module and view permitted records.',
+  contributor: 'Can create and edit work, then submit it for review. Cannot approve or publish.',
+  operator: 'Can create, edit, reply and export. Cannot approve, publish or delete.',
+  manager: 'Full module-level management, including approvals, publishing and deletion.',
 };
-
-const ALL_CAPS: StaffCapability[] = [
-  'view',
-  'create',
-  'edit',
-  'submit_for_review',
-  'approve',
-  'publish',
-  'delete',
-  'export',
-  'reply',
-  'manage',
-];
 
 interface StaffWorkspaceAccessModalProps {
   orgId: string;
@@ -73,11 +60,12 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
   const [view, setView] = useState<'access' | 'activity'>('access');
 
   // New assignment form
-  const [moduleKey, setModuleKey] = useState<StaffModuleKey>('content');
+  const [selectedModuleKeys, setSelectedModuleKeys] = useState<StaffModuleKey[]>(['content']);
   const [projectId, setProjectId] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
   const [accessLevel, setAccessLevel] = useState<StaffAccessLevel>('contributor');
-  const [capabilities, setCapabilities] = useState<StaffCapability[]>(LEVEL_CAPS.contributor);
+  const [levelDrafts, setLevelDrafts] = useState<Record<string, StaffAccessLevel>>({});
+  const [savingAssignmentId, setSavingAssignmentId] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -107,30 +95,29 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
   }, [orgId, staff]);
 
   useEffect(() => {
-    if (comingSoonSections.has(moduleKey as any)) setModuleKey('content');
-  }, [comingSoonSections, moduleKey]);
-
-  useEffect(() => {
     if (staff) {
       setView('access');
       void loadData();
     }
   }, [staff, loadData]);
 
-  const handleLevelChange = (lvl: StaffAccessLevel) => {
-    setAccessLevel(lvl);
-    setCapabilities(LEVEL_CAPS[lvl]);
-  };
+  const handleLevelChange = (lvl: StaffAccessLevel) => setAccessLevel(lvl);
 
-  const toggleCap = (cap: StaffCapability) => {
-    setCapabilities((prev) =>
-      prev.includes(cap) ? prev.filter((c) => c !== cap) : [...prev, cap]
+  const toggleModule = (key: StaffModuleKey) => {
+    setSelectedModuleKeys((previous) =>
+      previous.includes(key)
+        ? previous.filter((module) => module !== key)
+        : [...previous, key]
     );
   };
 
   const handleGrantAccess = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!staff) return;
+    if (selectedModuleKeys.length === 0) {
+      setError('Select at least one module to assign.');
+      return;
+    }
     setSaving(true);
     setError(null);
     const headers = { 'X-Organization-Id': orgId };
@@ -150,22 +137,48 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
         method: 'POST',
         headers,
         body: JSON.stringify({
-          moduleKey,
+          moduleKeys: selectedModuleKeys,
           projectId: resolvedProjectId,
           accessLevel,
-          capabilities: capabilities.length > 0 ? capabilities : ['view'],
           expiresAt: expiresAt ? new Date(`${expiresAt}T23:59:59Z`).toISOString() : undefined,
           notes: notes.trim(),
         }),
       });
+      const assignedLabels = selectedModuleKeys
+        .map((key) => ALL_MODULES.find((module) => module.key === key)?.label || key)
+        .join(', ');
+      setSelectedModuleKeys([]);
       setNotes('');
       setExpiresAt('');
       await loadData();
-      onNotify(`Assigned ${accessLevel} access to ${ALL_MODULES.find((m) => m.key === moduleKey)?.label || moduleKey} for ${staff.fullName}.`);
+      onNotify(`Assigned ${accessLevel} access to ${assignedLabels} for ${staff.fullName}.`);
     } catch (err: any) {
       setError(err?.message || 'Unable to grant module access.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveAccessLevel = async (assignment: StaffWorkspaceAssignment) => {
+    const nextLevel = levelDrafts[assignment.id] || assignment.accessLevel;
+    if (nextLevel === assignment.accessLevel) return;
+    setSavingAssignmentId(assignment.id);
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/bi/staff/${assignment.staffId}/workspace-assignments/${assignment.id}`,
+        {
+          method: 'PATCH',
+          headers: { 'X-Organization-Id': orgId },
+          body: JSON.stringify({ accessLevel: nextLevel }),
+        }
+      );
+      await loadData();
+      onNotify(`${ALL_MODULES.find((module) => module.key === assignment.moduleKey)?.label || assignment.moduleKey} access updated to ${nextLevel}.`);
+    } catch (err: any) {
+      setError(err?.message || 'Could not update access level.');
+    } finally {
+      setSavingAssignmentId(null);
     }
   };
 
@@ -243,36 +256,55 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
               <form onSubmit={handleGrantAccess} className="rounded-xl border border-[#dcebe1] bg-[#f5faf6] p-3.5 space-y-3">
                 <div className="font-bold text-[#15221b] flex items-center gap-1.5">
                   <Plus className="w-3.5 h-3.5 text-[#16834b]" />
-                  Grant module access
+                  Assign staff to work areas
                 </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="font-semibold text-[#52635a]">Select one or more modules</label>
+                    <span className="text-[10px] text-[#16834b] font-bold">{selectedModuleKeys.length} selected</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {availableModules.map((module) => {
+                      const checked = selectedModuleKeys.includes(module.key);
+                      return (
+                        <label
+                          key={module.key}
+                          className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+                            checked ? 'border-[#16834b] bg-white ring-1 ring-[#16834b]/15' : 'border-[#dfe7e1] bg-white hover:border-[#b8c9bd]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleModule(module.key)}
+                            className="h-4 w-4 accent-[#16834b]"
+                          />
+                          <span className="font-semibold text-[#26372d]">{module.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="font-semibold text-[#52635a]">
-                    Module
-                    <select
-                      value={moduleKey}
-                      onChange={(e) => setModuleKey(e.target.value as StaffModuleKey)}
-                      className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
-                    >
-                      {availableModules.map((m) => (
-                        <option key={m.key} value={m.key}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="font-semibold text-[#52635a]">
-                    Access level
+                    Access level for selected modules
                     <select
                       value={accessLevel}
-                      onChange={(e) => handleLevelChange(e.target.value as StaffAccessLevel)}
+                      onChange={(event) => handleLevelChange(event.target.value as StaffAccessLevel)}
                       className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
                     >
-                      <option value="viewer">Viewer (read-only)</option>
-                      <option value="contributor">Contributor (create & submit)</option>
-                      <option value="operator">Operator (execute & reply)</option>
-                      <option value="manager">Manager (approve & publish)</option>
+                      <option value="viewer">Viewer · Read-only</option>
+                      <option value="contributor">Contributor · Create and submit</option>
+                      <option value="operator">Operator · Execute and reply</option>
+                      <option value="manager">Manager · Approve and publish</option>
                     </select>
                   </label>
+                  <div className="rounded-lg border border-[#dfe7e1] bg-white p-3 text-[11px] leading-relaxed text-[#52635a]">
+                    <div className="font-bold text-[#15221b] mb-1">{accessLevel.charAt(0).toUpperCase() + accessLevel.slice(1)} permissions</div>
+                    {ACCESS_LEVEL_DESCRIPTIONS[accessLevel]}
+                    <div className="mt-1 text-[10px] text-[#718078]">This level will apply to every checked module. You can change an individual module's level later.</div>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -280,14 +312,12 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                     Project scope (optional)
                     <select
                       value={projectId}
-                      onChange={(e) => setProjectId(e.target.value)}
+                      onChange={(event) => setProjectId(event.target.value)}
                       className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
                     >
                       <option value="">Entire active workspace</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
+                      {projects.map((project) => (
+                        <option key={project.id} value={project.id}>{project.name}</option>
                       ))}
                     </select>
                   </label>
@@ -295,34 +325,11 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                     Or create new project
                     <input
                       value={newProjectName}
-                      onChange={(e) => setNewProjectName(e.target.value)}
+                      onChange={(event) => setNewProjectName(event.target.value)}
                       placeholder="e.g. Q1 Brand Campaign"
                       className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
                     />
                   </label>
-                </div>
-
-                <div>
-                  <div className="font-semibold text-[#52635a] mb-1">Granular capabilities</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {ALL_CAPS.map((cap) => {
-                      const active = capabilities.includes(cap);
-                      return (
-                        <button
-                          key={cap}
-                          type="button"
-                          onClick={() => toggleCap(cap)}
-                          className={`px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
-                            active
-                              ? 'bg-[#16834b] border-[#16834b] text-white'
-                              : 'bg-white border-[#dfe7e1] text-[#52635a]'
-                          }`}
-                        >
-                          {cap.replace(/_/g, ' ')}
-                        </button>
-                      );
-                    })}
-                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -331,7 +338,7 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                     <input
                       type="date"
                       value={expiresAt}
-                      onChange={(e) => setExpiresAt(e.target.value)}
+                      onChange={(event) => setExpiresAt(event.target.value)}
                       className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
                     />
                   </label>
@@ -339,7 +346,7 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                     Notes (optional)
                     <input
                       value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
+                      onChange={(event) => setNotes(event.target.value)}
                       placeholder="e.g. Draft social posts only"
                       className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2 bg-white font-normal"
                     />
@@ -348,10 +355,10 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
 
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || selectedModuleKeys.length === 0}
                   className="w-full rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2 font-bold disabled:opacity-50 cursor-pointer"
                 >
-                  {saving ? 'Assigning…' : 'Grant workspace access'}
+                  {saving ? 'Saving assignments…' : `Assign ${selectedModuleKeys.length || ''} selected module${selectedModuleKeys.length === 1 ? '' : 's'}`}
                 </button>
               </form>
 
@@ -363,9 +370,9 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                 ) : (
                   assignments.map((a) => (
                     <div key={a.id} className="rounded-lg border border-[#e6ece8] bg-white p-3 flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-[#15221b] flex items-center gap-2">
-                          {ALL_MODULES.find((m) => m.key === a.moduleKey)?.label || a.moduleKey}
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-[#15221b] flex flex-wrap items-center gap-2">
+                          {ALL_MODULES.find((module) => module.key === a.moduleKey)?.label || a.moduleKey}
                           <StatusLabel
                             label={`${a.accessLevel} · ${a.status}`}
                             tone={a.status === 'active' ? 'success' : a.status === 'suspended' ? 'warning' : 'danger'}
@@ -373,8 +380,31 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                         </div>
                         <div className="text-[10px] text-[#718078] mt-0.5">
                           {a.projectName ? `Project: ${a.projectName} · ` : 'Workspace-wide · '}
-                          {a.capabilities.map((c) => c.replace(/_/g, ' ')).join(', ')}
+                          {a.capabilities.map((capability) => capability.replace(/_/g, ' ')).join(', ')}
                           {a.expiresAt ? ` · Expires ${new Date(a.expiresAt).toLocaleDateString()}` : ''}
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <label className="text-[10px] font-semibold text-[#52635a]">
+                            Access level
+                            <select
+                              value={levelDrafts[a.id] || a.accessLevel}
+                              onChange={(event) => setLevelDrafts((previous) => ({ ...previous, [a.id]: event.target.value as StaffAccessLevel }))}
+                              className="ml-1 border border-[#dfe7e1] rounded-md px-2 py-1 text-[10px] bg-white"
+                            >
+                              <option value="viewer">Viewer</option>
+                              <option value="contributor">Contributor</option>
+                              <option value="operator">Operator</option>
+                              <option value="manager">Manager</option>
+                            </select>
+                          </label>
+                          <button
+                            type="button"
+                            disabled={savingAssignmentId === a.id || (levelDrafts[a.id] || a.accessLevel) === a.accessLevel}
+                            onClick={() => void handleSaveAccessLevel(a)}
+                            className="rounded-md border border-[#16834b] bg-[#eff8f1] text-[#16834b] px-2 py-1 text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                          >
+                            {savingAssignmentId === a.id ? 'Saving…' : 'Save level'}
+                          </button>
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
