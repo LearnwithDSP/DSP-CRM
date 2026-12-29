@@ -73,6 +73,22 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
   const [approvingPlan, setApprovingPlan] = useState(false);
   const [syncingKpis, setSyncingKpis] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showAdditionalDeliverableForm, setShowAdditionalDeliverableForm] = useState(false);
+  const [savingAdditionalDeliverable, setSavingAdditionalDeliverable] = useState(false);
+  const [additionalDeliverable, setAdditionalDeliverable] = useState({
+    title: '',
+    assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
+    dueDate: new Date().toISOString().slice(0, 10),
+    dueTime: '17:00',
+    priority: 'medium' as DailyDeliverable['priority'],
+    weightPoints: 10,
+    keyResultId: '',
+    instructions: '',
+    expectedOutput: '',
+    successCriteriaText: '',
+    expectedKrContribution: '',
+    requiresEvidence: false,
+  });
 
   useEffect(() => {
     if (initialGoalId && goals.some((g) => g.id === initialGoalId)) {
