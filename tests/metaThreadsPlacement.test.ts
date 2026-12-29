@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildMetaTargetingJson } from '../server/metaExecution.ts';
+import { buildMetaTargetingJson, normalizeMetaDestinationUrl } from '../server/metaExecution.ts';
 import type { PaddyAdSetPlan } from '../src/types/dspSmart.ts';
 
 const baseAdSet: PaddyAdSetPlan = {
@@ -112,4 +112,12 @@ test('Special-ad-category targeting does not enable Advantage+ suggestions', () 
   assert.equal(targeting.age_min, 18);
   assert.equal(targeting.age_max, 65);
   assert.equal('genders' in targeting, false);
+});
+
+test('Meta destination URLs must be valid HTTPS advertiser-owned destinations', () => {
+  assert.equal(normalizeMetaDestinationUrl('https://example.com/book'), 'https://example.com/book');
+  assert.throws(() => normalizeMetaDestinationUrl(''), /valid HTTPS destination URL/);
+  assert.throws(() => normalizeMetaDestinationUrl('http://example.com/book'), /valid HTTPS destination URL/);
+  assert.throws(() => normalizeMetaDestinationUrl('javascript:alert(1)'), /valid HTTPS destination URL/);
+  assert.throws(() => normalizeMetaDestinationUrl('https://user:password@example.com/book'), /without embedded credentials/);
 });
