@@ -448,6 +448,10 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
       });
 
       await onRefresh();
+      clearAdditionalDraftRef.current = true;
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(additionalDraftStorageKey);
+      }
       setAdditionalDeliverable({
         title: '',
         assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
@@ -576,6 +580,15 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
             </div>
             {canManagePlans && activeObj && (
               <div className="flex items-center gap-2">
+                <span className="text-[10px] text-[#718078]" aria-live="polite">
+                  {planSaveState === 'saving'
+                    ? 'Auto-saving…'
+                    : planSaveState === 'saved'
+                      ? 'Auto-saved' + (planSavedAt ? ' · ' + new Date(planSavedAt).toLocaleTimeString() : '')
+                      : planSaveState === 'error'
+                        ? 'Auto-save failed · use Save edits'
+                        : 'Changes auto-save'}
+                </span>
                 <button
                   type="button"
                   onClick={handleSavePlan}
@@ -935,11 +948,19 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
             <div>
               <h4 className="text-sm font-bold text-[#15221b]">Create an additional daily deliverable</h4>
               <p className="text-[11px] text-[#647168] mt-1">
-                This is saved separately from the AI plan editor. Assign it to a staff member and choose its due date.
+                Your unfinished entries are automatically retained in this browser when you switch tabs. Click Save and assign to create the deliverable in the workspace.
                 {planApproved
                   ? ' It will appear in the staff member’s Execution Portal as soon as it is saved.'
                   : ' It will remain a draft until this goal plan is approved.'}
               </p>
+              {(additionalDeliverable.title.trim() ||
+                additionalDeliverable.instructions.trim() ||
+                additionalDeliverable.expectedOutput.trim() ||
+                additionalDeliverable.successCriteriaText.trim()) && (
+                <p className="mt-1 text-[10px] font-semibold text-[#16834b]" role="status">
+                  <span className="inline-flex items-center gap-1"><Save className="w-3 h-3"/> Draft retained on this browser</span>
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -1090,7 +1111,7 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
             <div className="flex flex-wrap justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowAdditionalDeliverableForm(false)}
+                onClick={discardAdditionalDeliverableDraft}
                 disabled={savingAdditionalDeliverable}
                 className="rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#52635a] cursor-pointer"
               >
