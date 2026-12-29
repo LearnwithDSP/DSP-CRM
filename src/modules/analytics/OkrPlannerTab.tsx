@@ -138,6 +138,155 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
     setPlanSaveState('idle');
   }, [selectedGoal?.id, objectives, keyResults, kpis, deliverables]);
 
+  const currentPlanSnapshot = JSON.stringify({
+    goalId: selectedGoal?.id || '',
+    threshold: thresholdDraft,
+    objective: editObjective,
+    keyResults: editKrs,
+    kpis: editKpis,
+    deliverables: editDeliverables,
+  });
+
+  useEffect(() => {
+    if (!canManagePlans || !selectedGoal || !activeObj) return;
+    if (currentPlanSnapshot === lastPlanSnapshotRef.current) return;
+    // The full-plan endpoint inserts new records without returning their IDs.
+    // Do not auto-submit transient client-only rows; those remain in the manual
+    // deliverable composer until the administrator explicitly saves them.
+    if (
+      editDeliverables.some((item) => !item.id) ||
+      editKrs.some((item) => !item.id) ||
+      editKpis.some((item) => !item.id)
+    ) {
+      return;
+    }
+
+    if (planAutosaveTimerRef.current) clearTimeout(planAutosaveTimerRef.current);
+    const snapshot = currentPlanSnapshot;
+    planAutosaveTimerRef.current = setTimeout(async () => {
+      if (planAutosaveBusyRef.current) return;
+      planAutosaveBusyRef.current = true;
+      setPlanSaveState('saving');
+      try {
+        const payload = JSON.parse(snapshot) as {
+          goalId: string;
+          threshold: number;
+          objective: OkrObjective | null;
+          keyResults: OkrKeyResult[];
+          kpis: OkrKpi[];
+          deliverables: DailyDeliverable[];
+        };
+        await apiRequest('/api/bi/goals/' + payload.goalId + '/plan', {
+          method: 'PUT',
+          headers: { 'X-Organization-Id': orgId },
+          body: JSON.stringify({
+            organizationId: orgId,
+            defaultDailySuccessThreshold: payload.threshold,
+            objective: payload.objective,
+            keyResults: payload.keyResults,
+            kpis: payload.kpis,
+            deliverables: payload.deliverables,
+          }),
+        });
+        lastPlanSnapshotRef.current = snapshot;
+        setPlanSaveState('saved');
+        setPlanSavedAt(new Date().toISOString());
+        setErrorMsg(null);
+      } catch (err: any) {
+        setPlanSaveState('error');
+        setErrorMsg(err?.message || 'Auto-save failed. Use Save edits to retry.');
+      } finally {
+        planAutosaveBusyRef.current = false;
+      }
+    }, 850);
+
+    return () => {
+      if (planAutosaveTimerRef.current) clearTimeout(planAutosaveTimerRef.current);
+    };
+  }, [currentPlanSnapshot, canManagePlans, selectedGoal?.id, activeObj?.id, editDeliverables, editKrs, editKpis, orgId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    additionalDraftHydratedKeyRef.current = null;
+    try {
+      const raw = window.sessionStorage.getItem(additionalDraftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setAdditionalDeliverable((current) => ({ ...current, ...parsed }));
+          setShowAdditionalDeliverableForm(true);
+        } else {
+          setShowAdditionalDeliverableForm(false);
+        }
+      } else {
+        setShowAdditionalDeliverableForm(false);
+        setAdditionalDeliverable((current) => ({
+          ...current,
+          title: '',
+          instructions: '',
+          expectedOutput: '',
+          successCriteriaText: '',
+          expectedKrContribution: '',
+          keyResultId: '',
+          requiresEvidence: false,
+        }));
+      }
+    } catch {
+      window.sessionStorage.removeItem(additionalDraftStorageKey);
+      setShowAdditionalDeliverableForm(false);
+    }
+    additionalDraftHydratedKeyRef.current = additionalDraftStorageKey;
+  }, [additionalDraftStorageKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || additionalDraftHydratedKeyRef.current !== additionalDraftStorageKey) return;
+    if (clearAdditionalDraftRef.current) {
+      window.sessionStorage.removeItem(additionalDraftStorageKey);
+      clearAdditionalDraftRef.current = false;
+      return;
+    }
+    const hasDraftContent = Boolean(
+      additionalDeliverable.title.trim() ||
+      additionalDeliverable.instructions.trim() ||
+      additionalDeliverable.expectedOutput.trim() ||
+      additionalDeliverable.successCriteriaText.trim() ||
+      additionalDeliverable.expectedKrContribution.trim() ||
+      additionalDeliverable.keyResultId ||
+      additionalDeliverable.requiresEvidence
+    );
+    try {
+      if (hasDraftContent) {
+        window.sessionStorage.setItem(additionalDraftStorageKey, JSON.stringify(additionalDeliverable));
+      } else {
+        window.sessionStorage.removeItem(additionalDraftStorageKey);
+      }
+    } catch {
+      setErrorMsg('This browser could not retain the deliverable draft. Please use Save and assign before leaving.');
+    }
+  }, [additionalDraftStorageKey, additionalDeliverable]);
+
+  const discardAdditionalDeliverableDraft = () => {
+    clearAdditionalDraftRef.current = true;
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(additionalDraftStorageKey);
+    }
+    setAdditionalDeliverable({
+      title: '',
+      assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
+      dueDate: new Date().toISOString().slice(0, 10),
+      dueTime: '17:00',
+      priority: 'medium',
+      weightPoints: 10,
+      keyResultId: '',
+      instructions: '',
+      expectedOutput: '',
+      successCriteriaText: '',
+      expectedKrContribution: '',
+      requiresEvidence: false,
+    });
+    setShowAdditionalDeliverableForm(false);
+  };
+
   const handleGeneratePlan = async () => {
     if (!selectedGoal || !canManagePlans) return;
     setGenerating(true);
