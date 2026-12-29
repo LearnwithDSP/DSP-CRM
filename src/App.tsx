@@ -6,6 +6,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AuthScreen } from './modules/auth/AuthScreen';
 import { StaffInvitationOnboarding } from './modules/auth/StaffInvitationOnboarding';
+import { StaffPortalLogin } from './modules/auth/StaffPortalLogin';
 import { SocialSignupWorkspaceSetup } from './modules/auth/SocialSignupWorkspaceSetup';
 import { PublicHomepage } from './modules/marketing/PublicHomepage';
 import { PublicSalesPage } from './modules/marketing/PublicSalesPage';
@@ -57,7 +58,7 @@ import {
   resolveDomainSurfaceRedirect,
 } from './utils/domainRouting';
 
-type PublicView = 'home' | 'sales_pitch' | 'login' | 'register' | 'admin_login' | 'thank_you' | 'help' | 'privacy' | 'terms';
+type PublicView = 'home' | 'sales_pitch' | 'login' | 'register' | 'admin_login' | 'staff_login' | 'thank_you' | 'help' | 'privacy' | 'terms';
 
 function resolveInitialPublicView(): PublicView {
   if (typeof window === 'undefined') return 'home';
@@ -66,6 +67,7 @@ function resolveInitialPublicView(): PublicView {
   if (path.startsWith('/help')) return 'help';
   if (path.startsWith('/privacy-policy')) return 'privacy';
   if (path.startsWith('/terms-of-service')) return 'terms';
+  if (path === '/staff-login' || path.startsWith('/staff-login/')) return 'staff_login';
   if (path === '/sale-pitch' || path.startsWith('/sale-pitch/')) return 'sales_pitch';
   if (isPlatformAdminPortalPath(path)) return 'admin_login';
   if (path.startsWith('/thank-you')) return 'thank_you';
@@ -331,6 +333,18 @@ const DspSmartShell: React.FC = () => {
   if (publicView === 'help') return <HelpCenter />;
   if (publicView === 'privacy') return <LegalPage kind="privacy" onBack={() => navigatePublic('home', '/')} />;
   if (publicView === 'terms') return <LegalPage kind="terms" onBack={() => navigatePublic('home', '/')} />;
+
+  if (publicView === 'staff_login') {
+    const initialEmail = typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('email') || ''
+      : '';
+    return (
+      <StaffPortalLogin
+        initialEmail={initialEmail}
+        onAuthenticated={() => setPublicView('home')}
+      />
+    );
+  }
 
   if (user && organizations.length === 0 && !isPlatformAdmin && !user.isPlatformSuperAdmin && currentSection !== 'staff_portal') {
     return <SocialSignupWorkspaceSetup />;

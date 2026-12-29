@@ -454,6 +454,58 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
     return { staff: data || null, error: null };
   }
 
+  // A dedicated staff sign-in must verify that the authenticated identity
+  // belongs to at least one active staff profile before opening the portal.
+  // This endpoint intentionally does not require a preselected organization.
+  app.get('/api/staff-portal/access-status', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Staff access verification is unavailable.' });
+      const userId = String(req.user?.id || '');
+      if (!UUID_REGEX.test(userId)) return res.status(401).json({ error: 'Authentication required.' });
+
+      const { data: profiles, error } = await db
+        .from('staff_profiles')
+        .select('id, organization_id, employment_status, invite_status')
+        .eq('auth_user_id', userId);
+
+      if (error) {
+        console.error('[staff-portal-access-status] profile lookup failed:', error.message);
+        return res.status(503).json({ error: 'Could not verify staff access. Please try again.' });
+      }
+
+      const rows = Array.isArray(profiles) ? profiles : [];
+      const active = rows.filter((row: any) =>
+        UUID_REGEX.test(String(row.organization_id || '')) &&
+        row.employment_status === 'active' &&
+        (row.invite_status === 'active' || row.invite_status == null)
+      );
+
+      if (active.length === 0) {
+        const blocked = rows.find((row: any) =>
+          row.employment_status === 'suspended' || row.employment_status === 'deactivated'
+        );
+        if (blocked) {
+          return res.status(403).json({
+            error: `Your staff access is currently ${blocked.employment_status}. Contact your workspace administrator.`,
+          });
+        }
+        return res.status(403).json({
+          error: 'This account does not have an active staff portal profile. Use the regular DSP SMART sign-in or contact your workspace administrator.',
+        });
+      }
+
+      const organizationIds = Array.from(new Set(active.map((row: any) => String(row.organization_id))));
+      return res.setHeader('Cache-Control', 'no-store').json({
+        active: true,
+        organizationId: organizationIds[0],
+        organizationIds,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // ---------------------------------------------------------------------------
   // 1. STAFF EXECUTION PORTAL (SELF-SCOPED, ASSIGNMENT-DRIVEN)
   // ---------------------------------------------------------------------------

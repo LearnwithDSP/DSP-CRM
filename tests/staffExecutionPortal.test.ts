@@ -432,6 +432,7 @@ test('Invitation validation distinguishes already-activated accounts, expired, r
     const usedJson = (await usedRes.json()) as any;
     assert.equal(usedJson.status, 'account_already_activated');
     assert.equal(usedJson.canOpenPortal, false);
+    assert.equal(usedJson.staffEmail, 'ada@alpha.test');
 
     // Matching Bearer JWT on already-activated invite offers direct portal opening
     const usedAuthRes = await fetch(
@@ -565,6 +566,25 @@ test('Staff portal endpoints enforce tenant isolation, task ownership, escalatio
     const createdAssignment = (await grantRes.json()) as any;
     assert.equal(createdAssignment.moduleKey, 'content');
     assert.equal(createdAssignment.projectName, 'Q1 Launch Campaign');
+
+    // The dedicated login endpoint accepts only active staff profiles.
+    const accessStatusRes = await fetch(`${baseUrl}/api/staff-portal/access-status`, {
+      headers: { 'x-test-user': USER_STAFF_A1 },
+    });
+    assert.equal(accessStatusRes.status, 200);
+    const accessStatus = (await accessStatusRes.json()) as any;
+    assert.equal(accessStatus.active, true);
+    assert.equal(accessStatus.organizationId, ORG_A);
+
+    const nonStaffAccessRes = await fetch(`${baseUrl}/api/staff-portal/access-status`, {
+      headers: { 'x-test-user': USER_ADMIN_A },
+    });
+    assert.equal(nonStaffAccessRes.status, 403);
+
+    const suspendedAccessRes = await fetch(`${baseUrl}/api/staff-portal/access-status`, {
+      headers: { 'x-test-user': USER_SUSPENDED_A },
+    });
+    assert.equal(suspendedAccessRes.status, 403);
 
     // 2. Staff A1 sees assignment and ONLY own task
     const wsRes = await fetch(`${baseUrl}/api/staff-portal/workspaces`, {

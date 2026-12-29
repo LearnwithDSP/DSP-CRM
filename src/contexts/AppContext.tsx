@@ -343,7 +343,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .getSession()
       .then(async ({ data }) => {
         const token = data.session?.access_token;
-        if (token && !urlSignalsRecovery && !cancelled) {
+        const isStaffLoginRoute = typeof window !== 'undefined' &&
+          window.location.pathname.toLowerCase().startsWith('/staff-login');
+        if (token && !urlSignalsRecovery && !cancelled && !isStaffLoginRoute) {
           try {
             await hydrateAfterAuth(token);
           } catch {
@@ -373,7 +375,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (event === 'SIGNED_IN' && session.user?.id && typeof window !== 'undefined') {
           try { window.localStorage.setItem(`dsp-smart:last-activity:${session.user.id}`, String(Date.now())); } catch { /* Storage may be unavailable. */ }
         }
-        if (event === 'SIGNED_IN' && !urlSignalsRecovery) {
+        const isStaffLoginRoute = typeof window !== 'undefined' &&
+          window.location.pathname.toLowerCase().startsWith('/staff-login');
+        if (event === 'SIGNED_IN' && !urlSignalsRecovery && !isStaffLoginRoute) {
           hydrateAfterAuth(session.access_token).catch(() => {});
         }
       }
@@ -547,6 +551,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = () => {
+    const leavingStaffPortal = typeof window !== 'undefined' &&
+      (window.location.pathname.toLowerCase() === '/staff-portal' ||
+        window.location.pathname.toLowerCase().startsWith('/staff-portal/'));
+    if (leavingStaffPortal) {
+      window.history.replaceState({}, document.title, '/staff-login');
+    }
     hydrationPromiseRef.current = null;
     if (typeof window !== 'undefined' && user?.id) {
       try { window.localStorage.removeItem(`dsp-smart:last-activity:${user.id}`); } catch { /* Storage may be unavailable. */ }
