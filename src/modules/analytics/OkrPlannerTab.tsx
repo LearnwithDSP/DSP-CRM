@@ -163,8 +163,17 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
 
     if (planAutosaveTimerRef.current) clearTimeout(planAutosaveTimerRef.current);
     const snapshot = currentPlanSnapshot;
-    planAutosaveTimerRef.current = setTimeout(async () => {
-      if (planAutosaveBusyRef.current) return;
+    let cancelled = false;
+    const persist = async () => {
+      if (cancelled) return;
+      // Serialize writes. If another save is still running, retry this latest
+      // snapshot instead of silently dropping the subsequent edit.
+      if (planAutosaveBusyRef.current) {
+        planAutosaveTimerRef.current = setTimeout(persist, 300);
+        return;
+      }
+      if (snapshot === lastPlanSnapshotRef.current) return;
+
       planAutosaveBusyRef.current = true;
       setPlanSaveState('saving');
       try {
@@ -198,9 +207,11 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
       } finally {
         planAutosaveBusyRef.current = false;
       }
-    }, 850);
+    };
 
+    planAutosaveTimerRef.current = setTimeout(persist, 850);
     return () => {
+      cancelled = true;
       if (planAutosaveTimerRef.current) clearTimeout(planAutosaveTimerRef.current);
     };
   }, [currentPlanSnapshot, canManagePlans, selectedGoal?.id, activeObj?.id, editDeliverables, editKrs, editKpis, orgId]);
@@ -1115,7 +1126,7 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
                 disabled={savingAdditionalDeliverable}
                 className="rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#52635a] cursor-pointer"
               >
-                Cancel
+                Discard draft
               </button>
               <button
                 type="submit"
