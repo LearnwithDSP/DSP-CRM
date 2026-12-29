@@ -770,13 +770,16 @@ export const PaddyCampaignWorkspace: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Destination URL</label>
+              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Destination URL <span className="text-[#b34848]">Required</span></label>
               <input
+                type="url"
+                required
                 value={brief.destinationUrl}
                 onChange={(e) => setBrief({ ...brief, destinationUrl: e.target.value })}
-                placeholder="https://..."
+                placeholder="https://yourwebsite.com/landing-page or https://wa.me/..."
                 className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs outline-none focus:border-[#16834b]"
               />
+              <p className="mt-1 text-[10px] leading-4 text-[#718078]">Ads open this advertiser-owned page or WhatsApp link. It will never be replaced with a DSP SMART URL.</p>
             </div>
             <div>
               <label className="block text-[11px] font-bold text-[#69776e] mb-1">Preferred CTA</label>
