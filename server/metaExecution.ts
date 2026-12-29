@@ -648,7 +648,30 @@ export function buildMetaTargetingJson(
   }
 
   if (!isSpecial && adSet.targetingAutomationMode === 'advantage_plus_audience') {
-    targeting.targeting_automation = { advantage_audience: 1 };
+    // In Advantage+ Audience, age/gender should be sent as suggestions, not hard
+    // restrictions. Meta requires the corresponding individual_setting flags
+    // when age_max / genders are present; otherwise ad-set creation can fail.
+    const requestedAgeMin = Math.max(18, Math.min(65, Number(adSet.targeting?.ageMin || 18)));
+    const requestedAgeMax = Math.max(18, Math.min(65, Number(adSet.targeting?.ageMax || 65)));
+    const hasAgeSuggestion = requestedAgeMin > 18 || requestedAgeMax < 65;
+    const hasGenderSuggestion = Array.isArray(adSet.targeting?.genders) &&
+      !adSet.targeting.genders.includes('all');
+
+    targeting.targeting_automation = {
+      advantage_audience: 1,
+      ...(hasAgeSuggestion || hasGenderSuggestion
+        ? {
+            individual_setting: {
+              ...(hasAgeSuggestion ? { age: 1 } : {}),
+              ...(hasGenderSuggestion ? { gender: 1 } : {}),
+            },
+          }
+        : {}),
+    };
+  } else {
+    // Explicitly turn Advantage+ Audience off for strict/manual targeting and
+    // special-ad-category campaigns rather than letting Meta apply its default.
+    targeting.targeting_automation = { advantage_audience: 0 };
   }
 
   return targeting;
