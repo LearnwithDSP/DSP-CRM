@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   CheckCircle2,
@@ -112,6 +112,14 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
   const [thresholdDraft, setThresholdDraft] = useState<number>(
     Number(selectedGoal?.default_daily_success_threshold ?? 85)
   );
+  const [planSaveState, setPlanSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [planSavedAt, setPlanSavedAt] = useState<string | null>(null);
+  const lastPlanSnapshotRef = useRef<string | null>(null);
+  const planAutosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const planAutosaveBusyRef = useRef(false);
+  const additionalDraftHydratedKeyRef = useRef<string | null>(null);
+  const clearAdditionalDraftRef = useRef(false);
+  const additionalDraftStorageKey = `dsp-smart:additional-deliverable-draft:${orgId}:${selectedGoal?.id || selectedGoalId || 'new'}`;
 
   useEffect(() => {
     setEditObjective(activeObj);
@@ -119,6 +127,15 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
     setEditKpis(goalKpis);
     setEditDeliverables(goalDeliverables);
     setThresholdDraft(Number(selectedGoal?.default_daily_success_threshold ?? 85));
+    lastPlanSnapshotRef.current = JSON.stringify({
+      goalId: selectedGoal?.id || '',
+      threshold: Number(selectedGoal?.default_daily_success_threshold ?? 85),
+      objective: activeObj,
+      keyResults: goalKrs,
+      kpis: goalKpis,
+      deliverables: goalDeliverables,
+    });
+    setPlanSaveState('idle');
   }, [selectedGoal?.id, objectives, keyResults, kpis, deliverables]);
 
   const handleGeneratePlan = async () => {
