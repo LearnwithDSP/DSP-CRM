@@ -345,7 +345,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
                 </p>
                 {isAlreadyActive && (
                   <p className="mt-2 text-[11px] text-[#356347]">
-                    Onboarding links work once for security. Going forward, use the regular sign-in page to open your dashboard.
+                    Onboarding links work once for security. Your original access link now takes you to the dedicated Staff Portal sign-in page.
                   </p>
                 )}
               </div>
