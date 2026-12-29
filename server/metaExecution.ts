@@ -648,10 +648,52 @@ export function buildMetaTargetingJson(
   }
 
   if (!isSpecial && adSet.targetingAutomationMode === 'advantage_plus_audience') {
-    targeting.targeting_automation = { advantage_audience: 1 };
+    // In Advantage+ Audience, age/gender should be sent as suggestions, not hard
+    // restrictions. Meta requires the corresponding individual_setting flags
+    // when age_max / genders are present; otherwise ad-set creation can fail.
+    const requestedAgeMin = Math.max(18, Math.min(65, Number(adSet.targeting?.ageMin || 18)));
+    const requestedAgeMax = Math.max(18, Math.min(65, Number(adSet.targeting?.ageMax || 65)));
+    const hasAgeSuggestion = requestedAgeMin > 18 || requestedAgeMax < 65;
+    const hasGenderSuggestion = Array.isArray(adSet.targeting?.genders) &&
+      !adSet.targeting.genders.includes('all');
+
+    targeting.targeting_automation = {
+      advantage_audience: 1,
+      ...(hasAgeSuggestion || hasGenderSuggestion
+        ? {
+            individual_setting: {
+              ...(hasAgeSuggestion ? { age: 1 } : {}),
+              ...(hasGenderSuggestion ? { gender: 1 } : {}),
+            },
+          }
+        : {}),
+    };
+  } else {
+    // Explicitly turn Advantage+ Audience off for strict/manual targeting and
+    // special-ad-category campaigns rather than letting Meta apply its default.
+    targeting.targeting_automation = { advantage_audience: 0 };
   }
 
   return targeting;
+}
+
+export function normalizeMetaDestinationUrl(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  let destination: URL;
+  try {
+    destination = new URL(raw);
+  } catch {
+    throw new Error('Add a valid HTTPS destination URL in the campaign brief or Brand Profile before publishing to Meta.');
+  }
+  if (
+    destination.protocol !== 'https:' ||
+    !destination.hostname ||
+    destination.username ||
+    destination.password
+  ) {
+    throw new Error('Meta campaigns require a valid HTTPS destination URL without embedded credentials.');
+  }
+  return destination.toString();
 }
 
 export async function publishApprovedCampaignToMetaDb(params: {
@@ -748,6 +790,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
     err.status = 400;
     throw err;
   }
+
+  // Never fall back to a DSP SMART placeholder URL; campaigns must use the advertiser's verified destination.
+  const campaignDestinationUrl = normalizeMetaDestinationUrl(current.briefInput.destinationUrl);
 
   // Resume a safely-paused partial attempt instead of creating duplicate Meta objects.
   const previousMetaIds = current.metaIds || {};
@@ -992,7 +1037,7 @@ export async function publishApprovedCampaignToMetaDb(params: {
       const creativeUrl = new URL(
         `https://graph.facebook.com/${creds.graphVersion}/act_${creds.adAccountId}/adcreatives`
       );
-      const destination = cr.destinationUrl || current.briefInput.destinationUrl || 'https://dspsmart.app';
+      const destination = campaignDestinationUrl;
       const utmUrl = (() => {
         try {
           const u = new URL(destination);

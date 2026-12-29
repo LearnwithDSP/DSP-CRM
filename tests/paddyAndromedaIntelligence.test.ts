@@ -512,7 +512,10 @@ test('Meta execution emits Advantage+ Audience, CBO campaign budget, and Advanta
     const adSetParams = new URLSearchParams(adSetCall.bodyText);
     assert.equal(adSetParams.get('daily_budget'), null);
     const targetingObj = JSON.parse(adSetParams.get('targeting') || '{}');
-    assert.deepEqual(targetingObj.targeting_automation, { advantage_audience: 1 });
+    assert.deepEqual(targetingObj.targeting_automation, {
+      advantage_audience: 1,
+      individual_setting: { age: 1 },
+    });
 
     // Advantage+ Creative Standard Enhancements opted-in on /adcreatives
     const creativeParams = new URLSearchParams(creativeCall.bodyText);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildMetaTargetingJson } from '../server/metaExecution.ts';
+import { buildMetaTargetingJson, normalizeMetaDestinationUrl } from '../server/metaExecution.ts';
 import type { PaddyAdSetPlan } from '../src/types/dspSmart.ts';
 
 const baseAdSet: PaddyAdSetPlan = {
@@ -63,4 +63,61 @@ test('Advantage+ leaves placement selection to Meta instead of forcing manual pl
   assert.equal('publisher_platforms' in targeting, false);
   assert.equal('instagram_positions' in targeting, false);
   assert.equal('threads_positions' in targeting, false);
+});
+
+test('Advantage+ audience sends selected age and gender as suggestions', () => {
+  const adSet: PaddyAdSetPlan = {
+    ...baseAdSet,
+    targetingAutomationMode: 'advantage_plus_audience',
+    targeting: {
+      ...baseAdSet.targeting,
+      ageMin: 22,
+      ageMax: 55,
+      genders: ['female'],
+    },
+  };
+  const targeting = buildMetaTargetingJson(adSet, ['NONE']);
+  assert.deepEqual(targeting.targeting_automation, {
+    advantage_audience: 1,
+    individual_setting: { age: 1, gender: 1 },
+  });
+  // Keep the desired range and gender values; the individual_setting flags
+  // tell Meta these are audience suggestions rather than hard restrictions.
+  assert.equal(targeting.age_min, 22);
+  assert.equal(targeting.age_max, 55);
+  assert.deepEqual(targeting.genders, [2]);
+});
+
+test('Original manual audience explicitly disables Advantage+ expansion', () => {
+  const adSet: PaddyAdSetPlan = {
+    ...baseAdSet,
+    targetingAutomationMode: 'original_manual_audience',
+    targeting: {
+      ...baseAdSet.targeting,
+      ageMin: 22,
+      ageMax: 55,
+      genders: ['male'],
+    },
+  };
+  const targeting = buildMetaTargetingJson(adSet, ['NONE']);
+  assert.deepEqual(targeting.targeting_automation, { advantage_audience: 0 });
+  assert.equal(targeting.age_min, 22);
+  assert.equal(targeting.age_max, 55);
+  assert.deepEqual(targeting.genders, [1]);
+});
+
+test('Special-ad-category targeting does not enable Advantage+ suggestions', () => {
+  const targeting = buildMetaTargetingJson(baseAdSet, ['CREDIT']);
+  assert.deepEqual(targeting.targeting_automation, { advantage_audience: 0 });
+  assert.equal(targeting.age_min, 18);
+  assert.equal(targeting.age_max, 65);
+  assert.equal('genders' in targeting, false);
+});
+
+test('Meta destination URLs must be valid HTTPS advertiser-owned destinations', () => {
+  assert.equal(normalizeMetaDestinationUrl('https://example.com/book'), 'https://example.com/book');
+  assert.throws(() => normalizeMetaDestinationUrl(''), /valid HTTPS destination URL/);
+  assert.throws(() => normalizeMetaDestinationUrl('http://example.com/book'), /valid HTTPS destination URL/);
+  assert.throws(() => normalizeMetaDestinationUrl('javascript:alert(1)'), /valid HTTPS destination URL/);
+  assert.throws(() => normalizeMetaDestinationUrl('https://user:password@example.com/book'), /without embedded credentials/);
 });

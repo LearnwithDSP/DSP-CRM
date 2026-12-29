@@ -248,8 +248,8 @@ export function detectMissingBriefQuestions(
       id: 'q_url',
       fieldKey: 'destinationUrl',
       question: 'What destination URL, booking page, or WhatsApp link should ads send users to?',
-      whyNeeded: 'Meta Link/Conversion ads require a verified destination URL.',
-      required: false,
+      whyNeeded: 'Every Meta ad creative in this publishing flow needs the advertiser’s own verified HTTPS destination. DSP SMART will not substitute a platform URL.',
+      required: true,
     });
   }
   if (!brief.budgetAmount || Number(brief.budgetAmount) <= 0) {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import './paddy-campaign-workspace.css';
 import {
   Sparkles,
   Plus,
@@ -41,16 +42,28 @@ import type {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SECTION_TABS: Array<{ key: CampaignSectionKey; label: string }> = [
-  { key: 'overview', label: '1. Overview' },
-  { key: 'strategy', label: '2. Strategy' },
-  { key: 'conversion', label: '3. Conversion' },
-  { key: 'audiences', label: '4. Audiences' },
-  { key: 'budget', label: '5. Budget' },
-  { key: 'placements', label: '6. Placements' },
-  { key: 'creative_concepts', label: '7. Concepts & Specs' },
-  { key: 'ad_copy', label: '8. Ad Copy' },
-  { key: 'creatives', label: '9. Creative Studio' },
-  { key: 'tracking', label: '10. Launch Gate' },
+  { key: 'overview', label: 'Overview' },
+  { key: 'strategy', label: 'Strategy' },
+  { key: 'conversion', label: 'Conversion & tracking' },
+  { key: 'audiences', label: 'Audiences' },
+  { key: 'budget', label: 'Budget' },
+  { key: 'placements', label: 'Placements' },
+  { key: 'creative_concepts', label: 'Creative concepts' },
+  { key: 'ad_copy', label: 'Ad copy' },
+  { key: 'creatives', label: 'Creative studio' },
+  { key: 'tracking', label: 'Launch review' },
+];
+
+const SECTION_GROUPS: Array<{
+  key: string;
+  label: string;
+  description: string;
+  sections: CampaignSectionKey[];
+}> = [
+  { key: 'campaign', label: 'Campaign', description: 'Goal, strategy and conversion', sections: ['overview', 'strategy', 'conversion'] },
+  { key: 'audience', label: 'Audience & budget', description: 'Targeting, spend and placements', sections: ['audiences', 'budget', 'placements'] },
+  { key: 'creative', label: 'Creative', description: 'Concepts, copy and assets', sections: ['creative_concepts', 'ad_copy', 'creatives'] },
+  { key: 'launch', label: 'Review & launch', description: 'Readiness, approval and Meta delivery', sections: ['tracking'] },
 ];
 
 const CTA_TYPES = [
@@ -143,6 +156,7 @@ export const PaddyCampaignWorkspace: React.FC = () => {
 
   const selectedBlueprint = blueprints.find((b) => b.id === selectedId) || blueprints[0] || null;
   const readiness: AndromedaReadinessReport | undefined = selectedBlueprint?.aiBlueprint?.andromedaReadiness;
+  const activeSectionGroup = SECTION_GROUPS.find((group) => group.sections.includes(activeSection)) || SECTION_GROUPS[0];
 
   const loadWorkspaceData = useCallback(async () => {
     if (!isValidWorkspace) return;
@@ -582,7 +596,7 @@ export const PaddyCampaignWorkspace: React.FC = () => {
     : [];
 
   return (
-    <div className="space-y-4">
+    <div className="dsp-paddy-workspace space-y-4">
       {/* Paddy Hero Control Bar */}
       <div
         className="rounded-[14px] p-5 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4"
@@ -756,13 +770,16 @@ export const PaddyCampaignWorkspace: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Destination URL</label>
+              <label className="block text-[11px] font-bold text-[#69776e] mb-1">Destination URL <span className="text-[#b34848]">Required</span></label>
               <input
+                type="url"
+                required
                 value={brief.destinationUrl}
                 onChange={(e) => setBrief({ ...brief, destinationUrl: e.target.value })}
-                placeholder="https://..."
+                placeholder="https://yourwebsite.com/landing-page or https://wa.me/..."
                 className="w-full border border-[#e6ece8] rounded-lg px-3 py-2 text-xs outline-none focus:border-[#16834b]"
               />
+              <p className="mt-1 text-[10px] leading-4 text-[#718078]">Ads open this advertiser-owned page or WhatsApp link. It will never be replaced with a DSP SMART URL.</p>
             </div>
             <div>
               <label className="block text-[11px] font-bold text-[#69776e] mb-1">Preferred CTA</label>
@@ -949,6 +966,24 @@ export const PaddyCampaignWorkspace: React.FC = () => {
                     Lock hash: {selectedBlueprint.approvalHash.slice(0, 10)}
                   </span>
                 )}
+              </div>
+              <div className="dsp-paddy-summary-grid" aria-label="Campaign launch status">
+                <div className="dsp-paddy-summary-item">
+                  <span>Meta ad account</span>
+                  <strong>{metaCaps === null ? 'Checking connection…' : metaCaps.connected ? (metaCaps.adAccountLabel || metaCaps.adAccountId || 'Connected') : 'Connect an ad account'}</strong>
+                </div>
+                <div className="dsp-paddy-summary-item">
+                  <span>Approved creatives</span>
+                  <strong>{selectedApprovedCreatives.length} of {selectedBlueprint.creatives.length}</strong>
+                </div>
+                <div className="dsp-paddy-summary-item">
+                  <span>Andromeda readiness</span>
+                  <strong>{readiness ? `${readiness.internalReadinessPercent}% assessed` : 'Not assessed yet'}</strong>
+                </div>
+                <div className="dsp-paddy-summary-item">
+                  <span>Launch permissions</span>
+                  <strong>{canWrite && canApprove ? 'You can approve & launch' : canWrite ? 'Approver sign-off required' : 'Ad launch access restricted'}</strong>
+                </div>
               </div>
             </div>
 
@@ -1150,28 +1185,46 @@ export const PaddyCampaignWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {/* 10-Section Navigation Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {SECTION_TABS.map((tab) => {
+          {/* Guided four-stage navigation keeps the detailed sections easy to scan. */}
+          <nav className="dsp-paddy-stepper" aria-label="Campaign setup stages">
+            {SECTION_GROUPS.map((group, index) => {
+              const isActive = activeSectionGroup.key === group.key;
+              const reviewedCount = group.sections.filter((key) => {
+                const reviewStatus = selectedBlueprint.sectionReviews?.[key]?.status;
+                return reviewStatus === 'approved' || reviewStatus === 'human_edited';
+              }).length;
+              return (
+                <button
+                  key={group.key}
+                  type="button"
+                  aria-current={isActive ? 'step' : undefined}
+                  onClick={() => setActiveSection(group.sections[0])}
+                  className={`dsp-paddy-step ${isActive ? 'is-active' : ''}`}
+                >
+                  <span className="dsp-paddy-step-number">{index + 1}</span>
+                  <span className="dsp-paddy-step-copy">
+                    <strong>{group.label}</strong>
+                    <small>{group.description}</small>
+                    <em>{reviewedCount}/{group.sections.length} reviewed</em>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+          <div className="dsp-paddy-subnav" aria-label={`${activeSectionGroup.label} sections`}>
+            {SECTION_TABS.filter((tab) => activeSectionGroup.sections.includes(tab.key)).map((tab) => {
               const rev = selectedBlueprint.sectionReviews?.[tab.key];
               return (
                 <button
                   key={tab.key}
                   type="button"
+                  aria-current={activeSection === tab.key ? 'page' : undefined}
                   onClick={() => setActiveSection(tab.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
-                    activeSection === tab.key
-                      ? 'bg-[#16834b] text-white'
-                      : 'bg-white border border-[#e6ece8] text-[#33453a] hover:bg-[#f5f8f6]'
-                  }`}
+                  className={`dsp-paddy-subnav-item ${activeSection === tab.key ? 'is-active' : ''}`}
                 >
                   <span>{tab.label}</span>
-                  {rev?.status === 'human_edited' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Human edited" />
-                  )}
-                  {rev?.status === 'approved' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Section approved" />
-                  )}
+                  {rev?.status === 'human_edited' && <span className="dsp-paddy-review-dot is-edited" title="Human edited" />}
+                  {rev?.status === 'approved' && <span className="dsp-paddy-review-dot is-approved" title="Section approved" />}
                 </button>
               );
             })}
@@ -1603,6 +1656,11 @@ export const PaddyCampaignWorkspace: React.FC = () => {
                         ?.map((i) => (i.verifiedWithMeta ? `${i.name} ✓` : i.name))
                         .join(', ') || 'Broad'}
                     </div>
+                  </div>
+                  <div className="text-[11px] text-[#65746a] bg-[#f7faf8] border border-[#e7eee9] rounded-lg px-3 py-2">
+                    {adSet.targetingAutomationMode === 'advantage_plus_audience'
+                      ? 'Advantage+ Audience: age and gender are suggestions. Meta may reach beyond these preferences to improve delivery.'
+                      : 'Manual audience: the selected age, gender and eligible interest settings are applied as targeting controls.'}
                   </div>
                   {adSet.targeting?.exclusions?.length > 0 && (
                     <div className="text-[11px] text-[#718078]">
