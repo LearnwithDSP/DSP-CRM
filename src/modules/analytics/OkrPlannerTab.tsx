@@ -73,6 +73,22 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
   const [approvingPlan, setApprovingPlan] = useState(false);
   const [syncingKpis, setSyncingKpis] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showAdditionalDeliverableForm, setShowAdditionalDeliverableForm] = useState(false);
+  const [savingAdditionalDeliverable, setSavingAdditionalDeliverable] = useState(false);
+  const [additionalDeliverable, setAdditionalDeliverable] = useState({
+    title: '',
+    assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
+    dueDate: new Date().toISOString().slice(0, 10),
+    dueTime: '17:00',
+    priority: 'medium' as DailyDeliverable['priority'],
+    weightPoints: 10,
+    keyResultId: '',
+    instructions: '',
+    expectedOutput: '',
+    successCriteriaText: '',
+    expectedKrContribution: '',
+    requiresEvidence: false,
+  });
 
   useEffect(() => {
     if (initialGoalId && goals.some((g) => g.id === initialGoalId)) {
@@ -227,42 +243,69 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
     }
   };
 
-  const addBlankDeliverable = () => {
-    if (!selectedGoal) return;
-    setEditDeliverables((prev) => [
-      ...prev,
-      {
-        id: '',
-        organizationId: orgId,
-        goalId: selectedGoal.id,
-        objectiveId: editObjective?.id || null,
-        keyResultId: editKrs[0]?.id || null,
-        kpiId: editKpis[0]?.id || null,
-        assignedStaffId: staff[0]?.id || null,
-        title: 'New daily execution deliverable',
-        instructions: '',
-        expectedOutput: 'Documented completion evidence',
-        successCriteria: ['Completed to specification before end-of-day cutoff'],
+  const handleCreateAdditionalDeliverable = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedGoal || !canManagePlans) return;
+    if (!additionalDeliverable.title.trim() || !additionalDeliverable.assignedStaffId || !additionalDeliverable.dueDate) {
+      setErrorMsg('Enter a title, choose a staff member and select a due date.');
+      return;
+    }
+
+    setSavingAdditionalDeliverable(true);
+    setErrorMsg(null);
+    try {
+      const result = await apiRequest<{
+        deliverable: DailyDeliverable;
+        visibleToStaff: boolean;
+        releaseCondition: string | null;
+      }>('/api/bi/goals/' + selectedGoal.id + '/deliverables', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          title: additionalDeliverable.title.trim(),
+          assignedStaffId: additionalDeliverable.assignedStaffId,
+          objectiveId: activeObj?.id || undefined,
+          keyResultId: additionalDeliverable.keyResultId || undefined,
+          dueDate: additionalDeliverable.dueDate,
+          dueTime: additionalDeliverable.dueTime || undefined,
+          priority: additionalDeliverable.priority,
+          weightPoints: additionalDeliverable.weightPoints,
+          instructions: additionalDeliverable.instructions.trim(),
+          expectedOutput: additionalDeliverable.expectedOutput.trim(),
+          successCriteria: additionalDeliverable.successCriteriaText
+            .split('\n')
+            .map((criterion) => criterion.trim())
+            .filter(Boolean),
+          expectedKrContribution: additionalDeliverable.expectedKrContribution.trim(),
+          requiresEvidence: additionalDeliverable.requiresEvidence,
+        }),
+      });
+
+      await onRefresh();
+      setAdditionalDeliverable({
+        title: '',
+        assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
         dueDate: new Date().toISOString().slice(0, 10),
         dueTime: '17:00',
         priority: 'medium',
-        weightPoints: 20,
+        weightPoints: 10,
+        keyResultId: '',
+        instructions: '',
+        expectedOutput: '',
+        successCriteriaText: '',
+        expectedKrContribution: '',
         requiresEvidence: false,
-        expectedKrContribution: editKrs[0]?.title || '',
-        planStatus: selectedGoal.plan_status === 'approved' ? 'approved' : 'draft',
-        executionStatus: 'pending',
-        reviewStatus: 'unreported',
-        completionRatio: 0,
-        staffNotes: '',
-        blockerReason: '',
-        clarificationRequest: '',
-        evidenceItems: [],
-        submittedAt: null,
-        reviewedAt: null,
-        reviewFeedback: '',
-        aiGenerated: false,
-      },
-    ]);
+      });
+      setShowAdditionalDeliverableForm(false);
+      const assignedName = staff.find((member) => member.id === additionalDeliverable.assignedStaffId)?.fullName || 'staff';
+      onNotify(result.visibleToStaff
+        ? 'Additional daily deliverable assigned to ' + assignedName + '.'
+        : 'Additional deliverable saved as a draft. Approve the goal plan to release it to staff.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not create the additional daily deliverable.');
+    } finally {
+      setSavingAdditionalDeliverable(false);
+    }
   };
 
   if (goals.length === 0) {
@@ -693,9 +736,9 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
               Staff receive these concrete daily tasks in their Execution Portal once the plan is approved.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            {canManagePlans && activeObj && (
-              <>
+          {canManagePlans && (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeObj && (
                 <button
                   type="button"
                   onClick={() => handleRegenerateSection('deliverables')}
@@ -705,18 +748,198 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
                   <RefreshCw className="inline w-3 h-3 mr-1" />
                   {regeneratingSection === 'deliverables' ? 'Regenerating…' : 'Regenerate deliverables'}
                 </button>
-                <button
-                  type="button"
-                  onClick={addBlankDeliverable}
-                  className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-xs font-semibold text-[#15221b] cursor-pointer"
-                >
-                  <Plus className="inline w-3.5 h-3.5 mr-1" />
-                  Add deliverable
-                </button>
-              </>
-            )}
-          </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowAdditionalDeliverableForm((open) => !open)}
+                className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-3 py-2 text-xs font-bold cursor-pointer"
+              >
+                <Plus className="inline w-3.5 h-3.5 mr-1" />
+                {showAdditionalDeliverableForm ? 'Close form' : 'Add additional daily deliverable'}
+              </button>
+            </div>
+          )}
         </div>
+
+        {showAdditionalDeliverableForm && canManagePlans && (
+          <form
+            onSubmit={handleCreateAdditionalDeliverable}
+            className="mb-4 rounded-xl border border-[#b9d9c4] bg-[#f5faf6] p-4 space-y-3"
+          >
+            <div>
+              <h4 className="text-sm font-bold text-[#15221b]">Create an additional daily deliverable</h4>
+              <p className="text-[11px] text-[#647168] mt-1">
+                This is saved separately from the AI plan editor. Assign it to a staff member and choose its due date.
+                {planApproved
+                  ? ' It will appear in the staff member’s Execution Portal as soon as it is saved.'
+                  : ' It will remain a draft until this goal plan is approved.'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <label className="text-[11px] font-semibold text-[#52635a] md:col-span-6">
+                Deliverable title *
+                <input
+                  required
+                  minLength={2}
+                  maxLength={220}
+                  value={additionalDeliverable.title}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, title: event.target.value }))}
+                  placeholder="e.g. Prepare and publish the extra campaign report"
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                />
+              </label>
+              <label className="text-[11px] font-semibold text-[#52635a] md:col-span-3">
+                Assign to staff *
+                <select
+                  required
+                  value={additionalDeliverable.assignedStaffId}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, assignedStaffId: event.target.value }))}
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                >
+                  <option value="">Choose staff member</option>
+                  {staff.filter((member) => member.employmentStatus === 'active').map((member) => (
+                    <option key={member.id} value={member.id}>{member.fullName} · {member.jobTitle}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[11px] font-semibold text-[#52635a] md:col-span-3">
+                Due date *
+                <input
+                  required
+                  type="date"
+                  value={additionalDeliverable.dueDate}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, dueDate: event.target.value }))}
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                />
+              </label>
+
+              <label className="text-[11px] font-semibold text-[#52635a] md:col-span-3">
+                Due time
+                <input
+                  type="time"
+                  value={additionalDeliverable.dueTime}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, dueTime: event.target.value }))}
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                />
+              </label>
+              <label className="text-[11px] font-semibold text-[#52635a] md:col-span-3">
+                Priority
+                <select
+                  value={additionalDeliverable.priority}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, priority: event.target.value as DailyDeliverable['priority'] }))}
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="critical">Critical</option>
+                </select>
+              </label>
+              <label className="text-[11px] font-semibold text-[#52635a] md:col-span-3">
+                Weight points (1–100)
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={100}
+                  step="0.5"
+                  value={additionalDeliverable.weightPoints}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, weightPoints: Number(event.target.value) }))}
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                />
+              </label>
+              <label className="text-[11px] font-semibold text-[#52635a] md:col-span-3">
+                Related Key Result (optional)
+                <select
+                  value={additionalDeliverable.keyResultId}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, keyResultId: event.target.value }))}
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                >
+                  <option value="">No linked Key Result</option>
+                  {editKrs.map((keyResult) => (
+                    <option key={keyResult.id} value={keyResult.id}>{keyResult.title}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <label className="text-[11px] font-semibold text-[#52635a]">
+                Instructions
+                <textarea
+                  rows={2}
+                  maxLength={3000}
+                  value={additionalDeliverable.instructions}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, instructions: event.target.value }))}
+                  placeholder="Explain exactly what the staff member should do."
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                />
+              </label>
+              <label className="text-[11px] font-semibold text-[#52635a]">
+                Expected output
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={additionalDeliverable.expectedOutput}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, expectedOutput: event.target.value }))}
+                  placeholder="Describe what must be delivered."
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                />
+              </label>
+              <label className="text-[11px] font-semibold text-[#52635a]">
+                Success criteria (one per line)
+                <textarea
+                  rows={3}
+                  value={additionalDeliverable.successCriteriaText}
+                  onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, successCriteriaText: event.target.value }))}
+                  placeholder="Submitted before the deadline&#10;Includes all required evidence&#10;Meets the agreed quality standard"
+                  className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                />
+              </label>
+              <div className="space-y-2">
+                <label className="text-[11px] font-semibold text-[#52635a] block">
+                  Expected contribution to the Key Result
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={additionalDeliverable.expectedKrContribution}
+                    onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, expectedKrContribution: event.target.value }))}
+                    placeholder="Explain how this output contributes to the goal."
+                    className="block w-full mt-1 border border-[#dfe7e1] rounded-lg p-2.5 text-xs bg-white"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#52635a]">
+                  <input
+                    type="checkbox"
+                    checked={additionalDeliverable.requiresEvidence}
+                    onChange={(event) => setAdditionalDeliverable((draft) => ({ ...draft, requiresEvidence: event.target.checked }))}
+                    className="h-4 w-4 accent-[#16834b]"
+                  />
+                  Require evidence before completion
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowAdditionalDeliverableForm(false)}
+                disabled={savingAdditionalDeliverable}
+                className="rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#52635a] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingAdditionalDeliverable || !additionalDeliverable.title.trim() || !additionalDeliverable.assignedStaffId || !staff.some((member) => member.employmentStatus === 'active')}
+                className="rounded-lg bg-[#16834b] hover:bg-[#116d3e] text-white px-4 py-2 text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {savingAdditionalDeliverable ? 'Saving deliverable…' : 'Save and assign deliverable'}
+              </button>
+            </div>
+          </form>
+        )}
 
         {editDeliverables.length === 0 ? (
           <p className="text-xs text-[#718078] py-4">

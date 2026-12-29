@@ -76,6 +76,12 @@ function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 function addDaysIso(baseDate: string, days: number): string {
   const dt = new Date(`${baseDate}T00:00:00Z`);
   if (Number.isNaN(dt.getTime())) return todayIsoDate();
@@ -1322,6 +1328,205 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
       });
 
       res.json({ section, ...saved });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/bi/goals/:goalId/deliverables', requireAuth, async (req: any, res, next) => {
+    try {
+      const db = getDb(req);
+      if (!db) return res.status(503).json({ error: 'Database unavailable.' });
+      const orgId = getOrgId(req);
+      const { goalId } = req.params;
+      if (!orgId || !isUuid(orgId) || !isUuid(goalId)) {
+        return res.status(400).json({ error: 'Invalid workspace or business goal ID.' });
+      }
+      if (!(await assertOrgAccess(req, res, orgId, ['org.manage']))) return;
+
+      const { data: goal, error: goalError } = await db
+        .from('business_goals')
+        .select('*')
+        .eq('id', goalId)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (goalError) return res.status(400).json({ error: goalError.message });
+      if (!goal) return res.status(404).json({ error: 'Business goal not found in this workspace.' });
+      if (goal.plan_status === 'archived') {
+        return res.status(409).json({ error: 'This goal is archived. Reopen it before assigning new deliverables.' });
+      }
+
+      const body = req.body || {};
+      const title = String(body.title || '').trim();
+      if (title.length < 2 || title.length > 220) {
+        return res.status(400).json({ error: 'Deliverable title must be between 2 and 220 characters.' });
+      }
+
+      const dueDate = String(body.dueDate || todayIsoDate()).trim();
+      if (!isValidIsoDate(dueDate)) {
+        return res.status(400).json({ error: 'Choose a valid due date.' });
+      }
+      const dueTime = String(body.dueTime || '').trim();
+      if (dueTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(dueTime)) {
+        return res.status(400).json({ error: 'Due time must use the 24-hour HH:MM format.' });
+      }
+
+      const priority = String(body.priority || 'medium');
+      if (!['low', 'medium', 'high', 'critical'].includes(priority)) {
+        return res.status(400).json({ error: 'Choose a valid deliverable priority.' });
+      }
+      const weightPoints = Number(body.weightPoints ?? 10);
+      if (!Number.isFinite(weightPoints) || weightPoints <= 0 || weightPoints > 100) {
+        return res.status(400).json({ error: 'Weight points must be greater than 0 and no more than 100.' });
+      }
+
+      const assignedStaffId = String(body.assignedStaffId || '').trim();
+      if (!isUuid(assignedStaffId)) {
+        return res.status(400).json({ error: 'Assign this daily deliverable to a staff member.' });
+      }
+      const { data: assignedStaff, error: staffError } = await db
+        .from('staff_profiles')
+        .select('id, auth_user_id, first_name, last_name, employment_status')
+        .eq('id', assignedStaffId)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (staffError) return res.status(400).json({ error: staffError.message });
+      if (!assignedStaff) {
+        return res.status(404).json({ error: 'Assigned staff member was not found in this workspace.' });
+      }
+      if (['deactivated', 'suspended'].includes(String(assignedStaff.employment_status || ''))) {
+        return res.status(409).json({ error: 'You cannot assign a new deliverable to suspended or deactivated staff.' });
+      }
+
+      const objectiveId = body.objectiveId ? String(body.objectiveId).trim() : '';
+      if (objectiveId) {
+        if (!isUuid(objectiveId)) return res.status(400).json({ error: 'Invalid objective selection.' });
+        const { data: objective, error: objectiveError } = await db
+          .from('okr_objectives')
+          .select('id')
+          .eq('id', objectiveId)
+          .eq('organization_id', orgId)
+          .eq('goal_id', goalId)
+          .maybeSingle();
+        if (objectiveError) return res.status(400).json({ error: objectiveError.message });
+        if (!objective) return res.status(404).json({ error: 'Selected objective does not belong to this goal.' });
+      }
+
+      const keyResultId = body.keyResultId ? String(body.keyResultId).trim() : '';
+      if (keyResultId) {
+        if (!isUuid(keyResultId)) return res.status(400).json({ error: 'Invalid Key Result selection.' });
+        const { data: keyResult, error: keyResultError } = await db
+          .from('okr_key_results')
+          .select('id')
+          .eq('id', keyResultId)
+          .eq('organization_id', orgId)
+          .eq('goal_id', goalId)
+          .maybeSingle();
+        if (keyResultError) return res.status(400).json({ error: keyResultError.message });
+        if (!keyResult) return res.status(404).json({ error: 'Selected Key Result does not belong to this goal.' });
+      }
+
+      const kpiId = body.kpiId ? String(body.kpiId).trim() : '';
+      if (kpiId) {
+        if (!isUuid(kpiId)) return res.status(400).json({ error: 'Invalid KPI selection.' });
+        const { data: kpi, error: kpiError } = await db
+          .from('okr_kpis')
+          .select('id, key_result_id')
+          .eq('id', kpiId)
+          .eq('organization_id', orgId)
+          .eq('goal_id', goalId)
+          .maybeSingle();
+        if (kpiError) return res.status(400).json({ error: kpiError.message });
+        if (!kpi) return res.status(404).json({ error: 'Selected KPI does not belong to this goal.' });
+        if (keyResultId && kpi.key_result_id && kpi.key_result_id !== keyResultId) {
+          return res.status(400).json({ error: 'The selected KPI is linked to a different Key Result.' });
+        }
+      }
+
+      const successCriteria = Array.isArray(body.successCriteria)
+        ? Array.from(new Set(body.successCriteria
+            .map((value: any) => String(value || '').trim().slice(0, 300))
+            .filter(Boolean)))
+            .slice(0, 12)
+        : [];
+      const planStatus = goal.plan_status === 'approved' ? 'approved' : 'draft';
+      const { data: created, error: insertError } = await db
+        .from('daily_deliverables')
+        .insert({
+          organization_id: orgId,
+          goal_id: goalId,
+          objective_id: objectiveId || null,
+          key_result_id: keyResultId || null,
+          kpi_id: kpiId || null,
+          assigned_staff_id: assignedStaffId,
+          title,
+          instructions: String(body.instructions || '').trim().slice(0, 3000),
+          expected_output: String(body.expectedOutput || '').trim().slice(0, 1000),
+          success_criteria: successCriteria,
+          due_date: dueDate,
+          due_time: dueTime || null,
+          priority,
+          weight_points: weightPoints,
+          requires_evidence: Boolean(body.requiresEvidence),
+          expected_kr_contribution: String(body.expectedKrContribution || '').trim().slice(0, 500),
+          plan_status: planStatus,
+          execution_status: 'pending',
+          review_status: 'unreported',
+          completion_ratio: 0,
+          staff_notes: '',
+          blocker_reason: '',
+          clarification_request: '',
+          evidence_items: [],
+          ai_generated: false,
+        })
+        .select('*')
+        .single();
+
+      if (insertError || !created) {
+        if (insertError && isMissingTableError(insertError)) {
+          return res.status(503).json({ error: 'Daily deliverables storage is unavailable. Apply the OKR performance migration.', migrationRequired: true });
+        }
+        return res.status(400).json({ error: insertError?.message || 'Could not save the additional daily deliverable.' });
+      }
+
+      await recordAuditLogDb(db, {
+        organizationId: orgId,
+        actorUserId: req.user.id,
+        actorName: req.user.fullName,
+        action: 'BI_DAILY_DELIVERABLE_CREATED',
+        entityType: 'daily_deliverables',
+        entityId: created.id,
+        details: `Created manual daily deliverable "${title}" for staff ${assignedStaffId}, due ${dueDate}.`,
+      });
+      await recordStaffActivityLog(db, {
+        organizationId: orgId,
+        staffId: assignedStaffId,
+        actorUserId: req.user.id,
+        action: 'DAILY_DELIVERABLE_ASSIGNED',
+        entityType: 'daily_deliverables',
+        entityId: created.id,
+        summary: `Assigned "${title}" for ${dueDate}.`,
+        metadata: { dueDate, dueTime: dueTime || null, priority, weightPoints, planStatus },
+      });
+
+      if (planStatus === 'approved') {
+        await insertNotification(db, {
+          organizationId: orgId,
+          recipientUserId: assignedStaff.auth_user_id || null,
+          staffId: assignedStaffId,
+          notificationType: 'daily_deliverable_assigned',
+          title: 'New daily deliverable assigned',
+          body: `You have a new deliverable: ${title}. Due ${dueDate}${dueTime ? ` at ${dueTime}` : ''}.`,
+          entityType: 'daily_deliverables',
+          entityId: created.id,
+        });
+      }
+
+      res.status(201).json({
+        deliverable: mapDeliverableRow(created),
+        visibleToStaff: planStatus === 'approved',
+        releaseCondition: planStatus === 'approved' ? null : 'Approve this goal plan to release the deliverable to the assigned staff member.',
+      });
     } catch (err) {
       next(err);
     }

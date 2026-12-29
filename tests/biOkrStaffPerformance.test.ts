@@ -1310,6 +1310,153 @@ test('End-to-end BI OKR workflow: plan draft/approve gate, staff auth provisioni
   }
 });
 
+test('Workspace administrators can add additional daily deliverables independently of AI plan editing', async () => {
+  const { app, tables } = createHarness(true);
+  const srv = await startTestServer(app);
+  try {
+    const goalId = tables.business_goals[0].id;
+    const assignedStaffId = '52222222-2222-4222-8222-222222222222';
+
+    const generated = await reqJson(srv.baseUrl, `/api/bi/goals/${goalId}/generate-plan`, {
+      method: 'POST',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: { organizationId: ORG_A },
+    });
+    assert.equal(generated.status, 201);
+
+    const addWhileDraft = await reqJson(srv.baseUrl, `/api/bi/goals/${goalId}/deliverables`, {
+      method: 'POST',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: {
+        organizationId: ORG_A,
+        title: 'Prepare an extra lead quality summary',
+        assignedStaffId,
+        objectiveId: generated.json.objective.id,
+        keyResultId: generated.json.keyResults[0].id,
+        dueDate: '2026-12-16',
+        dueTime: '15:30',
+        priority: 'high',
+        weightPoints: 15,
+        instructions: 'Review the latest leads and document quality issues.',
+        expectedOutput: 'A short lead quality summary with next actions.',
+        successCriteria: ['All new leads reviewed', 'Risks and follow-ups documented'],
+        expectedKrContribution: 'Improves lead qualification quality.',
+        requiresEvidence: true,
+      },
+    });
+    assert.equal(addWhileDraft.status, 201);
+    assert.equal(addWhileDraft.json.deliverable.planStatus, 'draft');
+    assert.equal(addWhileDraft.json.deliverable.aiGenerated, false);
+    assert.equal(addWhileDraft.json.deliverable.assignedStaffId, assignedStaffId);
+    assert.equal(addWhileDraft.json.deliverable.dueTime, '15:30');
+    assert.equal(addWhileDraft.json.visibleToStaff, false);
+    assert.ok(addWhileDraft.json.releaseCondition);
+
+    const unauthorizedCreate = await reqJson(srv.baseUrl, `/api/bi/goals/${goalId}/deliverables`, {
+      method: 'POST',
+      userId: USER_STAFF_A,
+      orgId: ORG_A,
+      body: {
+        organizationId: ORG_A,
+        title: 'Unauthorized additional deliverable',
+        assignedStaffId,
+        dueDate: '2026-12-16',
+      },
+    });
+    assert.equal(unauthorizedCreate.status, 403);
+
+    const crossWorkspaceStaff = await reqJson(srv.baseUrl, `/api/bi/goals/${goalId}/deliverables`, {
+      method: 'POST',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: {
+        organizationId: ORG_A,
+        title: 'Wrong workspace staff assignment',
+        assignedStaffId: '59999999-9999-4999-8999-999999999999',
+        dueDate: '2026-12-16',
+      },
+    });
+    assert.equal(crossWorkspaceStaff.status, 404);
+
+    const invalidDueDate = await reqJson(srv.baseUrl, `/api/bi/goals/${goalId}/deliverables`, {
+      method: 'POST',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: {
+        organizationId: ORG_A,
+        title: 'Invalid due date deliverable',
+        assignedStaffId,
+        dueDate: '2026-02-30',
+      },
+    });
+    assert.equal(invalidDueDate.status, 400);
+
+    const beforeApproval = await reqJson(
+      srv.baseUrl,
+      '/api/bi/staff-portal/me?date=2026-12-16',
+      { userId: USER_STAFF_A, orgId: ORG_A }
+    );
+    assert.equal(beforeApproval.status, 200);
+    assert.equal(beforeApproval.json.deliverables.length, 0);
+
+    const approve = await reqJson(srv.baseUrl, `/api/bi/goals/${goalId}/approve-plan`, {
+      method: 'POST',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: { organizationId: ORG_A },
+    });
+    assert.equal(approve.status, 200);
+
+    const afterApproval = await reqJson(
+      srv.baseUrl,
+      '/api/bi/staff-portal/me?date=2026-12-16',
+      { userId: USER_STAFF_A, orgId: ORG_A }
+    );
+    assert.equal(afterApproval.status, 200);
+    assert.equal(afterApproval.json.deliverables.length, 3);
+    assert.ok(afterApproval.json.deliverables.some((deliverable: any) =>
+      deliverable.title === 'Prepare an extra lead quality summary'
+    ));
+
+    const addAfterApproval = await reqJson(srv.baseUrl, `/api/bi/goals/${goalId}/deliverables`, {
+      method: 'POST',
+      userId: USER_ADMIN_A,
+      orgId: ORG_A,
+      body: {
+        organizationId: ORG_A,
+        title: 'Add a same-day follow-up deliverable',
+        assignedStaffId,
+        dueDate: '2026-12-16',
+        dueTime: '16:00',
+        priority: 'medium',
+        weightPoints: 5,
+      },
+    });
+    assert.equal(addAfterApproval.status, 201);
+    assert.equal(addAfterApproval.json.deliverable.planStatus, 'approved');
+    assert.equal(addAfterApproval.json.visibleToStaff, true);
+    assert.ok(tables.in_app_notifications.some((notification: any) =>
+      notification.recipient_user_id === USER_STAFF_A &&
+      notification.entity_id === addAfterApproval.json.deliverable.id
+    ));
+
+    const immediatelyVisible = await reqJson(
+      srv.baseUrl,
+      '/api/bi/staff-portal/me?date=2026-12-16',
+      { userId: USER_STAFF_A, orgId: ORG_A }
+    );
+    assert.equal(immediatelyVisible.status, 200);
+    assert.equal(immediatelyVisible.json.deliverables.length, 4);
+    assert.ok(immediatelyVisible.json.deliverables.some((deliverable: any) =>
+      deliverable.id === addAfterApproval.json.deliverable.id
+    ));
+  } finally {
+    await srv.close();
+  }
+});
+
 test('AI evidence engine surfaces database query errors honestly instead of silently treating them as zero', async () => {
   const failingDb: any = {
     from(table: string) {
