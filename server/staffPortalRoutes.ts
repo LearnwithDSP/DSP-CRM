@@ -158,8 +158,11 @@ export function mapAssignmentRow(row: any, projectMap?: Map<string, string>): St
     projectId: row.project_id || null,
     projectName: row.project_id && projectMap ? projectMap.get(row.project_id) || null : row.project_name || null,
     moduleKey: row.module_key,
-    accessLevel: row.access_level || 'viewer',
-    capabilities: Array.isArray(row.capabilities) ? row.capabilities : ['view'],
+    accessLevel: ALLOWED_ACCESS_LEVELS.has(row.access_level) ? row.access_level : 'viewer',
+    capabilities: normalizeStaffCapabilitiesForLevel(
+      ALLOWED_ACCESS_LEVELS.has(row.access_level) ? row.access_level : 'viewer',
+      row.capabilities
+    ),
     status: row.status || 'active',
     startsAt: row.starts_at || row.created_at || new Date().toISOString(),
     expiresAt: row.expires_at || null,
