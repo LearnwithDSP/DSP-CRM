@@ -468,7 +468,7 @@ export const StaffPortalModule: React.FC = () => {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {assignments.slice(0, 6).map((a) => (
+                    {assignments.map((a) => (
                       <div key={a.id} className="rounded-xl border border-[#e6ece8] bg-[#fafcfb] p-4 flex flex-col justify-between gap-3">
                         <div>
                           <div className="flex items-center justify-between gap-2">
