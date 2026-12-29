@@ -810,15 +810,17 @@ test('Staff portal endpoints enforce tenant isolation, task ownership, escalatio
     });
     assert.equal(crossOrg.status, 403);
 
-    // 9. Soft revoke immediately removes assignment from staff portal
-    const revokeRes = await fetch(
-      `${baseUrl}/api/bi/staff/${STAFF_A1_ID}/workspace-assignments/${createdAssignment.id}`,
-      {
-        method: 'DELETE',
-        headers: { 'x-test-user': USER_ADMIN_A, 'X-Organization-Id': ORG_A },
-      }
-    );
-    assert.equal(revokeRes.status, 200);
+    // 9. Soft revoke every assigned module immediately removes all access
+    for (const assignment of wsJson.assignments) {
+      const revokeRes = await fetch(
+        `${baseUrl}/api/bi/staff/${STAFF_A1_ID}/workspace-assignments/${assignment.id}`,
+        {
+          method: 'DELETE',
+          headers: { 'x-test-user': USER_ADMIN_A, 'X-Organization-Id': ORG_A },
+        }
+      );
+      assert.equal(revokeRes.status, 200);
+    }
     const wsAfter = await fetch(`${baseUrl}/api/staff-portal/workspaces`, {
       headers: { 'x-test-user': USER_STAFF_A1, 'X-Organization-Id': ORG_A },
     });
