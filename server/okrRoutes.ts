@@ -77,7 +77,7 @@ function todayIsoDate(): string {
 }
 
 function isValidIsoDate(value: string): boolean {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
@@ -1367,7 +1367,7 @@ export function registerOkrRoutes(app: Express, options: OkrRoutesOptions) {
         return res.status(400).json({ error: 'Choose a valid due date.' });
       }
       const dueTime = String(body.dueTime || '').trim();
-      if (dueTime && !/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(dueTime)) {
+      if (dueTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(dueTime)) {
         return res.status(400).json({ error: 'Due time must use the 24-hour HH:MM format.' });
       }
 
