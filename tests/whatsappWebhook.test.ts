@@ -35,6 +35,9 @@ async function withServer(run: (baseUrl: string, stored: any[], processed: strin
     },
   };
   const app = express();
+  // Simulate deployments where Express query parsing is disabled. Meta's dotted
+  // verification keys must still be read from the original request URL.
+  app.set('query parser', false);
   registerWhatsAppWebhookRoutes(app, { serviceDb, verifyToken: VERIFY_TOKEN, appSecret: APP_SECRET });
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -46,7 +49,7 @@ async function withServer(run: (baseUrl: string, stored: any[], processed: strin
   }
 }
 
-test('WhatsApp webhook GET verifies Meta challenge with matching token', async () => {
+test('WhatsApp webhook GET verifies Meta challenge even when Express query parsing is disabled', async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=${VERIFY_TOKEN}&hub.challenge=challenge-123`);
     assert.equal(response.status, 200);
@@ -54,10 +57,17 @@ test('WhatsApp webhook GET verifies Meta challenge with matching token', async (
   });
 });
 
-test('WhatsApp webhook GET rejects an incorrect verify token', async () => {
+test('WhatsApp webhook GET rejects an incorrect verify token with 403', async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=challenge-123`);
     assert.equal(response.status, 403);
+  });
+});
+
+test('WhatsApp webhook GET rejects missing verification parameters with 400', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/webhooks/whatsapp?hub.mode=subscribe`);
+    assert.equal(response.status, 400);
   });
 });
 
