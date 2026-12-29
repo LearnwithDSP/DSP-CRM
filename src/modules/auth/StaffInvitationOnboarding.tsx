@@ -40,6 +40,7 @@ type InviteErrorState = {
   message: string;
   canOpenPortal?: boolean;
   organizationId?: string;
+  staffEmail?: string;
 };
 
 export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ onDone }) => {
@@ -114,6 +115,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
               'This staff access link is invalid, expired, or has already been used.',
             canOpenPortal: Boolean(payload.canOpenPortal),
             organizationId: payload.organizationId,
+            staffEmail: typeof payload.staffEmail === 'string' ? payload.staffEmail.trim().toLowerCase() : undefined,
           });
         }
       } finally {
@@ -125,6 +127,15 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
       cancelled = true;
     };
   }, [token]);
+
+  useEffect(() => {
+    if (checking || user || errorState?.code !== 'account_already_activated' || !errorState.staffEmail) return;
+    // The generated invitation is a one-time activation token. Once consumed,
+    // the same link becomes a route to dedicated staff sign-in, never another
+    // account-activation opportunity.
+    const target = `/staff-login?email=${encodeURIComponent(errorState.staffEmail)}`;
+    if (typeof window !== 'undefined') window.location.replace(target);
+  }, [checking, errorState, user]);
 
   const signedInEmail = String(user?.email || '').trim().toLowerCase();
   const invitedEmail = String(invite?.email || '').trim().toLowerCase();
@@ -143,7 +154,8 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
 
   const navigateToSignIn = () => {
     if (typeof window !== 'undefined') {
-      window.location.assign('/login');
+      const emailQuery = errorState?.staffEmail ? `?email=${encodeURIComponent(errorState.staffEmail)}` : '';
+      window.location.assign(`/staff-login${emailQuery}`);
     }
   };
 
@@ -339,7 +351,7 @@ export const StaffInvitationOnboarding: React.FC<{ onDone: () => void }> = ({ on
               </div>
             </div>
 
-            {isAlreadyActive && user && (
+            {isAlreadyActive && user && errorState?.canOpenPortal && (
               <button
                 type="button"
                 onClick={navigateToPortal}
