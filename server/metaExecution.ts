@@ -677,6 +677,25 @@ export function buildMetaTargetingJson(
   return targeting;
 }
 
+export function normalizeMetaDestinationUrl(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  let destination: URL;
+  try {
+    destination = new URL(raw);
+  } catch {
+    throw new Error('Add a valid HTTPS destination URL in the campaign brief or Brand Profile before publishing to Meta.');
+  }
+  if (
+    destination.protocol !== 'https:' ||
+    !destination.hostname ||
+    destination.username ||
+    destination.password
+  ) {
+    throw new Error('Meta campaigns require a valid HTTPS destination URL without embedded credentials.');
+  }
+  return destination.toString();
+}
+
 export async function publishApprovedCampaignToMetaDb(params: {
   serviceDb: SupabaseClient;
   orgId: string;
@@ -771,6 +790,9 @@ export async function publishApprovedCampaignToMetaDb(params: {
     err.status = 400;
     throw err;
   }
+
+  // Never fall back to a DSP SMART placeholder URL; campaigns must use the advertiser's verified destination.
+  const campaignDestinationUrl = normalizeMetaDestinationUrl(current.briefInput.destinationUrl);
 
   // Resume a safely-paused partial attempt instead of creating duplicate Meta objects.
   const previousMetaIds = current.metaIds || {};
@@ -1015,7 +1037,7 @@ export async function publishApprovedCampaignToMetaDb(params: {
       const creativeUrl = new URL(
         `https://graph.facebook.com/${creds.graphVersion}/act_${creds.adAccountId}/adcreatives`
       );
-      const destination = cr.destinationUrl || current.briefInput.destinationUrl || 'https://dspsmart.app';
+      const destination = campaignDestinationUrl;
       const utmUrl = (() => {
         try {
           const u = new URL(destination);
