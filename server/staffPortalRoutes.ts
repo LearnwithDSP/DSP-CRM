@@ -478,7 +478,7 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
       const active = rows.filter((row: any) =>
         UUID_REGEX.test(String(row.organization_id || '')) &&
         row.employment_status === 'active' &&
-        row.invite_status === 'active'
+        (row.invite_status === 'active' || row.invite_status == null)
       );
 
       if (active.length === 0) {
