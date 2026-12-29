@@ -1798,6 +1798,41 @@ export const PaddyCampaignWorkspace: React.FC = () => {
                 Mode: <strong>{selectedBlueprint.aiBlueprint.placements?.mode || 'advantage_plus'}</strong> —{' '}
                 {selectedBlueprint.aiBlueprint.placements?.rationale}
               </p>
+              <label className="flex items-start gap-2 p-3 rounded-lg bg-[#f8faf8] border border-[#e6ece8] text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    selectedBlueprint.aiBlueprint.placements?.mode !== 'manual' ||
+                    selectedBlueprint.aiBlueprint.placements?.includeThreadsFeed !== false
+                  }
+                  disabled={!canWrite || selectedBlueprint.aiBlueprint.placements?.mode !== 'manual'}
+                  onChange={(e) => {
+                    const currentPlacements = selectedBlueprint.aiBlueprint.placements;
+                    const selected = currentPlacements?.selectedPlacements || [];
+                    const includeThreadsFeed = e.target.checked;
+                    const nextSelected = includeThreadsFeed
+                      ? Array.from(new Set([...selected, 'Instagram Feed', 'Threads Feed']))
+                      : selected.filter((placement) => placement !== 'Threads Feed');
+                    replaceBlueprintInState({
+                      ...selectedBlueprint,
+                      aiBlueprint: {
+                        ...selectedBlueprint.aiBlueprint,
+                        placements: {
+                          ...currentPlacements,
+                          includeThreadsFeed,
+                          selectedPlacements: nextSelected,
+                        },
+                      },
+                    });
+                  }}
+                />
+                <span>
+                  <strong className="text-[#15221b] block">Include Threads Feed</strong>
+                  <span className="text-[11px] text-[#718078]">
+                    Advantage+ lets Meta choose eligible placements automatically. In Manual mode, Threads Feed is added alongside Instagram Feed, as required by Meta.
+                  </span>
+                </span>
+              </label>
               <div className="flex flex-wrap gap-2">
                 {(selectedBlueprint.aiBlueprint.placements?.selectedPlacements || []).map((pl, i) => (
                   <span key={i} className="px-3 py-1 rounded-lg bg-[#f5f8f6] border border-[#e6ece8] text-xs font-semibold text-[#15221b]">
