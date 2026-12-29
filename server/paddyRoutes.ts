@@ -398,6 +398,13 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['ads.write', 'ai.use']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'paddy-brief-check',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 20,
+        message: 'Campaign brief checks are temporarily rate-limited. Please wait before checking another brief.',
+      }))) return;
 
       const ctx = await loadTenantStrategyContextDb(db, orgId);
       const questions = detectMissingBriefQuestions(req.body?.brief || {}, ctx.brandProfile, ctx.assets);
@@ -575,6 +582,13 @@ export function registerPaddyRoutes(app: Express, options: PaddyRoutesOptions): 
       const { orgId, error } = resolveTrustedActiveWorkspaceOrgId(req);
       if (error) return res.status(400).json({ error });
       if (!(await assertOrgAccess(req, res, orgId, ['ads.write']))) return;
+      if (!(await enforceSharedApiRateLimit(serviceDb, req, res, {
+        scope: 'paddy-creative-adapt',
+        organizationId: orgId,
+        windowSeconds: 600,
+        maxRequests: 8,
+        message: 'Creative format adaptation is temporarily rate-limited. Please wait before adapting more creatives.',
+      }))) return;
 
       const targetRatios = Array.isArray(req.body?.targetRatios) ? req.body.targetRatios : [];
       if (targetRatios.length === 0) {
