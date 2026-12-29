@@ -1213,7 +1213,7 @@ export interface PaddyAdSetPlan {
   conversionEvent: string;
   placementsMode: 'advantage_plus' | 'manual';
   targetingAutomationMode?: 'advantage_plus_audience' | 'original_manual_audience';
-  publisherPlatforms: Array<'facebook' | 'instagram' | 'audience_network' | 'messenger'>;
+  publisherPlatforms: Array<'facebook' | 'instagram' | 'threads' | 'audience_network' | 'messenger'>;
   facebookPositions: string[];
   instagramPositions: string[];
   targeting: PaddyMetaTargetingSpec;
@@ -1353,6 +1353,7 @@ export interface PaddyAiBlueprintData {
     mode: 'advantage_plus' | 'manual';
     rationale: string;
     selectedPlacements: string[];
+    includeThreadsFeed?: boolean;
     advantagePlusCreativeEnhancements?: boolean;
   };
   creativeConcepts: Array<{

@@ -689,7 +689,8 @@ STRICT GROUNDING & ANDROMEDA READINESS RULES:
           placements: {
             mode: 'advantage_plus | manual',
             rationale: 'string',
-            selectedPlacements: ['Facebook Feed', 'Instagram Feed', 'Instagram Stories & Reels'],
+            selectedPlacements: ['Facebook Feed', 'Instagram Feed', 'Instagram Stories & Reels', 'Threads Feed'],
+            includeThreadsFeed: true,
             advantagePlusCreativeEnhancements: true,
           },
           creativeConcepts: [
@@ -801,9 +802,17 @@ STRICT GROUNDING & ANDROMEDA READINESS RULES:
     placements: {
       mode: aiBlueprint.placements?.mode === 'manual' ? 'manual' : 'advantage_plus',
       rationale: aiBlueprint.placements?.rationale || 'Advantage+ Placements enables automatic budget distribution across highest-converting placements.',
-      selectedPlacements: Array.isArray(aiBlueprint.placements?.selectedPlacements)
-        ? aiBlueprint.placements.selectedPlacements
-        : ['Facebook Feed', 'Instagram Feed', 'Instagram Stories & Reels'],
+      selectedPlacements: (() => {
+        const selected = Array.isArray(aiBlueprint.placements?.selectedPlacements)
+          ? aiBlueprint.placements.selectedPlacements
+          : ['Facebook Feed', 'Instagram Feed', 'Instagram Stories & Reels', 'Threads Feed'];
+        if (aiBlueprint.placements?.mode !== 'manual') return selected;
+        if (aiBlueprint.placements?.includeThreadsFeed === false) {
+          return selected.filter((placement) => placement !== 'Threads Feed');
+        }
+        return Array.from(new Set([...selected, 'Threads Feed']));
+      })(),
+      includeThreadsFeed: aiBlueprint.placements?.includeThreadsFeed !== false,
       advantagePlusCreativeEnhancements:
         aiBlueprint.placements?.advantagePlusCreativeEnhancements ?? true,
     },
