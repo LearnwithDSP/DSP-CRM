@@ -7,7 +7,6 @@ import { ModalShell, StatusLabel } from '../../components/ui/DataPrimitives';
 import type {
   StaffAccessLevel,
   StaffActivityLogEntry,
-  StaffCapability,
   StaffModuleKey,
   StaffProfileRecord,
   StaffProjectSummary,
@@ -97,6 +96,13 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
   useEffect(() => {
     if (staff) {
       setView('access');
+      setSelectedModuleKeys(['content']);
+      setAccessLevel('contributor');
+      setProjectId('');
+      setNewProjectName('');
+      setExpiresAt('');
+      setNotes('');
+      setLevelDrafts({});
       void loadData();
     }
   }, [staff, loadData]);
@@ -261,7 +267,11 @@ export const StaffWorkspaceAccessModal: React.FC<StaffWorkspaceAccessModalProps>
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <label className="font-semibold text-[#52635a]">Select one or more modules</label>
-                    <span className="text-[10px] text-[#16834b] font-bold">{selectedModuleKeys.length} selected</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-[#16834b] font-bold">{selectedModuleKeys.length} selected</span>
+                      <button type="button" onClick={() => setSelectedModuleKeys(availableModules.map((module) => module.key))} className="text-[10px] font-semibold text-[#52635a] underline">Select all</button>
+                      <button type="button" onClick={() => setSelectedModuleKeys([])} className="text-[10px] font-semibold text-[#52635a] underline">Clear</button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {availableModules.map((module) => {
