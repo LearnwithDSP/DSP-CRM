@@ -64,3 +64,52 @@ test('Advantage+ leaves placement selection to Meta instead of forcing manual pl
   assert.equal('instagram_positions' in targeting, false);
   assert.equal('threads_positions' in targeting, false);
 });
+
+test('Advantage+ audience sends selected age and gender as suggestions', () => {
+  const adSet: PaddyAdSetPlan = {
+    ...baseAdSet,
+    targetingAutomationMode: 'advantage_plus_audience',
+    targeting: {
+      ...baseAdSet.targeting,
+      ageMin: 22,
+      ageMax: 55,
+      genders: ['female'],
+    },
+  };
+  const targeting = buildMetaTargetingJson(adSet, ['NONE']);
+  assert.deepEqual(targeting.targeting_automation, {
+    advantage_audience: 1,
+    individual_setting: { age: 1, gender: 1 },
+  });
+  // Keep the desired range and gender values; the individual_setting flags
+  // tell Meta these are audience suggestions rather than hard restrictions.
+  assert.equal(targeting.age_min, 22);
+  assert.equal(targeting.age_max, 55);
+  assert.deepEqual(targeting.genders, [2]);
+});
+
+test('Original manual audience explicitly disables Advantage+ expansion', () => {
+  const adSet: PaddyAdSetPlan = {
+    ...baseAdSet,
+    targetingAutomationMode: 'original_manual_audience',
+    targeting: {
+      ...baseAdSet.targeting,
+      ageMin: 22,
+      ageMax: 55,
+      genders: ['male'],
+    },
+  };
+  const targeting = buildMetaTargetingJson(adSet, ['NONE']);
+  assert.deepEqual(targeting.targeting_automation, { advantage_audience: 0 });
+  assert.equal(targeting.age_min, 22);
+  assert.equal(targeting.age_max, 55);
+  assert.deepEqual(targeting.genders, [1]);
+});
+
+test('Special-ad-category targeting does not enable Advantage+ suggestions', () => {
+  const targeting = buildMetaTargetingJson(baseAdSet, ['CREDIT']);
+  assert.deepEqual(targeting.targeting_automation, { advantage_audience: 0 });
+  assert.equal(targeting.age_min, 18);
+  assert.equal(targeting.age_max, 65);
+  assert.equal('genders' in targeting, false);
+});
