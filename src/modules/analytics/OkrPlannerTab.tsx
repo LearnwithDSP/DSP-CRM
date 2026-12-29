@@ -243,42 +243,69 @@ export const OkrPlannerTab: React.FC<OkrPlannerTabProps> = ({
     }
   };
 
-  const addBlankDeliverable = () => {
-    if (!selectedGoal) return;
-    setEditDeliverables((prev) => [
-      ...prev,
-      {
-        id: '',
-        organizationId: orgId,
-        goalId: selectedGoal.id,
-        objectiveId: editObjective?.id || null,
-        keyResultId: editKrs[0]?.id || null,
-        kpiId: editKpis[0]?.id || null,
-        assignedStaffId: staff[0]?.id || null,
-        title: 'New daily execution deliverable',
-        instructions: '',
-        expectedOutput: 'Documented completion evidence',
-        successCriteria: ['Completed to specification before end-of-day cutoff'],
+  const handleCreateAdditionalDeliverable = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedGoal || !canManagePlans) return;
+    if (!additionalDeliverable.title.trim() || !additionalDeliverable.assignedStaffId || !additionalDeliverable.dueDate) {
+      setErrorMsg('Enter a title, choose a staff member and select a due date.');
+      return;
+    }
+
+    setSavingAdditionalDeliverable(true);
+    setErrorMsg(null);
+    try {
+      const result = await apiRequest<{
+        deliverable: DailyDeliverable;
+        visibleToStaff: boolean;
+        releaseCondition: string | null;
+      }>('/api/bi/goals/' + selectedGoal.id + '/deliverables', {
+        method: 'POST',
+        headers: { 'X-Organization-Id': orgId },
+        body: JSON.stringify({
+          title: additionalDeliverable.title.trim(),
+          assignedStaffId: additionalDeliverable.assignedStaffId,
+          objectiveId: activeObj?.id || undefined,
+          keyResultId: additionalDeliverable.keyResultId || undefined,
+          dueDate: additionalDeliverable.dueDate,
+          dueTime: additionalDeliverable.dueTime || undefined,
+          priority: additionalDeliverable.priority,
+          weightPoints: additionalDeliverable.weightPoints,
+          instructions: additionalDeliverable.instructions.trim(),
+          expectedOutput: additionalDeliverable.expectedOutput.trim(),
+          successCriteria: additionalDeliverable.successCriteriaText
+            .split('\n')
+            .map((criterion) => criterion.trim())
+            .filter(Boolean),
+          expectedKrContribution: additionalDeliverable.expectedKrContribution.trim(),
+          requiresEvidence: additionalDeliverable.requiresEvidence,
+        }),
+      });
+
+      await onRefresh();
+      setAdditionalDeliverable({
+        title: '',
+        assignedStaffId: staff.find((member) => member.employmentStatus === 'active')?.id || '',
         dueDate: new Date().toISOString().slice(0, 10),
         dueTime: '17:00',
         priority: 'medium',
-        weightPoints: 20,
+        weightPoints: 10,
+        keyResultId: '',
+        instructions: '',
+        expectedOutput: '',
+        successCriteriaText: '',
+        expectedKrContribution: '',
         requiresEvidence: false,
-        expectedKrContribution: editKrs[0]?.title || '',
-        planStatus: selectedGoal.plan_status === 'approved' ? 'approved' : 'draft',
-        executionStatus: 'pending',
-        reviewStatus: 'unreported',
-        completionRatio: 0,
-        staffNotes: '',
-        blockerReason: '',
-        clarificationRequest: '',
-        evidenceItems: [],
-        submittedAt: null,
-        reviewedAt: null,
-        reviewFeedback: '',
-        aiGenerated: false,
-      },
-    ]);
+      });
+      setShowAdditionalDeliverableForm(false);
+      const assignedName = staff.find((member) => member.id === additionalDeliverable.assignedStaffId)?.fullName || 'staff';
+      onNotify(result.visibleToStaff
+        ? 'Additional daily deliverable assigned to ' + assignedName + '.'
+        : 'Additional deliverable saved as a draft. Approve the goal plan to release it to staff.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not create the additional daily deliverable.');
+    } finally {
+      setSavingAdditionalDeliverable(false);
+    }
   };
 
   if (goals.length === 0) {
