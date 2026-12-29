@@ -10,6 +10,7 @@ import { createApiApp } from '../server.ts';
 import {
   derivePermissionsFromAssignments,
   isAssignmentCurrentlyActive,
+  normalizeStaffCapabilitiesForLevel,
   sanitizeEvidenceItems,
   userHasStaffModuleCapability,
 } from '../server/staffPortalRoutes.ts';
@@ -514,6 +515,54 @@ test('Workspace assignment permission derivation & capability gating enforce lea
   assert.equal(viewerPerms.includes('staff.manage'), false);
   assert.equal(viewerPerms.includes('integrations.write'), false);
 
+  // Access levels are hard capability ceilings, even when a stored row contains
+  // capabilities copied from a higher level.
+  const allCapabilities = ['view', 'create', 'edit', 'submit_for_review', 'approve', 'publish', 'delete', 'export', 'reply', 'manage'];
+  assert.deepEqual(normalizeStaffCapabilitiesForLevel('viewer', allCapabilities), ['view']);
+  const contributorCapabilities = normalizeStaffCapabilitiesForLevel('contributor', allCapabilities);
+  const operatorCapabilities = normalizeStaffCapabilitiesForLevel('operator', allCapabilities);
+  const managerCapabilities = normalizeStaffCapabilitiesForLevel('manager', allCapabilities);
+  assert.equal(contributorCapabilities.includes('approve'), false);
+  assert.equal(contributorCapabilities.includes('publish'), false);
+  assert.equal(operatorCapabilities.includes('reply'), true);
+  assert.equal(operatorCapabilities.includes('export'), true);
+  assert.equal(operatorCapabilities.includes('approve'), false);
+  assert.equal(operatorCapabilities.includes('publish'), false);
+  assert.equal(operatorCapabilities.includes('delete'), false);
+  assert.equal(managerCapabilities.includes('approve'), true);
+  assert.equal(managerCapabilities.includes('publish'), true);
+  assert.equal(managerCapabilities.includes('delete'), true);
+
+  const viewerAdsPerms = derivePermissionsFromAssignments([
+    { module_key: 'ads', access_level: 'viewer', capabilities: allCapabilities, status: 'active' },
+  ]);
+  assert.ok(viewerAdsPerms.includes('ads.read'));
+  assert.equal(viewerAdsPerms.includes('ads.write'), false);
+  assert.equal(viewerAdsPerms.includes('ads.approve'), false);
+  assert.equal(viewerAdsPerms.includes('ads.publish'), false);
+  assert.equal(viewerAdsPerms.includes('ads.delete'), false);
+
+  const contributorPerms = derivePermissionsFromAssignments([
+    { module_key: 'content', access_level: 'contributor', capabilities: allCapabilities, status: 'active' },
+  ]);
+  assert.equal(contributorPerms.includes('content.write'), true);
+  assert.equal(contributorPerms.includes('content.approve'), false);
+  assert.equal(contributorPerms.includes('content.publish'), false);
+  assert.equal(contributorPerms.includes('content.delete'), false);
+
+  const operatorPerms = derivePermissionsFromAssignments([
+    { module_key: 'inbox', access_level: 'operator', capabilities: allCapabilities, status: 'active' },
+  ]);
+  assert.equal(operatorPerms.includes('inbox.write'), true);
+  assert.equal(operatorPerms.includes('inbox.publish'), false);
+  assert.equal(operatorPerms.includes('inbox.delete'), false);
+
+  const managerPerms = derivePermissionsFromAssignments([
+    { module_key: 'ads', access_level: 'manager', capabilities: ['view'], status: 'active' },
+  ]);
+  assert.equal(managerPerms.includes('ads.publish'), false);
+  assert.equal(managerPerms.includes('ads.delete'), false);
+
   // Active assignment grants contributor capabilities, denies approve/publish
   assert.equal(isAssignmentCurrentlyActive({ status: 'active', expires_at: null }), true);
   harness.tables.staff_workspace_assignments.push({
@@ -567,6 +616,75 @@ test('Staff portal endpoints enforce tenant isolation, task ownership, escalatio
     assert.equal(createdAssignment.moduleKey, 'content');
     assert.equal(createdAssignment.projectName, 'Q1 Launch Campaign');
 
+    // One save assigns multiple module/work areas to the same staff profile.
+    const bulkGrantRes = await fetch(`${baseUrl}/api/bi/staff/${STAFF_A1_ID}/workspace-assignments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-test-user': USER_ADMIN_A,
+        'X-Organization-Id': ORG_A,
+      },
+      body: JSON.stringify({
+        moduleKeys: ['crm', 'ads', 'inbox'],
+        accessLevel: 'operator',
+      }),
+    });
+    assert.equal(bulkGrantRes.status, 200);
+    const bulkGrant = (await bulkGrantRes.json()) as any;
+    assert.equal(bulkGrant.assignments.length, 3);
+    assert.deepEqual(
+      bulkGrant.assignments.map((assignment: any) => assignment.moduleKey).sort(),
+      ['ads', 'crm', 'inbox']
+    );
+    assert.ok(bulkGrant.assignments.every((assignment: any) => assignment.accessLevel === 'operator'));
+    assert.ok(bulkGrant.assignments.every((assignment: any) => assignment.capabilities.includes('reply')));
+    assert.ok(bulkGrant.assignments.every((assignment: any) => assignment.capabilities.includes('export')));
+    assert.ok(bulkGrant.assignments.every((assignment: any) => !assignment.capabilities.includes('publish')));
+
+    const adsAssignment = bulkGrant.assignments.find((assignment: any) => assignment.moduleKey === 'ads');
+    const changeAdsLevel = await fetch(
+      `${baseUrl}/api/bi/staff/${STAFF_A1_ID}/workspace-assignments/${adsAssignment.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-user': USER_ADMIN_A,
+          'X-Organization-Id': ORG_A,
+        },
+        body: JSON.stringify({ accessLevel: 'viewer' }),
+      }
+    );
+    assert.equal(changeAdsLevel.status, 200);
+    const viewerAds = (await changeAdsLevel.json()) as any;
+    assert.equal(viewerAds.accessLevel, 'viewer');
+    assert.deepEqual(viewerAds.capabilities, ['view']);
+
+    const crmAssignment = bulkGrant.assignments.find((assignment: any) => assignment.moduleKey === 'crm');
+    const changeCrmLevel = await fetch(
+      `${baseUrl}/api/bi/staff/${STAFF_A1_ID}/workspace-assignments/${crmAssignment.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-user': USER_ADMIN_A,
+          'X-Organization-Id': ORG_A,
+        },
+        body: JSON.stringify({ accessLevel: 'manager' }),
+      }
+    );
+    assert.equal(changeCrmLevel.status, 200);
+    const managerCrm = (await changeCrmLevel.json()) as any;
+    assert.equal(managerCrm.accessLevel, 'manager');
+    assert.ok(managerCrm.capabilities.includes('publish'));
+    assert.ok(managerCrm.capabilities.includes('approve'));
+
+    const adsWrite = await userHasStaffModuleCapability(harness.db, ORG_A, USER_STAFF_A1, 'ads', 'create');
+    const crmPublish = await userHasStaffModuleCapability(harness.db, ORG_A, USER_STAFF_A1, 'crm', 'publish');
+    const inboxReply = await userHasStaffModuleCapability(harness.db, ORG_A, USER_STAFF_A1, 'inbox', 'reply');
+    assert.equal(adsWrite.allowed, false);
+    assert.equal(crmPublish.allowed, true);
+    assert.equal(inboxReply.allowed, true);
+
     // The dedicated login endpoint accepts only active staff profiles.
     const accessStatusRes = await fetch(`${baseUrl}/api/staff-portal/access-status`, {
       headers: { 'x-test-user': USER_STAFF_A1 },
@@ -592,7 +710,11 @@ test('Staff portal endpoints enforce tenant isolation, task ownership, escalatio
     });
     assert.equal(wsRes.status, 200);
     const wsJson = (await wsRes.json()) as any;
-    assert.equal(wsJson.assignments.length, 1);
+    assert.equal(wsJson.assignments.length, 4);
+    assert.deepEqual(
+      wsJson.assignments.map((assignment: any) => assignment.moduleKey).sort(),
+      ['ads', 'content', 'crm', 'inbox']
+    );
 
     const tasksRes = await fetch(`${baseUrl}/api/staff-portal/tasks`, {
       headers: { 'x-test-user': USER_STAFF_A1, 'X-Organization-Id': ORG_A },
@@ -688,15 +810,17 @@ test('Staff portal endpoints enforce tenant isolation, task ownership, escalatio
     });
     assert.equal(crossOrg.status, 403);
 
-    // 9. Soft revoke immediately removes assignment from staff portal
-    const revokeRes = await fetch(
-      `${baseUrl}/api/bi/staff/${STAFF_A1_ID}/workspace-assignments/${createdAssignment.id}`,
-      {
-        method: 'DELETE',
-        headers: { 'x-test-user': USER_ADMIN_A, 'X-Organization-Id': ORG_A },
-      }
-    );
-    assert.equal(revokeRes.status, 200);
+    // 9. Soft revoke every assigned module immediately removes all access
+    for (const assignment of wsJson.assignments) {
+      const revokeRes = await fetch(
+        `${baseUrl}/api/bi/staff/${STAFF_A1_ID}/workspace-assignments/${assignment.id}`,
+        {
+          method: 'DELETE',
+          headers: { 'x-test-user': USER_ADMIN_A, 'X-Organization-Id': ORG_A },
+        }
+      );
+      assert.equal(revokeRes.status, 200);
+    }
     const wsAfter = await fetch(`${baseUrl}/api/staff-portal/workspaces`, {
       headers: { 'x-test-user': USER_STAFF_A1, 'X-Organization-Id': ORG_A },
     });

@@ -60,6 +60,30 @@ export const DEFAULT_CAPABILITIES_BY_LEVEL: Record<StaffAccessLevel, StaffCapabi
   manager: ['view', 'create', 'edit', 'submit_for_review', 'approve', 'publish', 'delete', 'export', 'reply', 'manage'],
 };
 
+/** Capabilities are always bounded by the selected access level. */
+export function normalizeStaffCapabilitiesForLevel(
+  accessLevel: StaffAccessLevel | string,
+  requested?: unknown
+): StaffCapability[] {
+  const level = ALLOWED_ACCESS_LEVELS.has(accessLevel as StaffAccessLevel)
+    ? accessLevel as StaffAccessLevel
+    : 'viewer';
+  const levelCapabilities = new Set(DEFAULT_CAPABILITIES_BY_LEVEL[level]);
+  const requestedCapabilities = Array.isArray(requested) && requested.length > 0
+    ? requested
+    : DEFAULT_CAPABILITIES_BY_LEVEL[level];
+  const normalized = Array.from(new Set(
+    requestedCapabilities
+      .map((capability: any) => String(capability).trim())
+      .filter((capability: string): capability is StaffCapability =>
+        ALLOWED_CAPABILITIES.has(capability as StaffCapability) &&
+        levelCapabilities.has(capability as StaffCapability)
+      )
+  ));
+  // Every assignment must at least be able to open/read its assigned module.
+  return Array.from(new Set<StaffCapability>(['view', ...normalized]));
+}
+
 const WRITE_CAPABILITIES = new Set<string>([
   'create',
   'edit',
@@ -134,8 +158,11 @@ export function mapAssignmentRow(row: any, projectMap?: Map<string, string>): St
     projectId: row.project_id || null,
     projectName: row.project_id && projectMap ? projectMap.get(row.project_id) || null : row.project_name || null,
     moduleKey: row.module_key,
-    accessLevel: row.access_level || 'viewer',
-    capabilities: Array.isArray(row.capabilities) ? row.capabilities : ['view'],
+    accessLevel: ALLOWED_ACCESS_LEVELS.has(row.access_level) ? row.access_level : 'viewer',
+    capabilities: normalizeStaffCapabilitiesForLevel(
+      ALLOWED_ACCESS_LEVELS.has(row.access_level) ? row.access_level : 'viewer',
+      row.capabilities
+    ),
     status: row.status || 'active',
     startsAt: row.starts_at || row.created_at || new Date().toISOString(),
     expiresAt: row.expires_at || null,
@@ -163,35 +190,31 @@ export function isAssignmentCurrentlyActive(row: any, nowMs = Date.now()): boole
 export function derivePermissionsFromAssignments(assignments: any[]): string[] {
   const perms = new Set<string>();
   const nowMs = Date.now();
-  for (const a of assignments) {
-    if (!isAssignmentCurrentlyActive(a, nowMs)) continue;
-    const mod = String(a.module_key || '').trim();
-    if (!ALLOWED_STAFF_MODULES_SET.has(mod)) continue;
-    const caps: string[] = Array.isArray(a.capabilities) ? a.capabilities.map(String) : [];
-    const level = String(a.access_level || 'viewer');
-    const hasRead = caps.includes('view') || caps.length > 0;
-    const hasWrite =
-      level !== 'viewer' && caps.some((c: string) => WRITE_CAPABILITIES.has(c));
+  for (const assignment of assignments) {
+    if (!isAssignmentCurrentlyActive(assignment, nowMs)) continue;
+    const moduleKey = String(assignment.module_key || '').trim();
+    if (!ALLOWED_STAFF_MODULES_SET.has(moduleKey)) continue;
+
+    const accessLevel = ALLOWED_ACCESS_LEVELS.has(assignment.access_level)
+      ? assignment.access_level as StaffAccessLevel
+      : 'viewer';
+    const capabilities = normalizeStaffCapabilitiesForLevel(accessLevel, assignment.capabilities);
+    const hasRead = capabilities.includes('view');
+    const hasWrite = capabilities.some((capability) => WRITE_CAPABILITIES.has(capability));
 
     if (hasRead) {
-      perms.add(`${mod}.read`);
-      if (mod === 'engagement') perms.add('marketing.read');
-      if (mod === 'intelligence') perms.add('okr.read');
+      perms.add(`${moduleKey}.read`);
+      if (moduleKey === 'engagement') perms.add('marketing.read');
+      if (moduleKey === 'intelligence') perms.add('okr.read');
     }
     if (hasWrite) {
-      perms.add(`${mod}.write`);
-      if (mod === 'engagement') perms.add('marketing.write');
-      if (mod === 'inbox' && caps.includes('reply')) perms.add('inbox.write');
+      perms.add(`${moduleKey}.write`);
+      if (moduleKey === 'engagement') perms.add('marketing.write');
+      if (moduleKey === 'inbox' && capabilities.includes('reply')) perms.add('inbox.write');
     }
-    if (caps.includes('approve') && (level === 'manager' || mod === 'content')) {
-      perms.add(`${mod}.approve`);
-    }
-    if (caps.includes('publish')) {
-      perms.add(`${mod}.publish`);
-    }
-    if (caps.includes('delete')) {
-      perms.add(`${mod}.delete`);
-    }
+    if (capabilities.includes('approve')) perms.add(`${moduleKey}.approve`);
+    if (capabilities.includes('publish')) perms.add(`${moduleKey}.publish`);
+    if (capabilities.includes('delete')) perms.add(`${moduleKey}.delete`);
   }
   return Array.from(perms);
 }
@@ -298,9 +321,12 @@ export async function userHasStaffModuleCapability(
     }
 
     const matching = [...individualMatches, ...teamMatches];
-    const allowedRow = matching.find((a: any) => {
-      const caps = Array.isArray(a.capabilities) ? a.capabilities : [];
-      return caps.includes('manage') || caps.includes(capability);
+    const allowedRow = matching.find((assignment: any) => {
+      const level = ALLOWED_ACCESS_LEVELS.has(assignment.access_level)
+        ? assignment.access_level as StaffAccessLevel
+        : 'viewer';
+      const capabilities = normalizeStaffCapabilitiesForLevel(level, assignment.capabilities);
+      return capabilities.includes('manage') || capabilities.includes(capability);
     });
     return { enforced: true, allowed: Boolean(allowedRow), assignment: allowedRow || matching[0] };
   } catch {
@@ -975,9 +1001,7 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
       if (!orgId || !UUID_REGEX.test(orgId) || !UUID_REGEX.test(staffId)) {
         return res.status(400).json({ error: 'Invalid workspace or staff ID.' });
       }
-      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
-        return;
-      }
+      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) return;
 
       const { data: staff } = await db
         .from('staff_profiles')
@@ -986,39 +1010,43 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
         .eq('organization_id', orgId)
         .maybeSingle();
       if (!staff) return res.status(404).json({ error: 'Staff member not found in workspace.' });
-
-      const body = req.body || {};
-      const moduleKey = String(body.moduleKey || '').trim() as StaffModuleKey;
-      if (!ALLOWED_STAFF_MODULES_SET.has(moduleKey)) {
-        return res.status(400).json({ error: 'Select a valid DSP CRM module.' });
+      if (staff.employment_status === 'deactivated' || staff.employment_status === 'suspended') {
+        return res.status(409).json({ error: 'Reactivate this staff profile before granting module access.' });
       }
 
-      const accessLevel = (ALLOWED_ACCESS_LEVELS.has(body.accessLevel)
-        ? body.accessLevel
-        : 'contributor') as StaffAccessLevel;
+      const body = req.body || {};
+      const legacySingleModule = !Array.isArray(body.moduleKeys);
+      const rawModuleKeys = legacySingleModule ? [body.moduleKey] : body.moduleKeys;
+      if (!Array.isArray(rawModuleKeys) || rawModuleKeys.length === 0) {
+        return res.status(400).json({ error: 'Select at least one DSP SMART module.' });
+      }
+      if (rawModuleKeys.length > STAFF_MODULE_META.length) {
+        return res.status(400).json({ error: 'Too many modules were selected.' });
+      }
+      const moduleKeys = Array.from(new Set(rawModuleKeys.map((value: any) => String(value || '').trim())));
+      if (moduleKeys.some((key) => !ALLOWED_STAFF_MODULES_SET.has(key as StaffModuleKey))) {
+        return res.status(400).json({ error: 'One or more selected modules are invalid.' });
+      }
 
-      const rawCaps = Array.isArray(body.capabilities) && body.capabilities.length > 0
-        ? body.capabilities
-        : DEFAULT_CAPABILITIES_BY_LEVEL[accessLevel];
-      const capabilities = Array.from(
-        new Set(
-          rawCaps
-            .map((c: any) => String(c).trim())
-            .filter((c: string) => ALLOWED_CAPABILITIES.has(c as StaffCapability))
-        )
-      ) as StaffCapability[];
-      if (capabilities.length === 0) capabilities.push('view');
+      if (body.accessLevel !== undefined && !ALLOWED_ACCESS_LEVELS.has(body.accessLevel)) {
+        return res.status(400).json({ error: 'Select a valid staff access level.' });
+      }
+      const accessLevel = (body.accessLevel || 'contributor') as StaffAccessLevel;
+      const capabilities = normalizeStaffCapabilitiesForLevel(accessLevel, body.capabilities);
 
       let projectId: string | null = null;
-      if (body.projectId && UUID_REGEX.test(String(body.projectId))) {
-        const { data: proj } = await db
+      if (body.projectId !== undefined && body.projectId !== null && String(body.projectId).trim() !== '') {
+        if (!UUID_REGEX.test(String(body.projectId))) {
+          return res.status(400).json({ error: 'Select a valid project scope.' });
+        }
+        const { data: project } = await db
           .from('dsp_projects')
           .select('id')
           .eq('id', String(body.projectId))
           .eq('organization_id', orgId)
           .maybeSingle();
-        if (!proj) return res.status(404).json({ error: 'Project not found in this workspace.' });
-        projectId = proj.id;
+        if (!project) return res.status(404).json({ error: 'Project not found in this workspace.' });
+        projectId = project.id;
       }
 
       const startsAt = body.startsAt && !Number.isNaN(Date.parse(body.startsAt))
@@ -1027,81 +1055,144 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
       const expiresAt = body.expiresAt && !Number.isNaN(Date.parse(body.expiresAt))
         ? new Date(body.expiresAt).toISOString()
         : null;
-
       if (expiresAt && new Date(expiresAt).getTime() <= new Date(startsAt).getTime()) {
         return res.status(400).json({ error: 'Expiration date must be after start date.' });
       }
 
-      const { data: created, error } = await db
+      const assignedBy = UUID_REGEX.test(req.user.id) ? req.user.id : null;
+      const notes = String(body.notes || '').trim().slice(0, 500);
+      const { data: existingRows, error: existingError } = await db
         .from('staff_workspace_assignments')
-        .insert({
-          organization_id: orgId,
-          staff_id: staffId,
-          project_id: projectId,
-          module_key: moduleKey,
-          access_level: accessLevel,
-          capabilities,
-          status: 'active',
-          starts_at: startsAt,
-          expires_at: expiresAt,
-          notes: String(body.notes || '').trim().slice(0, 500),
-          assigned_by: UUID_REGEX.test(req.user.id) ? req.user.id : null,
-        })
         .select('*')
-        .single();
-
-      if (error || !created) {
-        if (error && isMissingTableError(error)) {
+        .eq('organization_id', orgId)
+        .eq('staff_id', staffId)
+        .eq('status', 'active')
+        .in('module_key', moduleKeys);
+      if (existingError) {
+        if (isMissingTableError(existingError)) {
           return res.status(503).json({
             error: 'Run the staff execution portal migration to enable workspace assignments.',
             migrationRequired: true,
           });
         }
-        return res.status(400).json({ error: error?.message || 'Unable to assign workspace access.' });
+        return res.status(400).json({ error: existingError.message });
       }
 
-      await recordStaffActivityLog(db, {
-        organizationId: orgId,
-        staffId,
-        actorUserId: req.user.id,
-        action: 'WORKSPACE_ACCESS_GRANTED',
-        moduleKey,
-        projectId,
-        entityType: 'staff_workspace_assignments',
-        entityId: created.id,
-        summary: `Granted ${accessLevel} access to ${moduleKey}${projectId ? ' (project-scoped)' : ''}.`,
-        metadata: { capabilities, expiresAt },
-      });
+      const updates: any[] = [];
+      const inserts: any[] = [];
+      for (const key of moduleKeys) {
+        const existing = (existingRows || []).find((row: any) =>
+          row.module_key === key &&
+          (row.project_id || null) === projectId &&
+          isAssignmentCurrentlyActive(row)
+        );
+        const values = {
+          access_level: accessLevel,
+          capabilities,
+          status: 'active',
+          starts_at: startsAt,
+          expires_at: expiresAt,
+          notes,
+          assigned_by: assignedBy,
+          revoked_at: null,
+          revoked_by: null,
+        };
+        if (existing) {
+          const { data: updated, error: updateError } = await db
+            .from('staff_workspace_assignments')
+            .update(values)
+            .eq('id', existing.id)
+            .eq('organization_id', orgId)
+            .eq('staff_id', staffId)
+            .select('*')
+            .single();
+          if (updateError || !updated) {
+            return res.status(400).json({ error: updateError?.message || `Unable to update ${key} access.` });
+          }
+          updates.push(updated);
+        } else {
+          inserts.push({
+            organization_id: orgId,
+            staff_id: staffId,
+            project_id: projectId,
+            module_key: key,
+            ...values,
+          });
+        }
+      }
 
-      await recordAuditLogDb(db, {
-        organizationId: orgId,
-        actorUserId: req.user.id,
-        actorName: req.user.fullName,
-        action: 'STAFF_WORKSPACE_ACCESS_GRANTED',
-        entityType: 'staff_workspace_assignments',
-        entityId: created.id,
-        details: `Granted ${accessLevel} access to ${moduleKey} for staff ${staffId}.`,
-      });
+      let createdRows: any[] = [];
+      if (inserts.length) {
+        const { data, error: insertError } = await db
+          .from('staff_workspace_assignments')
+          .insert(inserts)
+          .select('*');
+        if (insertError || !Array.isArray(data)) {
+          if (insertError && isMissingTableError(insertError)) {
+            return res.status(503).json({
+              error: 'Run the staff execution portal migration to enable workspace assignments.',
+              migrationRequired: true,
+            });
+          }
+          return res.status(400).json({ error: insertError?.message || 'Unable to grant module access.' });
+        }
+        createdRows = data;
+      }
 
-      if (staff.auth_user_id) {
+      const changedRows = [...updates, ...createdRows];
+      for (const assignment of changedRows) {
+        const isUpdate = updates.some((row) => row.id === assignment.id);
+        const action = isUpdate ? 'WORKSPACE_ACCESS_UPDATED' : 'WORKSPACE_ACCESS_GRANTED';
+        await recordStaffActivityLog(db, {
+          organizationId: orgId,
+          staffId,
+          actorUserId: req.user.id,
+          action,
+          moduleKey: assignment.module_key,
+          projectId,
+          entityType: 'staff_workspace_assignments',
+          entityId: assignment.id,
+          summary: `${isUpdate ? 'Updated' : 'Granted'} ${accessLevel} access to ${assignment.module_key}${projectId ? ' (project-scoped)' : ''}.`,
+          metadata: { capabilities, expiresAt, accessLevel },
+        });
+        await recordAuditLogDb(db, {
+          organizationId: orgId,
+          actorUserId: req.user.id,
+          actorName: req.user.fullName,
+          action: isUpdate ? 'STAFF_WORKSPACE_ACCESS_UPDATED' : 'STAFF_WORKSPACE_ACCESS_GRANTED',
+          entityType: 'staff_workspace_assignments',
+          entityId: assignment.id,
+          details: `${isUpdate ? 'Updated' : 'Granted'} ${accessLevel} access to ${assignment.module_key} for staff ${staffId}.`,
+        });
+      }
+
+      if (staff.auth_user_id && changedRows.length) {
         try {
-          await db.from('in_app_notifications').insert({
+          await db.from('in_app_notifications').insert(changedRows.map((assignment: any) => ({
             organization_id: orgId,
             recipient_user_id: staff.auth_user_id,
             staff_id: staffId,
             notification_type: 'workspace_access_granted',
-            title: `Workspace access granted: ${STAFF_MODULE_META.find((m) => m.key === moduleKey)?.label || moduleKey}`,
-            body: `You now have ${accessLevel} access in your Execution Portal.`,
+            title: `Workspace access updated: ${STAFF_MODULE_META.find((meta) => meta.key === assignment.module_key)?.label || assignment.module_key}`,
+            body: `You now have ${accessLevel} access in your Staff Execution Portal.`,
             entity_type: 'staff_workspace_assignments',
-            entity_id: created.id,
-          });
+            entity_id: assignment.id,
+          })));
         } catch {
-          // Optional notification insert
+          // Notifications must not prevent a successful assignment update.
         }
       }
 
       const projectMap = await loadProjectNameMap(db, orgId);
-      res.status(201).json(mapAssignmentRow(created, projectMap));
+      const mapped = changedRows.map((row) => mapAssignmentRow(row, projectMap));
+      if (legacySingleModule) {
+        return res.status(updates.length ? 200 : 201).json(mapped[0]);
+      }
+      return res.status(200).json({
+        assignments: mapped,
+        createdCount: createdRows.length,
+        updatedCount: updates.length,
+      });
     } catch (err) {
       next(err);
     }
@@ -1116,9 +1207,7 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
       if (!orgId || !UUID_REGEX.test(orgId) || !UUID_REGEX.test(staffId) || !UUID_REGEX.test(assignmentId)) {
         return res.status(400).json({ error: 'Invalid workspace, staff, or assignment ID.' });
       }
-      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) {
-        return;
-      }
+      if (!(await assertOrgAccess(req, res, orgId, ['staff.manage', 'team.manage', 'org.manage']))) return;
 
       const { data: existing } = await db
         .from('staff_workspace_assignments')
@@ -1131,18 +1220,17 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
 
       const body = req.body || {};
       const patch: Record<string, any> = {};
-      if (body.accessLevel && ALLOWED_ACCESS_LEVELS.has(body.accessLevel)) {
-        patch.access_level = body.accessLevel;
+      if (body.accessLevel !== undefined && !ALLOWED_ACCESS_LEVELS.has(body.accessLevel)) {
+        return res.status(400).json({ error: 'Select a valid staff access level.' });
       }
-      if (Array.isArray(body.capabilities)) {
-        const cleanCaps = Array.from(
-          new Set(
-            body.capabilities
-              .map((c: any) => String(c).trim())
-              .filter((c: string) => ALLOWED_CAPABILITIES.has(c as StaffCapability))
-          )
+
+      const effectiveLevel = (body.accessLevel || existing.access_level || 'viewer') as StaffAccessLevel;
+      if (body.accessLevel !== undefined) patch.access_level = effectiveLevel;
+      if (body.accessLevel !== undefined || Array.isArray(body.capabilities)) {
+        patch.capabilities = normalizeStaffCapabilitiesForLevel(
+          effectiveLevel,
+          Array.isArray(body.capabilities) ? body.capabilities : undefined
         );
-        if (cleanCaps.length > 0) patch.capabilities = cleanCaps;
       }
       if (body.status && ['active', 'suspended', 'revoked'].includes(body.status)) {
         patch.status = body.status;
@@ -1157,6 +1245,7 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
           : null;
       }
       if (typeof body.notes === 'string') patch.notes = body.notes.trim().slice(0, 500);
+      if (Object.keys(patch).length === 0) return res.status(400).json({ error: 'No valid assignment changes were supplied.' });
 
       const { data: updated, error } = await db
         .from('staff_workspace_assignments')
@@ -1178,6 +1267,11 @@ export function registerStaffPortalRoutes(app: Express, options: StaffPortalRout
         entityType: 'staff_workspace_assignments',
         entityId: assignmentId,
         summary: `Updated ${existing.module_key} assignment (${Object.keys(patch).join(', ')}).`,
+        metadata: {
+          previousAccessLevel: existing.access_level,
+          accessLevel: updated.access_level,
+          capabilities: updated.capabilities,
+        },
       });
 
       const projectMap = await loadProjectNameMap(db, orgId);
