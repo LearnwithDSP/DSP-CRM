@@ -710,7 +710,11 @@ test('Staff portal endpoints enforce tenant isolation, task ownership, escalatio
     });
     assert.equal(wsRes.status, 200);
     const wsJson = (await wsRes.json()) as any;
-    assert.equal(wsJson.assignments.length, 1);
+    assert.equal(wsJson.assignments.length, 4);
+    assert.deepEqual(
+      wsJson.assignments.map((assignment: any) => assignment.moduleKey).sort(),
+      ['ads', 'content', 'crm', 'inbox']
+    );
 
     const tasksRes = await fetch(`${baseUrl}/api/staff-portal/tasks`, {
       headers: { 'x-test-user': USER_STAFF_A1, 'X-Organization-Id': ORG_A },
