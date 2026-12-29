@@ -46,6 +46,7 @@ export const StaffPortalLogin: React.FC<StaffPortalLoginProps> = ({
     }
 
     setSubmitting(true);
+    let authenticatedThisAttempt = false;
     try {
       const { data, error: authError } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
@@ -57,12 +58,12 @@ export const StaffPortalLogin: React.FC<StaffPortalLoginProps> = ({
           : authError?.message || 'Unable to sign in. Please try again.');
       }
 
+      authenticatedThisAttempt = true;
       const access = await apiRequest<StaffAccessStatus>('/api/staff-portal/access-status', {
         headers: { Authorization: `Bearer ${data.session.access_token}` },
       });
 
       if (!access.active || !access.organizationId) {
-        await supabase.auth.signOut();
         throw new Error('This account does not have active Staff Execution Portal access. Contact your workspace administrator.');
       }
 
@@ -74,6 +75,9 @@ export const StaffPortalLogin: React.FC<StaffPortalLoginProps> = ({
       showToast('Welcome back to your Staff Execution Portal.');
       onAuthenticated();
     } catch (err: any) {
+      if (authenticatedThisAttempt && supabase) {
+        await supabase.auth.signOut().catch(() => undefined);
+      }
       setError(err?.message || 'Unable to sign in to the Staff Execution Portal.');
     } finally {
       setSubmitting(false);
