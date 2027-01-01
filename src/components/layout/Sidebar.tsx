@@ -272,12 +272,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[240px] bg-[#0b0e10] text-[#f1f5f1] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`w-[240px] bg-[var(--dsp-surface)] text-[var(--dsp-ink)] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
         {/* Brand */}
-        <div className="flex items-center gap-[11px] px-[10px] pt-[3px] pb-[20px] border-b border-[#252d2f]">
+        <div className="flex items-center gap-[11px] px-[10px] pt-[3px] pb-[20px] border-b border-[var(--dsp-border)]">
           <div className="w-[37px] h-[37px] rounded-[11px] bg-[var(--dsp-accent)] flex items-center justify-center text-[#090B0D] font-black text-[17px] shrink-0">
             D
           </div>
@@ -292,7 +292,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         </div>
 
         {/* Workspace Switcher */}
-        <div className="my-[16px] mx-[3px] p-[11px] bg-[#111719] border border-[#293235] rounded-[12px]">
+        <div className="my-[16px] mx-[3px] p-[11px] bg-[var(--dsp-canvas)] border border-[var(--dsp-border)] rounded-[12px]">
           <label className="block text-[11px] text-[#9fb6a5] uppercase tracking-[1px] mb-[7px] font-bold">
             Active workspace
           </label>
@@ -305,7 +305,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                 setCurrentSection('dashboard');
               }
             }}
-            className="w-full bg-[#111719] text-white border border-[#303a3d] p-[8px_9px] rounded-[8px] text-[13px] outline-none cursor-pointer"
+            className="w-full bg-[var(--dsp-canvas)] text-[var(--dsp-ink)] border border-[var(--dsp-border)] p-[8px_9px] rounded-[8px] text-[13px] outline-none cursor-pointer"
           >
             {organizations.map((org) => (
               <option key={org.id} value={org.id}>
@@ -344,8 +344,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                           item.status === 'Coming soon'
                             ? 'bg-transparent text-[#87938b] opacity-45 cursor-not-allowed'
                             : isActive
-                            ? 'bg-[rgba(198,245,74,0.12)] text-[#d5ff45] font-semibold shadow-[inset_3px_0_#c6f54a]'
-                            : 'bg-transparent text-[#d5ddd7] hover:bg-[#171e1b] hover:text-white'
+                            ? 'bg-[var(--dsp-surface)] text-[var(--dsp-ink)] font-semibold shadow-[inset_3px_0_var(--dsp-accent)]'
+                            : 'bg-transparent text-[var(--dsp-ink)] hover:bg-[var(--dsp-canvas)] hover:text-[var(--dsp-ink)]'
                         }`}
                       >
                         <span className="w-[17px] flex items-center justify-center opacity-95 shrink-0">
