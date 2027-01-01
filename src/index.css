@@ -839,7 +839,9 @@ main textarea:focus-visible {
 .dsp-signature-enterprise>aside nav button:disabled{opacity:.38!important}
 .dsp-signature-enterprise>main{min-width:0;background:var(--dsp-canvas)!important;color:var(--dsp-ink)!important}
 .dsp-signature-enterprise>main>header{height:56px!important;min-height:56px!important;background:var(--dsp-surface)!important;border-color:var(--dsp-border)!important;box-shadow:none!important}
-.dsp-signature-enterprise .dsp-workspace-content{width:100%;max-width:none;padding:24px!important}\n.dsp-signature-enterprise .dsp-workspace-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:24px;min-width:0}\n.dsp-signature-enterprise .dsp-workspace-grid>*{grid-column:1/-1;min-width:0}
+.dsp-signature-enterprise .dsp-workspace-content{width:100%;max-width:none;padding:24px!important}
+.dsp-signature-enterprise .dsp-workspace-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:24px;min-width:0}
+.dsp-signature-enterprise .dsp-workspace-grid>*{grid-column:1/-1;min-width:0}
 .dsp-signature-enterprise h1,.dsp-signature-enterprise h2,.dsp-signature-enterprise h3{letter-spacing:-.025em}
 .dsp-signature-enterprise .tabular-nums,.dsp-signature-enterprise [data-metric],.dsp-signature-enterprise time{font-variant-numeric:tabular-nums}
 .dsp-signature-enterprise :is(input,select,textarea){border-color:var(--dsp-border)!important;border-radius:6px!important}
