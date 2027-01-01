@@ -68,7 +68,7 @@ export const SECTION_LABELS: Partial<Record<NavSectionKey, string>> = {
   platform_admin: 'Platform Control Centre',
 };
 
-export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ isOpen, collapsed, onToggleCollapsed, onCloseMobile }) => {
   const {
     user,
     isPlatformAdmin,
@@ -272,7 +272,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[240px] bg-[#090b0d] text-white p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`dsp-sidebar ${collapsed ? "is-collapsed" : ""} w-[240px] bg-[#090b0d] text-white p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -291,7 +291,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
           </div>
         </div>
 
-        {/* Workspace Switcher */}
+        <button type="button" onClick={onToggleCollapsed} className="dsp-sidebar-toggle" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><span>{collapsed ? "›" : "‹"}</span></button>\n\n        {/* Workspace Switcher */}
         <div className="my-[16px] mx-[3px] p-[11px] bg-white/[0.06] border border-white/10 rounded-[12px]">
           <label className="block text-[11px] text-white/45 uppercase tracking-[1px] mb-[7px] font-bold">
             Active workspace
