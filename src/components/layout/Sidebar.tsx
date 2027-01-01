@@ -272,12 +272,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[240px] bg-[var(--dsp-surface)] text-[var(--dsp-ink)] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`w-[240px] bg-[#090b0d] text-white p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
         {/* Brand */}
-        <div className="flex items-center gap-[11px] px-[10px] pt-[3px] pb-[20px] border-b border-[var(--dsp-border)]">
+        <div className="flex items-center gap-[11px] px-[10px] pt-[3px] pb-[20px] border-b border-white/10">
           <div className="w-[37px] h-[37px] rounded-[11px] bg-[var(--dsp-accent)] flex items-center justify-center text-[#090B0D] font-black text-[17px] shrink-0">
             D
           </div>
@@ -292,8 +292,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
         </div>
 
         {/* Workspace Switcher */}
-        <div className="my-[16px] mx-[3px] p-[11px] bg-[var(--dsp-canvas)] border border-[var(--dsp-border)] rounded-[12px]">
-          <label className="block text-[11px] text-[#9fb6a5] uppercase tracking-[1px] mb-[7px] font-bold">
+        <div className="my-[16px] mx-[3px] p-[11px] bg-white/[0.06] border border-white/10 rounded-[12px]">
+          <label className="block text-[11px] text-white/45 uppercase tracking-[1px] mb-[7px] font-bold">
             Active workspace
           </label>
           <select
@@ -305,7 +305,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                 setCurrentSection('dashboard');
               }
             }}
-            className="w-full bg-[var(--dsp-canvas)] text-[var(--dsp-ink)] border border-[var(--dsp-border)] p-[8px_9px] rounded-[8px] text-[13px] outline-none cursor-pointer"
+            className="w-full bg-[var(--dsp-canvas)] text-white border border-white/10 p-[8px_9px] rounded-[8px] text-[13px] outline-none cursor-pointer"
           >
             {organizations.map((org) => (
               <option key={org.id} value={org.id}>
