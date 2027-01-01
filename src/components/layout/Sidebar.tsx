@@ -272,12 +272,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[272px] bg-[#10251a] text-[#dce9df] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`w-[272px] bg-[#0b0e10] text-[#f1f5f1] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
         {/* Brand */}
-        <div className="flex items-center gap-[11px] px-[10px] pt-[3px] pb-[20px] border-b border-[#294033]">
+        <div className="flex items-center gap-[11px] px-[10px] pt-[3px] pb-[20px] border-b border-[#252d2f]">
           <div className="w-[37px] h-[37px] rounded-[11px] bg-linear-to-br from-[#36c477] to-[#11733f] flex items-center justify-center text-white font-black text-[17px] shrink-0">
             D
           </div>
@@ -285,14 +285,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
             <strong className="text-[16px] tracking-[0.5px] text-white block leading-tight">
               DSP SMART
             </strong>
-            <small className="block text-[#9eb5a5] text-[11px] tracking-[1.5px] mt-[1px] uppercase">
+            <small className="block text-[#98a49c] text-[11px] tracking-[1.5px] mt-[1px] uppercase">
               Growth Operating System
             </small>
           </div>
         </div>
 
         {/* Workspace Switcher */}
-        <div className="my-[16px] mx-[3px] p-[11px] bg-[#1b3627] border border-[#31513c] rounded-[12px]">
+        <div className="my-[16px] mx-[3px] p-[11px] bg-[#111719] border border-[#293235] rounded-[12px]">
           <label className="block text-[11px] text-[#9fb6a5] uppercase tracking-[1px] mb-[7px] font-bold">
             Active workspace
           </label>
@@ -305,7 +305,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                 setCurrentSection('dashboard');
               }
             }}
-            className="w-full bg-[#10251a] text-white border border-[#3b5b46] p-[8px_9px] rounded-[8px] text-[13px] outline-none cursor-pointer"
+            className="w-full bg-[#111719] text-white border border-[#303a3d] p-[8px_9px] rounded-[8px] text-[13px] outline-none cursor-pointer"
           >
             {organizations.map((org) => (
               <option key={org.id} value={org.id}>
@@ -342,10 +342,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                         }}
                         className={`w-full border-0 text-left px-[11px] py-[9px] rounded-[8px] flex items-center gap-[11px] text-[13px] transition-colors cursor-pointer ${
                           item.status === 'Coming soon'
-                            ? 'bg-transparent text-[#829d8b] opacity-50 cursor-not-allowed'
+                            ? 'bg-transparent text-[#87938b] opacity-45 cursor-not-allowed'
                             : isActive
-                            ? 'bg-[#254b34] text-white font-semibold shadow-[inset_3px_0_#48d084]'
-                            : 'bg-transparent text-[#c6d7cb] hover:bg-[#254b34]/60 hover:text-white'
+                            ? 'bg-[rgba(198,245,74,0.12)] text-[#d5ff45] font-semibold shadow-[inset_3px_0_#c6f54a]'
+                            : 'bg-transparent text-[#d5ddd7] hover:bg-[#171e1b] hover:text-white'
                         }`}
                       >
                         <span className="w-[17px] flex items-center justify-center opacity-95 shrink-0">
@@ -373,7 +373,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
           <div className="text-[11px] text-[#829d8b] mb-2">DSP SMART v3.0 · Production Build</div>
           <div className="flex items-center justify-between gap-2 text-white">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-[#d8f0e1] text-[#17633a] flex items-center justify-center font-extrabold text-xs shrink-0">
+              <div className="w-8 h-8 rounded-full bg-[#c6f54a] text-[#10140a] flex items-center justify-center font-extrabold text-xs shrink-0">
                 {user?.avatarInitials || 'U'}
               </div>
               <div className="min-w-0">

@@ -461,7 +461,7 @@ const DspSmartShell: React.FC = () => {
   };
 
   return (
-    <div className="dsp-signature-shell dsp-signature-dashboard-active min-h-screen flex">
+    <div className="dsp-signature-shell dsp-signature-enterprise min-h-screen flex">
       <Sidebar isOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
 
       <main className="flex-1 md:ml-[272px] min-w-0 flex flex-col">
