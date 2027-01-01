@@ -1471,7 +1471,7 @@ export const ContentStudioModule: React.FC = () => {
   }).length;
 
   return (
-    <div>
+    <div className="dsp-content-studio">
       <PageHeader
         eyebrow="Editorial, Planning & Social Publishing"
         title="Content Studio"
