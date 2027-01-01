@@ -47,12 +47,12 @@
   --spacing-dsp-12: var(--dsp-space-12);
 }
 [data-theme="dark"] {
-  --dsp-canvas: #F8FAFC;
-  --dsp-surface: #FFFFFF;
-  --dsp-border: #E2E8F0;
-  --dsp-ink: #0F172A;
+  --dsp-canvas: #090B0D;
+  --dsp-surface: #14191C;
+  --dsp-border: #293235;
+  --dsp-ink: #FFFFFF;
   --dsp-accent: #C6F54A;
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 * {
