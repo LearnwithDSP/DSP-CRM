@@ -522,3 +522,30 @@ main textarea:focus-visible {
  .dsp-content-studio [class*="grid-cols-5"]>div:last-child{grid-column:span 2}
 }
 @media(prefers-reduced-motion:reduce){.dsp-content-studio *{transition:none!important}}
+
+/* Navigation correction: hover styling must never make every item look selected. */
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button{
+ background:transparent!important;color:#b8c3bb!important;box-shadow:none!important;
+ border:1px solid transparent!important;min-height:38px;padding:8px 10px!important;
+ border-radius:8px!important;gap:10px!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:hover:not(:disabled){
+ background:#151d1b!important;color:#f2f6f2!important;border-color:#27342d!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button[aria-current="page"]{
+ background:rgba(198,245,74,.12)!important;color:#d2fb55!important;
+ border-color:rgba(198,245,74,.18)!important;
+ box-shadow:inset 3px 0 #c6f54a!important;font-weight:700!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:disabled{
+ opacity:.42!important;background:transparent!important;color:#839087!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button>span:nth-child(2){
+ flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button>span:nth-child(3){
+ font-size:9px!important;letter-spacing:.04em!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:focus-visible{
+ outline:2px solid #c6f54a!important;outline-offset:2px
+}
