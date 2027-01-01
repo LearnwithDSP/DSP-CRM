@@ -34,6 +34,8 @@ import { HelpTip } from '../ui/HelpTip';
 
 interface SidebarProps {
   isOpen: boolean;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onCloseMobile: () => void;
 }
 
@@ -291,7 +293,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, collapsed, onToggleCol
           </div>
         </div>
 
-        <button type="button" onClick={onToggleCollapsed} className="dsp-sidebar-toggle" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><span>{collapsed ? "›" : "‹"}</span></button>\n\n        {/* Workspace Switcher */}
+        <button type="button" onClick={onToggleCollapsed} className="dsp-sidebar-toggle" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><span>{collapsed ? "›" : "‹"}</span></button>\n\n        <button type="button" onClick={onToggleCollapsed} className="dsp-sidebar-toggle" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><span>{collapsed ? "›" : "‹"}</span></button>
+
+        {/* Workspace Switcher */}
         <div className="my-[16px] mx-[3px] p-[11px] bg-white/[0.06] border border-white/10 rounded-[12px]">
           <label className="block text-[11px] text-white/45 uppercase tracking-[1px] mb-[7px] font-bold">
             Active workspace
