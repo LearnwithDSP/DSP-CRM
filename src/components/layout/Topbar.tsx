@@ -101,20 +101,20 @@ export const Topbar: React.FC<TopbarProps> = ({
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={onToggleMobileMenu}
-          className="md:hidden w-9 h-9 border border-[#e6ece8] rounded-[9px] bg-white text-[#52635a] flex items-center justify-center cursor-pointer"
+          className="md:hidden w-9 h-9 border border-[var(--dsp-border)] rounded-md bg-[var(--dsp-canvas)] text-[var(--dsp-ink)] flex items-center justify-center cursor-pointer"
           aria-label="Open navigation menu"
         >
           <Menu className="w-4 h-4" />
         </button>
 
-        <div className="text-[12px] text-[#718078] truncate">
-          <button type="button" onClick={() => { window.location.assign('/'); }} title="Go to DSP SMART homepage" className="font-semibold text-[#52635a] hover:text-[#16834b] cursor-pointer">DSP SMART</button>
+        <div className="text-[12px] text-[var(--dsp-ink)]/55 truncate">
+          <button type="button" onClick={() => { window.location.assign('/'); }} title="Go to DSP SMART homepage" className="font-semibold text-[var(--dsp-ink)]/65 hover:text-[var(--dsp-ink)] cursor-pointer">DSP SMART</button>
           <span className="mx-1.5">/</span>
           <span className="hidden sm:inline">
             {activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Workspace'}
           </span>
           <span className="hidden sm:inline mx-1.5">/</span>
-          <b className="text-[var(--dsp-ink)] text-[14px]">{SECTION_LABELS[currentSection]}</b>
+          <b className="text-[var(--dsp-ink)] text-[13px] tracking-tight">{SECTION_LABELS[currentSection]}</b>
         </div>
       </div>
 
@@ -196,7 +196,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         </button>
 
         {notifOpen && (
-          <div className="absolute right-0 top-12 w-80 bg-white border border-[#e6ece8] rounded-xl shadow-xl z-40 p-3 text-xs">
+          <div className="absolute right-0 top-12 w-80 bg-[var(--dsp-surface)] border border-[var(--dsp-border)] rounded-xl shadow-xl z-40 p-3 text-xs">
             <div className="flex items-center justify-between pb-2 border-b border-[#eef2ef] mb-2">
               <strong className="text-[#15221b]">Notifications ({unreadNotifs.length} unread)</strong>
               {unreadNotifs.length > 0 && (
