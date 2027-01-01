@@ -94,6 +94,10 @@ const DspSmartShell: React.FC = () => {
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('dsp-sidebar-collapsed') === 'true');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('dsp-theme') as 'dark' | 'light') || 'dark');
+  useEffect(() => { localStorage.setItem('dsp-sidebar-collapsed', String(sidebarCollapsed)); }, [sidebarCollapsed]);
+  useEffect(() => { localStorage.setItem('dsp-theme', theme); document.documentElement.dataset.theme = theme; }, [theme]);
   const [globalSearch, setGlobalSearch] = useState('');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickActionOpen, setQuickActionOpen] = useState(false);
@@ -474,10 +478,10 @@ const DspSmartShell: React.FC = () => {
   };
 
   return (
-    <div className="dsp-signature-shell dsp-signature-enterprise min-h-screen flex">
-      <Sidebar isOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
+    <div data-theme={theme} className={`dsp-signature-shell dsp-signature-enterprise min-h-screen flex ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+      <Sidebar isOpen={mobileMenuOpen} collapsed={sidebarCollapsed} onToggleCollapsed={() => setSidebarCollapsed((value) => !value)} onCloseMobile={() => setMobileMenuOpen(false)} />
 
-      <main className="flex-1 md:ml-[240px] min-w-0 flex flex-col">
+      <main className={`flex-1 min-w-0 flex flex-col ${sidebarCollapsed ? "md:ml-[72px]" : "md:ml-[240px]"}`}>
         <Topbar
           onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)}
           globalSearch={globalSearch}
@@ -486,6 +490,10 @@ const DspSmartShell: React.FC = () => {
           onToggleGuide={() => setGuideOpen((open) => !open)}
           guideOpen={guideOpen}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          theme={theme}
+          onToggleTheme={() => setTheme((value) => value === "dark" ? "light" : "dark")}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
         />
 
         <div className="dsp-workspace-content p-4 md:p-6 w-full mx-auto">
