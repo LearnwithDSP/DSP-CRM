@@ -272,13 +272,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[272px] bg-[#0b0e10] text-[#f1f5f1] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`w-[240px] bg-[#0b0e10] text-[#f1f5f1] p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
         {/* Brand */}
         <div className="flex items-center gap-[11px] px-[10px] pt-[3px] pb-[20px] border-b border-[#252d2f]">
-          <div className="w-[37px] h-[37px] rounded-[11px] bg-linear-to-br from-[#36c477] to-[#11733f] flex items-center justify-center text-white font-black text-[17px] shrink-0">
+          <div className="w-[37px] h-[37px] rounded-[11px] bg-[var(--dsp-accent)] flex items-center justify-center text-[#090B0D] font-black text-[17px] shrink-0">
             D
           </div>
           <div>
