@@ -882,3 +882,51 @@ main textarea:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* --------------------------------------------------------------------------
+   Workspace width safety contract
+   Keep module roots fluid; avoid nested grid track sizing collapsing content.
+   -------------------------------------------------------------------------- */
+.dsp-signature-shell.dsp-signature-enterprise {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.dsp-signature-shell.dsp-signature-enterprise > main {
+  flex: 1 1 0%;
+  width: 0;
+  min-width: 0;
+  max-width: none;
+}
+.dsp-signature-shell.dsp-signature-enterprise > main > .dsp-workspace-content {
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin-inline: 0;
+  box-sizing: border-box;
+}
+.dsp-signature-shell.dsp-signature-enterprise .dsp-workspace-grid {
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+.dsp-signature-shell.dsp-signature-enterprise .dsp-workspace-grid > * {
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+.dsp-signature-shell.dsp-signature-enterprise .dsp-workspace-grid > * > * {
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .dsp-signature-shell.dsp-signature-enterprise > main {
+    width: 100%;
+    margin-left: 0;
+  }
+  .dsp-signature-shell.dsp-signature-enterprise > main > .dsp-workspace-content {
+    padding: 16px !important;
+  }
+}
