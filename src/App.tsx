@@ -488,9 +488,11 @@ const DspSmartShell: React.FC = () => {
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         />
 
-        <div className="dsp-workspace-content p-4 md:p-[30px_34px_54px] max-w-[1600px] w-full mx-auto">
-          {currentSection !== 'platform_admin' && <TrialAndUsageBanner />}
-          <Suspense fallback={<div className="min-h-[420px] rounded-xl border border-[#e6ece8] bg-white p-6 animate-pulse"><div className="h-5 w-48 rounded bg-[#edf2ee]"/><div className="mt-4 h-3 w-72 max-w-full rounded bg-[#f1f4f2]"/><div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3"><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/><div className="h-28 rounded-lg bg-[#f1f4f2]"/></div></div>}>{renderSection()}</Suspense>
+        <div className="dsp-workspace-content p-4 md:p-6 w-full mx-auto">
+          <div className="dsp-workspace-grid">
+            {currentSection !== 'platform_admin' && <TrialAndUsageBanner />}
+            <Suspense fallback={<div className="min-h-[420px] rounded-lg border border-[var(--dsp-border)] bg-[var(--dsp-surface)] p-6 animate-pulse"><div className="h-5 w-48 rounded bg-[var(--dsp-canvas)]"/><div className="mt-4 h-3 w-72 max-w-full rounded bg-[var(--dsp-canvas)]"/><div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3"><div className="h-28 rounded-lg bg-[var(--dsp-canvas)]"/><div className="h-28 rounded-lg bg-[var(--dsp-canvas)]"/><div className="h-28 rounded-lg bg-[var(--dsp-canvas)]"/></div></div>}>{renderSection()}</Suspense>
+          </div>
         </div>
       </main>
       {guideOpen && (
