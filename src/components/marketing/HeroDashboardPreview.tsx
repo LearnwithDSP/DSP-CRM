@@ -223,11 +223,11 @@ export const HeroDashboardPreview: React.FC = () => {
     <div className="relative w-full">
       {/* Perspective tablet bezel matching reference */}
       <div
-        className="relative rounded-[20px] p-[6px] bg-gradient-to-br from-[#2b633c] via-[#122e1d] to-[#08170e] shadow-[0_32px_90px_rgba(0,0,0,0.65)] transition-transform duration-500 ease-out lg:[transform:perspective(1700px)_rotateY(-7deg)_rotateX(2deg)] lg:hover:[transform:perspective(1700px)_rotateY(-3deg)_rotateX(1deg)]"
+        className="relative rounded-lg p-px bg-white/15 transition-colors duration-300 hover:bg-white/25"
       >
-        <div className="rounded-[15px] bg-[#07160d] border border-[#1a3a26] overflow-hidden flex min-h-[420px] sm:min-h-[455px]">
+        <div className="rounded-[7px] bg-[#101214] border border-white/10 overflow-hidden flex min-h-[420px] sm:min-h-[455px]">
           {/* Dashboard Left Sidebar */}
-          <aside className="hidden sm:flex w-[144px] bg-[#06130b] border-r border-[#15311f] flex-col py-4 px-2.5 shrink-0">
+          <aside className="hidden sm:flex w-[144px] bg-[#101214] border-r border-white/10 flex-col py-4 px-2.5 shrink-0">
             <div className="flex items-center gap-2 px-2 pb-4 mb-2">
               <div className="w-5 h-5 rounded-[5px] bg-[#9ff63a] text-[#06160a] flex items-center justify-center font-black text-[11px] shrink-0">
                 D
@@ -251,7 +251,7 @@ export const HeroDashboardPreview: React.FC = () => {
                     }}
                     className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[8px] text-[11px] font-medium transition-colors cursor-pointer text-left ${
                       isSelected
-                        ? 'bg-[#2a6b24]/45 text-[#b7ff5e] border border-[#4ca832]/40 font-semibold'
+                        ? 'bg-white/[0.06] text-[#C6F54A] border-l-2 border-[#C6F54A] font-semibold'
                         : 'text-[#8aa895] hover:text-white hover:bg-[#0e2618]'
                     }`}
                   >

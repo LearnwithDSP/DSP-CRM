@@ -42,6 +42,7 @@ const faqs = [
 
 export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStartTrial, isAuthenticated = false, onDashboard }) => {
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'> ('monthly');
   const scrollToSection = (sectionId: string) => {
     if (sectionId === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -49,29 +50,25 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
 
   return (
     <div id="top" className="min-h-screen overflow-x-clip bg-white text-[#15221b]">
-      <section className="relative overflow-hidden bg-gradient-to-br from-[#071b10] via-[#102d1d] to-[#06140c] text-white">
-        <div className="pointer-events-none absolute -right-32 -top-40 h-[560px] w-[560px] rounded-full bg-[#16834b]/25 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-48 left-1/4 h-[420px] w-[620px] rounded-full bg-[#a4f53b]/10 blur-3xl" />
+      <section className="relative overflow-hidden bg-[#090B0D] text-white">
+
         <HomepageHeader onNavigateSection={scrollToSection} onLogin={onLogin} onStartTrial={onStartTrial} isAuthenticated={isAuthenticated} onDashboard={onDashboard} />
         <div className="relative z-10 mx-auto grid max-w-[1320px] grid-cols-1 items-center gap-12 px-5 pb-20 pt-10 sm:px-8 lg:grid-cols-[0.95fr_1.05fr] lg:pb-24 lg:pt-16">
           <div className="max-w-[610px]">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#4b7959] bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#d7efe0]">
-              <Sparkles className="h-4 w-4 text-[#a4f53b]" /> Your work. Your clients. All connected.
+              <Sparkles className="h-4 w-4 text-[#a4f53b]" /> THE GROWTH OPERATING SYSTEM
             </div>
             <h1 className="mb-6 text-[42px] font-extrabold leading-[1.04] tracking-[-0.045em] text-white sm:text-[54px] lg:text-[66px]">
-              Manage Multiple Projects.<br />
-              One Platform. <span className="text-[#a4f53b]">Less Stress.</span>
+              One operating system for <span className="text-[#C6F54A]">business growth.</span>
             </h1>
             <p className="mb-8 max-w-[560px] text-base leading-8 text-[#c8d9ce] sm:text-lg">
-              From freelancers and virtual assistants to agencies and growing businesses, DSP SMART brings client work, AI, automations, CRM and media buying together — so you can spend less time juggling tools and more time getting work done.
+              Bring customer relationships, marketing, advertising, AI and business operations into one connected workspace. DSP SMART gives teams a clearer way to plan, execute and measure growth.
             </p>
             <div className="mb-8 flex flex-col gap-3 sm:flex-row">
-              <button type="button" onClick={onStartTrial} className="group inline-flex items-center justify-center gap-2 rounded-xl bg-[#a4f53b] px-7 py-4 text-sm font-extrabold text-[#06160a] shadow-lg shadow-[#a4f53b]/15 transition hover:-translate-y-0.5 hover:bg-[#b5ff52]">
-                Get Started <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
+              <button type="button" onClick={onStartTrial} className="group inline-flex items-center justify-center gap-2 rounded-md bg-[#C6F54A] px-6 py-3.5 text-sm font-bold text-[#090B0D] transition hover:bg-[#d4ff68]">
+                Start your workspace <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
               </button>
-              <button type="button" onClick={() => setOverviewOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/5 px-6 py-4 text-sm font-semibold text-white transition hover:bg-white/10">
-                <Play className="h-4 w-4 fill-current" /> Explore the platform
-              </button>
+              <button type="button" onClick={() => scrollToSection("platform")} className="inline-flex items-center gap-2 px-1 py-3 text-sm font-semibold text-white/75 transition hover:text-white">Explore the platform <ArrowRight className="h-4 w-4" /></button>
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium text-[#e0ece4]">
               {['AI-powered work', 'Connected workflows', 'Marketing & media tools'].map((item) => (
@@ -80,8 +77,8 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
             </div>
           </div>
           <div className="relative">
-            <div className="absolute -inset-5 rounded-[30px] bg-[#a4f53b]/10 blur-2xl" />
-            <div className="relative rounded-2xl border border-white/15 bg-[#07150d]/70 p-2 shadow-2xl shadow-black/30 backdrop-blur">
+            <div className="absolute -inset-3 rounded-xl bg-[#C6F54A]/[0.035] blur-xl" />
+            <div className="relative rounded-lg border border-white/15 bg-[#101214] p-1">
               <HeroDashboardPreview />
             </div>
             <div className="absolute -bottom-6 -left-4 hidden rounded-xl border border-[#dcebe1] bg-white p-4 text-[#15221b] shadow-xl sm:block">
@@ -90,11 +87,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
           </div>
         </div>
         <div className="relative z-10 border-t border-white/10 bg-black/10">
-          <div className="mx-auto grid max-w-[1320px] grid-cols-2 gap-5 px-5 py-6 text-center sm:grid-cols-4 sm:px-8">
-            {[['Freelancers','Manage your client work'],['Virtual assistants','Stay on top of every task'],['Agencies','Coordinate teams and campaigns'],['Businesses','Connect everyday operations']].map(([title,desc]) => (
-              <div key={title}><p className="text-sm font-bold text-white">{title}</p><p className="mt-1 text-xs text-[#b8cabe]">{desc}</p></div>
-            ))}
-          </div>
+          <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-center gap-x-8 gap-y-3 px-5 py-5 sm:px-8">{["CRM & CONTACTS","CAMPAIGNS","EMAIL & SOCIAL","AI & AUTOMATION","ANALYTICS"].map((label) => <span key={label} className="text-[11px] font-semibold tracking-[.12em] text-white/55">{label}</span>)}</div>
         </div>
       </section>
 
@@ -105,9 +98,9 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
             <h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">Stop switching between tools to keep work moving.</h2>
             <p className="mt-4 text-base leading-7 text-[#718078]">Your projects, clients, people and growth activities deserve a connected home — not another collection of disconnected tabs.</p>
           </div>
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {benefits.map((item, i) => (
-              <article key={item.title} className="rounded-2xl border border-[#e6ece8] bg-white p-6 shadow-[0_8px_30px_rgba(23,49,34,0.04)] transition hover:-translate-y-1 hover:shadow-[0_16px_36px_rgba(23,49,34,0.08)]">
+              <article key={item.title} className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] p-6 transition hover:-translate-y-0.5 hover:border-[#a9b7c3]">
                 <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#eaf5ee] text-[#16834b]">{item.icon}</div>
                 <h3 className="mb-2 text-base font-bold text-[#15221b]">{item.title}</h3>
                 <p className="text-sm leading-6 text-[#718078]">{item.text}</p>
@@ -126,7 +119,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
           </div>
           <div id="solutions" className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
             {modules.map((item, i) => (
-              <article key={item.title} className="group rounded-2xl border border-[#e3eae5] bg-white p-6 transition hover:border-[#b9d9c4] hover:shadow-lg">
+              <article key={item.title} className="group rounded-lg border border-[#e2e8f0] bg-white p-6 transition hover:border-[#94a3b8]">
                 <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#eaf5ee] text-[#16834b] transition group-hover:bg-[#16834b] group-hover:text-white">{item.icon}</div>
                 <h3 className="mb-2 text-lg font-bold text-[#15221b]">{item.title}</h3>
                 <p className="text-sm leading-6 text-[#718078]">{item.text}</p>
@@ -187,19 +180,19 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
       <section id="pricing" className="bg-white py-20 lg:py-24">
         <div className="mx-auto max-w-[1180px] px-5 sm:px-8">
           <div className="mx-auto mb-12 max-w-2xl text-center"><p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">Simple plans for growing teams</p><h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">Choose the workspace that fits your next stage.</h2><p className="mt-4 text-sm leading-6 text-[#718078]">Platform subscriptions are separate from advertiser media budgets and publisher payouts.</p></div>
-          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+          <div className="mb-7 flex justify-center"><div className="inline-flex rounded-md border border-[#dbe2e8] bg-[#f8fafc] p-1" role="group" aria-label="Billing frequency"><button type="button" aria-pressed={billingCycle === 'monthly'} onClick={() => setBillingCycle('monthly')} className={`rounded px-4 py-2 text-sm font-semibold ${billingCycle === 'monthly' ? 'bg-[#0f172a] text-white' : 'text-[#64748b] hover:text-[#0f172a]'}`}>Monthly</button><button type="button" aria-pressed={billingCycle === 'annual'} onClick={() => setBillingCycle('annual')} className={`rounded px-4 py-2 text-sm font-semibold ${billingCycle === 'annual' ? 'bg-[#0f172a] text-white' : 'text-[#64748b] hover:text-[#0f172a]'}`}>Annual</button></div></div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             {[
               {name:'Starter',price:'₦29,900',annual:'₦299,000',summary:'Get client relationships and marketing organized.',features:['3 team members','CRM & lead management','Campaign reporting','75 AI requests monthly'],featured:false},
               {name:'Growth',price:'₦59,900',annual:'₦599,000',summary:'A connected growth workspace for an expanding team.',features:['10 team members','AI, content & marketing tools','Unified Inbox & automations','4 connected ad accounts'],featured:true},
               {name:'Pro + Ads',price:'₦99,900',annual:'₦999,000',summary:'More advanced campaign and business operations.',features:['25 team members','Programmatic advertising tools','Finance & advanced analytics','12 connected ad accounts'],featured:false},
               {name:'Programmatic',price:'₦199,900',annual:'₦1,999,000',summary:'Buying and inventory controls for media operations.',features:['40 team members','Direct & exchange DSP controls','Advanced pacing and attribution','30 connected ad accounts'],featured:false},
-            ].map(tier=><article key={tier.name} className={`relative flex flex-col rounded-2xl border p-6 ${tier.featured?'border-[#16834b] bg-[#f0f8f2] shadow-[0_18px_45px_rgba(22,131,75,0.12)]':'border-[#e4ebe6] bg-white'}`}>
-              {tier.featured&&<span className="mb-4 inline-flex w-fit rounded-full bg-[#16834b] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">Most popular</span>}
+            ].map(tier=><article key={tier.name} className={`relative flex flex-col rounded-2xl border p-6 ${tier.featured?'border-[#0f172a] bg-[#f8fafc]':'border-[#e2e8f0] bg-white'}`}>
+              {tier.featured&&<span className="mb-4 inline-flex w-fit rounded-md bg-[#0f172a] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-white">Most popular</span>}
               <h3 className="text-lg font-bold text-[#15221b]">{tier.name}</h3><p className="mt-2 min-h-10 text-sm leading-5 text-[#718078]">{tier.summary}</p>
-              <div className="mt-5 flex items-baseline gap-1"><span className="text-3xl font-extrabold tracking-tight text-[#15221b]">{tier.price}</span><span className="text-xs text-[#718078]">/ month</span></div>
-              <p className="mt-2 text-xs font-semibold text-[#16834b]">or {tier.annual} yearly</p>
+              <div className="mt-5 flex items-baseline gap-1"><span className="text-3xl font-semibold tracking-[-.04em] tabular-nums text-[#0f172a]">{billingCycle === 'annual' ? tier.annual : tier.price}</span><span className="text-xs text-[#64748b]">/ {billingCycle === 'annual' ? 'year' : 'month'}</span></div><p className="mt-2 text-xs text-[#64748b]">{billingCycle === 'annual' ? 'Billed annually' : 'Billed monthly'}</p>
               <ul className="my-7 flex-1 space-y-3">{tier.features.map(feature=><li key={feature} className="flex gap-2 text-sm text-[#435348]"><CheckCircle2 className="h-4 w-4 shrink-0 text-[#16834b]"/>{feature}</li>)}</ul>
-              <button type="button" onClick={onStartTrial} className={`w-full rounded-xl px-4 py-3 text-sm font-bold transition ${tier.featured?'bg-[#16834b] text-white hover:bg-[#116d3e]':'border border-[#cbd9cf] bg-white text-[#15221b] hover:border-[#16834b] hover:text-[#16834b]'}`}>Start 7-Day Free Trial</button>
+              <button type="button" onClick={onStartTrial} className={`w-full rounded-xl px-4 py-3 text-sm font-bold transition ${tier.featured?'bg-[#C6F54A] text-[#090B0D] hover:bg-[#d4ff68]':'border border-[#cbd5e1] bg-white text-[#0f172a] hover:border-[#0f172a]'}`}>Start 7-Day Free Trial</button>
             </article>)}
           </div>
           <p className="mt-7 text-center text-xs text-[#718078]">Explore your workspace with a 7-day free trial. Media spend is funded separately.</p>
@@ -209,7 +202,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
       <section className="bg-[#f4f7f5] py-20 lg:py-24">
         <div className="mx-auto max-w-[900px] px-5 sm:px-8">
           <div className="mb-10 text-center"><p className="mb-3 text-xs font-extrabold uppercase tracking-[0.18em] text-[#16834b]">Frequently asked questions</p><h2 className="text-3xl font-extrabold tracking-tight text-[#15221b] sm:text-4xl">A few things you may want to know.</h2></div>
-          <div className="divide-y divide-[#dfe7e1] rounded-2xl border border-[#e1e9e3] bg-white px-6">
+          <div className="divide-y divide-[#dfe7e1] rounded-lg border border-[#e2e8f0] bg-white px-6">
             {faqs.map((faq,i)=><details key={faq.q} className="group py-5" open={i===0}><summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-bold text-[#203126] [&::-webkit-details-marker]:hidden">{faq.q}<span className="text-xl font-normal text-[#16834b] transition group-open:rotate-45">+</span></summary><p className="max-w-[760px] pt-3 text-sm leading-6 text-[#718078]">{faq.a}</p></details>)}
           </div>
         </div>
