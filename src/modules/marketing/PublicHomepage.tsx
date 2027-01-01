@@ -68,9 +68,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
               <button type="button" onClick={onStartTrial} className="group inline-flex items-center justify-center gap-2 rounded-md bg-[#C6F54A] px-6 py-3.5 text-sm font-bold text-[#090B0D] transition hover:bg-[#d4ff68]">
                 Start your workspace <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
               </button>
-              <button type="button" onClick={() => setOverviewOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/5 px-6 py-4 text-sm font-semibold text-white transition hover:bg-white/10">
-                <Play className="h-4 w-4 fill-current" /> Explore the platform
-              </button>
+              <button type="button" onClick={() => scrollToSection("platform")} className="inline-flex items-center gap-2 px-1 py-3 text-sm font-semibold text-white/75 transition hover:text-white">Explore the platform <ArrowRight className="h-4 w-4" /></button>
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium text-[#e0ece4]">
               {['AI-powered work', 'Connected workflows', 'Marketing & media tools'].map((item) => (
@@ -89,11 +87,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
           </div>
         </div>
         <div className="relative z-10 border-t border-white/10 bg-black/10">
-          <div className="mx-auto grid max-w-[1320px] grid-cols-2 gap-5 px-5 py-6 text-center sm:grid-cols-4 sm:px-8">
-            {[['Freelancers','Manage your client work'],['Virtual assistants','Stay on top of every task'],['Agencies','Coordinate teams and campaigns'],['Businesses','Connect everyday operations']].map(([title,desc]) => (
-              <div key={title}><p className="text-sm font-bold text-white">{title}</p><p className="mt-1 text-xs text-[#b8cabe]">{desc}</p></div>
-            ))}
-          </div>
+          <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-center gap-x-8 gap-y-3 px-5 py-5 sm:px-8">{["CRM & CONTACTS","CAMPAIGNS","EMAIL & SOCIAL","AI & AUTOMATION","ANALYTICS"].map((label) => <span key={label} className="text-[11px] font-semibold tracking-[.12em] text-white/55">{label}</span>)}</div>
         </div>
       </section>
 
