@@ -273,6 +273,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, collapsed, onCloseMobi
       )}
 
       <aside
+        data-collapsed={collapsed}
         className={`dsp-sidebar w-[240px] bg-[#090b0d] text-white p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
