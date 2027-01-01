@@ -549,3 +549,247 @@ main textarea:focus-visible {
 .dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:focus-visible{
  outline:2px solid #c6f54a!important;outline-offset:2px
 }
+
+/* ==========================================================================
+   DSP SMART — SIGNATURE ENTERPRISE
+   Shared theme for every authenticated workspace module.
+   Public marketing and standalone authentication pages remain independent.
+   ========================================================================== */
+.dsp-signature-enterprise{
+  --dsp-green:#c6f54a;
+  --dsp-accent:#c6f54a;
+  --dsp-green-2:#d6ff60;
+  --dsp-green-hover:#b4e638;
+  --dsp-sidebar:#0b0e10;
+  --dsp-sidebar-box:#111719;
+  --dsp-sidebar-line:#252d2f;
+  --dsp-ink:#f1f5f1;
+  --dsp-muted:#9ba79f;
+  --dsp-line:#293235;
+  --dsp-bg:#090b0d;
+  --dsp-white:#111719;
+  --dsp-soft:rgba(198,245,74,.10);
+  --dsp-shadow:0 12px 30px rgba(0,0,0,.18);
+  min-height:100vh;
+  color:#edf2ee!important;
+  background:#090b0d!important;
+}
+.dsp-signature-enterprise>main{
+  min-height:100vh;
+  background:radial-gradient(ellipse at 78% 0%,rgba(198,245,74,.045),transparent 34%),#090b0d!important;
+  color:#edf2ee!important;
+}
+.dsp-signature-enterprise>main>.dsp-workspace-content{
+  width:100%;max-width:1680px;padding-top:26px;
+}
+
+/* Left navigation: white labels on charcoal, lime only for the current destination. */
+.dsp-signature-enterprise>aside{
+  width:272px!important;
+  padding:20px 14px!important;
+  background:#0b0e10!important;
+  color:#e9efea!important;
+  border-right:1px solid #252d2f!important;
+  box-shadow:14px 0 38px rgba(0,0,0,.12);
+}
+.dsp-signature-enterprise>aside strong{color:#f8faf7!important}
+.dsp-signature-enterprise>aside>div:first-of-type{border-color:#252d2f!important}
+.dsp-signature-enterprise>aside nav button{
+  min-height:40px;
+  padding:8px 10px!important;
+  border:1px solid transparent!important;
+  border-radius:9px!important;
+  background:transparent!important;
+  color:#e1e7e2!important;
+  box-shadow:none!important;
+  transition:background .16s ease,color .16s ease,border-color .16s ease;
+}
+.dsp-signature-enterprise>aside nav button:hover:not(:disabled){
+  background:#171e1b!important;color:#fff!important;border-color:#27342d!important;
+}
+.dsp-signature-enterprise>aside nav button[aria-current="page"]{
+  background:rgba(198,245,74,.12)!important;
+  color:#d5ff45!important;
+  border-color:rgba(198,245,74,.18)!important;
+  box-shadow:inset 3px 0 #c6f54a!important;
+  font-weight:700!important;
+}
+.dsp-signature-enterprise>aside nav button:disabled{
+  background:transparent!important;color:#77837b!important;opacity:.48!important;
+}
+.dsp-signature-enterprise>aside nav button>span{color:inherit}
+.dsp-signature-enterprise>aside nav button>span:nth-child(2){
+  flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.dsp-signature-enterprise>aside nav button:focus-visible{
+  outline:2px solid #c6f54a!important;outline-offset:2px;
+}
+.dsp-signature-enterprise>aside select{
+  background:#111719!important;color:#f3f6f2!important;border:1px solid #303a3d!important;
+}
+.dsp-signature-enterprise>aside label,
+.dsp-signature-enterprise>aside small,
+.dsp-signature-enterprise>aside [class*="text-[#829d8b]"],
+.dsp-signature-enterprise>aside [class*="text-[#9fb6a5]"],
+.dsp-signature-enterprise>aside [class*="text-[#9fb5a5]"]{color:#9ba79f!important}
+.dsp-signature-enterprise>aside [class*="border-[#294033]"],
+.dsp-signature-enterprise>aside [class*="border-[#31513c]"]{border-color:#252d2f!important}
+
+/* Topbar, workspace switcher, search and utility controls. */
+.dsp-signature-enterprise>main>header{
+  height:64px!important;
+  padding-inline:clamp(14px,2.2vw,34px)!important;
+  background:rgba(11,14,16,.96)!important;
+  border-color:#252d2f!important;
+  color:#edf2ee!important;
+  backdrop-filter:blur(16px);
+}
+.dsp-signature-enterprise>main>header button{
+  background:#111719!important;color:#dce4de!important;border-color:#303a3d!important;
+}
+.dsp-signature-enterprise>main>header button:hover{
+  background:#1a2220!important;border-color:#56633a!important;
+}
+.dsp-signature-enterprise>main>header input{
+  background:#111719!important;color:#f3f6f2!important;border-color:#303a3d!important;
+}
+.dsp-signature-enterprise>main>header input::placeholder{color:#87938b!important}
+
+/* Module headings, body copy, labels and breadcrumbs. */
+.dsp-signature-enterprise main h1,
+.dsp-signature-enterprise main h2,
+.dsp-signature-enterprise main h3,
+.dsp-signature-enterprise main h4,
+.dsp-signature-enterprise main h5,
+.dsp-signature-enterprise main strong{color:#f2f6f2}
+.dsp-signature-enterprise main p,
+.dsp-signature-enterprise main small{color:#a2aea6}
+.dsp-signature-enterprise main [class*="text-[#15221b]"],
+.dsp-signature-enterprise main [class*="text-[#10120e]"],
+.dsp-signature-enterprise main [class*="text-[#10251a]"],
+.dsp-signature-enterprise main [class*="text-[#26382d]"],
+.dsp-signature-enterprise main [class*="text-[#33453a]"]{color:#edf2ee!important}
+.dsp-signature-enterprise main [class*="text-[#52635a]"],
+.dsp-signature-enterprise main [class*="text-[#647168]"],
+.dsp-signature-enterprise main [class*="text-[#69776e]"],
+.dsp-signature-enterprise main [class*="text-[#718078]"],
+.dsp-signature-enterprise main [class*="text-[#829087]"],
+.dsp-signature-enterprise main [class*="text-[#87958c]"],
+.dsp-signature-enterprise main [class*="text-[#89968e]"]{color:#9ba79f!important}
+.dsp-signature-enterprise main [class*="text-[#16834b]"],
+.dsp-signature-enterprise main [class*="text-[#17683c]"],
+.dsp-signature-enterprise main [class*="text-[#239400]"],
+.dsp-signature-enterprise main [class*="text-[#4e8c34]"]{color:#c6f54a!important}
+
+/* Convert legacy light panels/cards to dark elevated surfaces throughout every module. */
+.dsp-signature-enterprise main [class*="bg-white"],
+.dsp-signature-enterprise main [class*="bg-[#fffefa]"],
+.dsp-signature-enterprise main [class*="bg-[#fafcfb]"],
+.dsp-signature-enterprise main [class*="bg-[#fbfdfb]"],
+.dsp-signature-enterprise main [class*="bg-[#f7faf8]"],
+.dsp-signature-enterprise main [class*="bg-[#f8faf8]"],
+.dsp-signature-enterprise main [class*="bg-[#f5f8f6]"],
+.dsp-signature-enterprise main [class*="bg-[#f7f9f7]"],
+.dsp-signature-enterprise main [class*="bg-[#f0f3f1]"],
+.dsp-signature-enterprise main [class*="bg-[#f1f4f2]"],
+.dsp-signature-enterprise main [class*="bg-[#edf2ee]"]{
+  background:#111719!important;
+}
+.dsp-signature-enterprise main [class*="border-[#e6ece8]"],
+.dsp-signature-enterprise main [class*="border-[#eef2ef]"],
+.dsp-signature-enterprise main [class*="border-[#eff3f0]"],
+.dsp-signature-enterprise main [class*="border-[#dfe7e1]"],
+.dsp-signature-enterprise main [class*="border-[#dce5df]"],
+.dsp-signature-enterprise main [class*="border-[#edf1ee]"],
+.dsp-signature-enterprise main [class*="border-[#e5ece7]"],
+.dsp-signature-enterprise main [class*="border-[#eae8df]"]{border-color:#293235!important}
+.dsp-signature-enterprise main [class*="shadow-"]{box-shadow:0 10px 28px rgba(0,0,0,.16)!important}
+.dsp-signature-enterprise main :is(div,section,article)[class*="bg-white"][class*="rounded-"],
+.dsp-signature-enterprise main :is(div,section,article)[class*="bg-[#fafcfb]"][class*="rounded-"],
+.dsp-signature-enterprise main :is(div,section,article)[class*="bg-[#f7faf8]"][class*="rounded-"]{
+  border-color:#293235!important;border-radius:13px;
+}
+.dsp-signature-enterprise main :is(div,section,article)[class*="bg-white"][class*="rounded-"]:hover{
+  border-color:#3b4940!important;
+}
+
+/* Tables, list rows, tabs and secondary buttons. */
+.dsp-signature-enterprise main table thead,
+.dsp-signature-enterprise main [class*="bg-[#f5f8f6]"],
+.dsp-signature-enterprise main [class*="bg-[#fafcfb]"]{background:#151c1e!important}
+.dsp-signature-enterprise main table th{color:#9eaaa2!important}
+.dsp-signature-enterprise main table td{color:#d8e0da!important;border-color:#293235!important}
+.dsp-signature-enterprise main table tbody tr:hover{background:rgba(198,245,74,.045)!important}
+.dsp-signature-enterprise main [class*="divide-[#eff3f0]"]>*+*{border-color:#293235!important}
+.dsp-signature-enterprise main button[class*="bg-white"],
+.dsp-signature-enterprise main button[class*="bg-[#fafcfb]"],
+.dsp-signature-enterprise main button[class*="bg-[#f7faf8]"]{
+  background:#172022!important;color:#e4ece6!important;border-color:#354144!important;
+}
+.dsp-signature-enterprise main button[class*="bg-white"]:hover,
+.dsp-signature-enterprise main button[class*="bg-[#fafcfb]"]:hover{
+  background:#202b2d!important;border-color:#53634b!important;
+}
+
+/* Primary actions use the reference's neon-lime treatment. */
+.dsp-signature-enterprise main button[class*="bg-[#16834b]"],
+.dsp-signature-enterprise main button[class*="bg-[#116d3e]"],
+.dsp-signature-enterprise main button[class*="bg-[#20a15d]"]{
+  background:#c6f54a!important;color:#10140a!important;border-color:#c6f54a!important;
+}
+.dsp-signature-enterprise main button[class*="bg-[#16834b]"]:hover,
+.dsp-signature-enterprise main button[class*="bg-[#116d3e]"]:hover{
+  background:#d7ff60!important;
+}
+.dsp-signature-enterprise main [class*="bg-[#eaf5ee]"],
+.dsp-signature-enterprise main [class*="bg-[#edf6f0]"],
+.dsp-signature-enterprise main [class*="bg-[#f5fbf7]"]{
+  background:rgba(198,245,74,.10)!important;
+}
+.dsp-signature-enterprise main [class*="ring-[#16834b]"]{--tw-ring-color:#c6f54a!important}
+
+/* Inputs, selects, textareas, dropdown menus and keyboard focus. */
+.dsp-signature-enterprise main input:not([type="checkbox"]):not([type="radio"]),
+.dsp-signature-enterprise main select,
+.dsp-signature-enterprise main textarea{
+  background:#0d1214!important;color:#f1f5f1!important;border-color:#303a3d!important;
+  border-radius:9px;
+}
+.dsp-signature-enterprise main input::placeholder,
+.dsp-signature-enterprise main textarea::placeholder{color:#78857d!important}
+.dsp-signature-enterprise main select option{background:#111719;color:#f1f5f1}
+.dsp-signature-enterprise main input:focus,
+.dsp-signature-enterprise main select:focus,
+.dsp-signature-enterprise main textarea:focus{
+  border-color:#a9d83e!important;box-shadow:0 0 0 3px rgba(198,245,74,.12)!important;
+}
+.dsp-signature-enterprise main button:focus-visible,
+.dsp-signature-enterprise main a:focus-visible,
+.dsp-signature-enterprise main input:focus-visible,
+.dsp-signature-enterprise main select:focus-visible,
+.dsp-signature-enterprise main textarea:focus-visible{
+  outline:2px solid #c6f54a!important;outline-offset:3px;
+}
+
+/* Keep warning, error and success states distinguishable and accessible. */
+.dsp-signature-enterprise main [class*="bg-[#fff0f0]"],
+.dsp-signature-enterprise main [class*="bg-[#fff7e6]"],
+.dsp-signature-enterprise main [class*="bg-[#fff5e5]"]{background:#241719!important}
+.dsp-signature-enterprise main [class*="text-[#b34848]"],
+.dsp-signature-enterprise main [class*="text-[#c14b4b]"]{color:#ff9696!important}
+.dsp-signature-enterprise main [class*="text-[#a96a12]"],
+.dsp-signature-enterprise main [class*="text-[#986019]"]{color:#f3c36c!important}
+.dsp-signature-enterprise main [class*="text-[#17683c]"]{color:#c6f54a!important}
+
+/* Responsive shell, calendar overflow and mobile navigation. */
+@media(max-width:767px){
+  .dsp-signature-enterprise>main{margin-left:0!important}
+  .dsp-signature-enterprise>main>.dsp-workspace-content{padding:18px 14px 38px!important}
+  .dsp-signature-enterprise>aside{width:min(286px,86vw)!important}
+  .dsp-signature-enterprise>main>header{height:62px!important;padding-inline:12px!important}
+}
+@media(prefers-reduced-motion:reduce){
+  .dsp-signature-enterprise *,
+  .dsp-signature-enterprise *:before,
+  .dsp-signature-enterprise *:after{transition-duration:.01ms!important;animation-duration:.01ms!important}
+}
