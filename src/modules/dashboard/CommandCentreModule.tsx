@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Building2, Target, CreditCard, Sparkles, Plus, FileBarChart2 } from 'lucide-react';
+import { Building2, Target, CreditCard, Sparkles, Plus, FileBarChart2, Users, Workflow, Mail, CalendarDays, ArrowUpRight, ChevronRight, CircleCheck, Activity } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest, formatMoneyMinor } from '../../services/apiClient';
 import { PageHeader, StatCard, StatusLabel, ModalShell } from '../../components/ui/DataPrimitives';
@@ -98,157 +98,122 @@ export const CommandCentreModule: React.FC = () => {
         }
       />
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-        <StatCard
-          label="Accessible workspaces"
-          value={organizations.length}
-          detail={`${clientOrgs.length} client organizations`}
-          icon={<Building2 className="w-4 h-4" />}
-        />
-        <StatCard
-          label="Managed pipeline"
-          value={formatMoneyMinor(totalPipelineMinor)}
-          detail={`${opportunities.length} active opportunities`}
-          icon={<Target className="w-4 h-4" />}
-        />
+      {/* Executive metrics: only values returned by the active workspace are shown. */}
+      <section className="dsp-dashboard-kpis" aria-label="Workspace overview metrics">
+        <div className="dsp-dashboard-kpi">
+          <div className="dsp-dashboard-kpi-top"><span>Accessible workspaces</span><span className="dsp-dashboard-icon"><Building2 size={16}/></span></div>
+          <strong>{organizations.length}</strong>
+          <small>{clientOrgs.length} client organizations</small>
+        </div>
+        <div className="dsp-dashboard-kpi">
+          <div className="dsp-dashboard-kpi-top"><span>Managed pipeline</span><span className="dsp-dashboard-icon"><Target size={16}/></span></div>
+          <strong>{formatMoneyMinor(totalPipelineMinor)}</strong>
+          <small>{opportunities.length} active opportunities</small>
+        </div>
         {isPlatformAdmin && workspace?.permissions.includes('*') && (
-          <StatCard
-            label="Verified revenue"
-            value={formatMoneyMinor(verifiedRevenueMinor)}
-            detail="Confirmed platform-admin ledger scope"
-            icon={<CreditCard className="w-4 h-4" />}
-          />
+          <div className="dsp-dashboard-kpi">
+            <div className="dsp-dashboard-kpi-top"><span>Verified revenue</span><span className="dsp-dashboard-icon"><CreditCard size={16}/></span></div>
+            <strong>{formatMoneyMinor(verifiedRevenueMinor)}</strong>
+            <small>Verified platform ledger</small>
+          </div>
         )}
-        <StatCard
-          label="AI brain executions"
-          value={aiCount}
-          detail="Audit-logged & policy gated"
-          icon={<Sparkles className="w-4 h-4" />}
-        />
-      </div>
+        <div className="dsp-dashboard-kpi">
+          <div className="dsp-dashboard-kpi-top"><span>AI executions</span><span className="dsp-dashboard-icon"><Sparkles size={16}/></span></div>
+          <strong>{aiCount}</strong>
+          <small>Audit-logged executions</small>
+        </div>
+      </section>
 
-      {/* Live workspace health only. No synthetic performance charts or sample metrics. */}
-      <div className="grid grid-cols-1 gap-4 mb-4">
-        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)] min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-[14px] font-bold text-[#15221b] m-0">Workspace health</h3>
-            <span className="text-[11px] text-[#718078] tabular-nums">{organizations.length} accessible</span>
+      <section className="dsp-dashboard-actions" aria-label="Quick actions">
+        <div className="dsp-dashboard-section-intro">
+          <div><span className="dsp-dashboard-eyebrow">WORKSPACE SHORTCUTS</span><h2>Move work forward</h2></div>
+          <span className="dsp-dashboard-muted">Jump into a key workflow</span>
+        </div>
+        <div className="dsp-dashboard-action-grid">
+          {[
+            { label: 'CRM & pipeline', note: 'Manage relationships', icon: Users, action: () => setCurrentSection('crm') },
+            { label: 'Marketing campaigns', note: 'Plan and optimise', icon: Activity, action: () => setCurrentSection('marketing') },
+            { label: 'Email studio', note: 'Build email campaigns', icon: Mail, action: () => setCurrentSection('email_marketing') },
+            { label: 'Automations', note: 'Connect workflows', icon: Workflow, action: () => setCurrentSection('automation') },
+            { label: 'Content studio', note: 'Plan social content', icon: CalendarDays, action: () => setCurrentSection('content') },
+          ].map(({ label, note, icon: Icon, action }) => (
+            <button key={label} type="button" onClick={action} className="dsp-dashboard-action">
+              <span className="dsp-dashboard-action-icon"><Icon size={17}/></span>
+              <span className="dsp-dashboard-action-copy"><strong>{label}</strong><small>{note}</small></span>
+              <ChevronRight size={15} className="dsp-dashboard-action-arrow"/>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="dsp-dashboard-main-grid">
+        <div className="dsp-dashboard-panel">
+          <div className="dsp-dashboard-panel-head">
+            <div><span className="dsp-dashboard-eyebrow">OPERATING STATUS</span><h2>Workspace health</h2><p>Live status across the workspaces you can access.</p></div>
+            <span className="dsp-dashboard-count">{organizations.length} workspaces</span>
           </div>
           {organizations.length === 0 ? (
-            <p className="text-xs text-[#718078] py-4">No accessible workspaces are available for this account.</p>
+            <div className="dsp-dashboard-empty">No accessible workspaces are available for this account.</div>
           ) : (
-            <div className="divide-y divide-[#eff3f0]">
-              {organizations.slice(0, 6).map((org) => {
+            <div className="dsp-dashboard-workspace-list">
+              {organizations.slice(0, 8).map((org) => {
                 const tone = org.healthState === 'Review' ? 'warning' : org.healthState === 'Attention' ? 'danger' : org.healthState === 'Trial' ? 'warning' : 'success';
                 return (
-                  <button key={org.id} onClick={() => switchOrganization(org.id)} className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#fafcfb] transition-colors cursor-pointer">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-[9px] bg-[#edf6f0] text-[#17683c] flex items-center justify-center font-extrabold text-[11px] shrink-0">{org.name.slice(0, 1).toUpperCase()}</div>
-                      <div className="min-w-0">
-                        <strong className="text-[12px] text-[#15221b] block truncate">{org.name}</strong>
-                        <span className="text-[11px] text-[#718078] block truncate">{org.healthNote}</span>
-                      </div>
-                    </div>
-                    <StatusLabel label={org.healthState} tone={tone} />
+                  <button key={org.id} onClick={() => switchOrganization(org.id)} className="dsp-dashboard-workspace-row">
+                    <span className="dsp-dashboard-org-mark">{org.name.slice(0, 1).toUpperCase()}</span>
+                    <span className="dsp-dashboard-org-copy"><strong>{org.name}</strong><small>{org.healthNote || 'Workspace status'}</small></span>
+                    <StatusLabel label={org.healthState} tone={tone}/>
+                    <ChevronRight size={15} className="dsp-dashboard-action-arrow"/>
                   </button>
                 );
               })}
             </div>
           )}
+          {organizations.length > 8 && <button type="button" onClick={() => setCurrentSection('clients')} className="dsp-dashboard-panel-link">View all workspaces <ArrowUpRight size={14}/></button>}
         </div>
-      </div>
 
-      {/* Priority Actions & AI Recommendations */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-[14px] font-bold text-[#15221b] m-0">Priority actions</h3>
-            <button
-              onClick={() => setCurrentSection('team')}
-              className="px-2.5 py-1 rounded-md border border-[#e6ece8] text-[11px] font-semibold text-[#33453a] hover:bg-[#f5f8f6] cursor-pointer"
-            >
-              View all
-            </button>
+        <div className="dsp-dashboard-panel">
+          <div className="dsp-dashboard-panel-head">
+            <div><span className="dsp-dashboard-eyebrow">TEAM OPERATIONS</span><h2>Priority actions</h2><p>Items requiring attention or approval.</p></div>
+            <span className="dsp-dashboard-count">{tasksAndApprovals.filter((t) => t.status === 'pending').length} pending</span>
           </div>
           {tasksAndApprovals.length === 0 ? (
-            <p className="text-xs text-[#718078] py-4">No priority tasks in this workspace.</p>
+            <div className="dsp-dashboard-empty"><CircleCheck size={20}/><span>You're all caught up. No priority tasks in this workspace.</span></div>
           ) : (
-            <div className="divide-y divide-[#eff3f0]">
-              {tasksAndApprovals.slice(0, 5).map((item) => {
-                const tone =
-                  item.status === 'approved' || item.status === 'completed'
-                    ? 'success'
-                    : item.priority === 'urgent'
-                    ? 'danger'
-                    : 'warning';
-                return (
-                  <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <strong className="text-[12px] text-[#15221b] block truncate">
-                        {item.title}
-                      </strong>
-                      <span className="text-[11px] text-[#718078]">
-                        {item.organizationName} · {item.category}
-                      </span>
-                    </div>
-                    <StatusLabel
-                      label={
-                        item.status === 'pending'
-                          ? item.dueLabel
-                          : item.status.replace('_', ' ')
-                      }
-                      tone={tone}
-                    />
-                  </div>
-                );
+            <div className="dsp-dashboard-task-list">
+              {tasksAndApprovals.slice(0, 6).map((item) => {
+                const tone = item.status === 'approved' || item.status === 'completed' ? 'success' : item.priority === 'urgent' ? 'danger' : 'warning';
+                return <div key={item.id} className="dsp-dashboard-task-row">
+                  <span className={`dsp-dashboard-task-dot ${tone}`}/>
+                  <span className="dsp-dashboard-task-copy"><strong>{item.title}</strong><small>{item.organizationName} · {item.category}</small></span>
+                  <StatusLabel label={item.status === 'pending' ? item.dueLabel : item.status.replace('_', ' ')} tone={tone}/>
+                </div>;
               })}
             </div>
           )}
+          <button type="button" onClick={() => setCurrentSection('team')} className="dsp-dashboard-panel-link">Open team & approvals <ArrowUpRight size={14}/></button>
         </div>
+      </section>
 
-        <div className="bg-white border border-[#e6ece8] rounded-[13px] p-4 shadow-[0_10px_35px_rgba(23,49,34,0.04)]">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-[14px] font-bold text-[#15221b] m-0">
-              AI growth recommendations
-            </h3>
-            <StatusLabel label="DSP AI" tone="success" />
-          </div>
-          <div className="divide-y divide-[#eff3f0]">
-            {[
-              {
-                title: 'Re-engage dormant pipeline leads',
-                detail: `${
-                  opportunities.filter((o) => o.stageName === 'New Lead' || o.stageName === 'Contacted').length
-                } active leads ready for structured follow-up.`,
-              },
-              {
-                title: 'Review pending campaign & ad approvals',
-                detail: `${
-                  tasksAndApprovals.filter((t) => t.itemKind === 'approval' && t.status === 'pending').length
-                } high-impact items awaiting human sign-off.`,
-              },
-              {
-                title: 'Audit channel consent & deliverability',
-                detail: 'Ensure WhatsApp & email sequences only target opted-in contacts.',
-              },
-            ].map((rec) => (
-              <div key={rec.title} className="py-2.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <strong className="text-[12px] text-[#15221b] block">{rec.title}</strong>
-                  <span className="text-[11px] text-[#718078] block">{rec.detail}</span>
-                </div>
-                <button
-                  onClick={() => setCurrentSection('ai')}
-                  className="px-3 py-1.5 rounded-lg bg-[#eaf5ee] border border-[#d4ebdc] text-[#17683c] text-[11px] font-bold hover:bg-[#dcefe3] shrink-0 cursor-pointer"
-                >
-                  Open AI
-                </button>
-              </div>
-            ))}
-          </div>
+      <section className="dsp-dashboard-panel dsp-dashboard-ai-panel">
+        <div className="dsp-dashboard-panel-head">
+          <div><span className="dsp-dashboard-eyebrow">PADDY AI · OPERATIONAL GUIDANCE</span><h2>Growth opportunities to review</h2><p>Contextual prompts based on current workspace records. Review before taking action.</p></div>
+          <span className="dsp-dashboard-ai-mark"><Sparkles size={17}/> Paddy AI</span>
         </div>
-      </div>
+        <div className="dsp-dashboard-recommendations">
+          {[
+            { title: 'Re-engage dormant pipeline leads', detail: `${opportunities.filter((o) => o.stageName === 'New Lead' || o.stageName === 'Contacted').length} leads are currently in early pipeline stages.`, action: 'Review CRM', section: 'crm' as const },
+            { title: 'Resolve pending campaign and ad approvals', detail: `${tasksAndApprovals.filter((t) => t.itemKind === 'approval' && t.status === 'pending').length} approval items are awaiting a decision.`, action: 'Review approvals', section: 'team' as const },
+            { title: 'Check channel consent and deliverability', detail: 'Review audience consent and connected-channel health before launching outreach.', action: 'Open integrations', section: 'integrations' as const },
+          ].map((rec) => (
+            <div key={rec.title} className="dsp-dashboard-recommendation">
+              <span className="dsp-dashboard-recommendation-icon"><Sparkles size={15}/></span>
+              <div><strong>{rec.title}</strong><p>{rec.detail}</p></div>
+              <button type="button" onClick={() => setCurrentSection(rec.section)}>{rec.action}<ArrowUpRight size={14}/></button>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <ModalShell
         isOpen={showCreateModal}
