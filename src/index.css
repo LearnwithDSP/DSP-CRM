@@ -419,3 +419,133 @@ main textarea:focus-visible {
  .dsp-signature-shell.dsp-signature-dashboard-active *:before,
  .dsp-signature-shell.dsp-signature-dashboard-active *:after{transition-duration:.01ms!important;animation-duration:.01ms!important}
 }
+
+
+/* Content Studio — intentionally composed dark surfaces (not a blanket dark-mode filter). */
+.dsp-content-studio{color:#e8eee9;min-width:0}
+.dsp-content-studio h1{font-size:clamp(1.8rem,2.6vw,2.35rem)!important;line-height:1.08!important;letter-spacing:-.045em!important;color:#f6f8f5!important;font-weight:750!important}
+.dsp-content-studio h2,.dsp-content-studio h3{color:#f2f6f2!important;letter-spacing:-.025em}
+.dsp-content-studio p{color:#a3aea6}
+.dsp-content-studio [class*="text-[#15221b]"],
+.dsp-content-studio [class*="text-[#33453a]"]{color:#e7eee8!important}
+.dsp-content-studio [class*="text-[#52635a]"],
+.dsp-content-studio [class*="text-[#647168]"],
+.dsp-content-studio [class*="text-[#718078]"],
+.dsp-content-studio [class*="text-[#829087]"]{color:#98a69d!important}
+
+/* KPI cards and calendar container */
+.dsp-content-studio [class*="grid-cols-2"]>div[class*="rounded"],
+.dsp-content-studio [class*="grid-cols-3"]>div[class*="rounded"],
+.dsp-content-studio [class*="grid-cols-5"]>div[class*="rounded"]{
+ background:linear-gradient(145deg,#141b1d,#101517)!important;
+ border:1px solid #2c3739!important;border-radius:13px!important;
+ box-shadow:0 8px 24px rgba(0,0,0,.14)!important
+}
+.dsp-content-studio [class*="grid-cols-5"]>div[class*="rounded"]{min-width:0}
+.dsp-content-studio [class*="border-b"][class*="mb-5"]{border-color:#283235!important}
+.dsp-content-studio [class*="inline-flex"][class*="rounded-lg"][class*="bg-white"]{
+ background:#111719!important;border-color:#303b3e!important
+}
+.dsp-content-studio button[class*="bg-[#16834b]"]{
+ background:#c6f54a!important;color:#10140a!important;border-color:#c6f54a!important
+}
+.dsp-content-studio button[class*="bg-[#16834b]"]:hover{background:#d8ff66!important}
+.dsp-content-studio button[class*="bg-white"]{
+ background:#172022!important;color:#e4ece6!important;border-color:#354144!important
+}
+.dsp-content-studio button[class*="bg-white"]:hover{background:#202b2d!important;border-color:#71834b!important}
+
+/* Month calendar: legible dark day tiles, clear date hierarchy and no white flashes */
+.dsp-content-studio [class*="min-h-[124px]"]{
+ min-height:116px!important;padding:10px!important;border-radius:10px!important;
+ background:#151d1f!important;border-color:#303b3e!important;opacity:1!important;
+ transition:border-color .16s ease,background .16s ease,transform .16s ease
+}
+.dsp-content-studio [class*="min-h-[124px]"]:hover{
+ background:#192326!important;border-color:#596d42!important
+}
+.dsp-content-studio [class*="min-h-[124px]"][class*="opacity-60"]{
+ background:#0e1416!important;border-color:#252e31!important;opacity:.58!important
+}
+.dsp-content-studio [class*="min-h-[124px]"]>div:first-child>span{
+ color:#dce6de!important;font-size:12px!important;font-weight:700!important
+}
+.dsp-content-studio [class*="min-h-[124px]"]>div:first-child button{color:#a8c95a!important}
+.dsp-content-studio [class*="min-h-[124px]"]>div:first-child button:hover{color:#d7ff58!important}
+.dsp-content-studio [class*="min-h-[124px]"] button[class*="bg-white"]{
+ display:block;background:#202a2c!important;border:1px solid #354144!important;
+ border-radius:8px!important;padding:8px!important;color:#eaf0eb!important;
+ box-shadow:none!important
+}
+.dsp-content-studio [class*="min-h-[124px]"] button[class*="bg-white"]:hover{
+ background:#273436!important;border-color:#8aa34a!important
+}
+.dsp-content-studio [class*="min-h-[124px]"] button[class*="bg-white"] [class*="text-[#647168]"]{color:#aebbb2!important}
+.dsp-content-studio [class*="min-h-[124px]"] button[class*="bg-white"] [class*="text-[#15221b]"]{
+ color:#f1f5f1!important;font-weight:600!important
+}
+.dsp-content-studio [class*="min-h-[124px]"] button[class*="bg-white"] svg{color:#c6f54a!important}
+
+/* Week view and post list use the same surface language */
+.dsp-content-studio [class*="min-h-[260px]"]{
+ background:#141c1e!important;border-color:#303b3e!important;border-radius:12px!important
+}
+.dsp-content-studio [class*="min-h-[260px]"] button[class*="bg-white"]{
+ background:#202a2c!important;border-color:#354144!important;color:#eaf0eb!important
+}
+.dsp-content-studio select,.dsp-content-studio input,.dsp-content-studio textarea{
+ background:#101719!important;color:#edf3ee!important;border:1px solid #354144!important;
+ border-radius:8px!important
+}
+.dsp-content-studio select:focus,.dsp-content-studio input:focus,.dsp-content-studio textarea:focus{
+ border-color:#a9d83e!important;box-shadow:0 0 0 3px rgba(198,245,74,.12)!important
+}
+.dsp-content-studio select option{background:#101719;color:#edf3ee}
+.dsp-content-studio [class*="ring-[#16834b]"]{--tw-ring-color:#c6f54a!important}
+.dsp-content-studio [class*="border-[#e6ece8]"],
+.dsp-content-studio [class*="border-[#eef2ef]"],
+.dsp-content-studio [class*="border-[#dfe7e1]"]{border-color:#303b3e!important}
+.dsp-content-studio [class*="bg-[#f7faf8]"],
+.dsp-content-studio [class*="bg-[#fbfcfb]"]{background:#151d1f!important}
+.dsp-content-studio [class*="text-[#16834b]"]{color:#c6f54a!important}
+
+/* Status chips retain their semantic colours without bright, oversized blocks. */
+.dsp-content-studio [data-status="warning"]{background:rgba(216,157,65,.14)!important;color:#efc477!important}
+.dsp-content-studio [data-status="success"]{background:rgba(122,190,91,.14)!important;color:#b7e68a!important}
+.dsp-content-studio [data-status="danger"]{background:rgba(225,95,95,.14)!important;color:#ff9b9b!important}
+.dsp-content-studio [data-status="neutral"]{background:#273033!important;color:#c1cbc4!important}
+
+/* Responsive calendar: preserve seven-day navigation with deliberate horizontal scroll on small screens. */
+@media(max-width:767px){
+ .dsp-content-studio [class*="min-h-[124px]"]{min-height:104px!important;padding:7px!important}
+ .dsp-content-studio [class*="grid-cols-5"]{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .dsp-content-studio [class*="grid-cols-5"]>div:last-child{grid-column:span 2}
+}
+@media(prefers-reduced-motion:reduce){.dsp-content-studio *{transition:none!important}}
+
+/* Navigation correction: hover styling must never make every item look selected. */
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button{
+ background:transparent!important;color:#b8c3bb!important;box-shadow:none!important;
+ border:1px solid transparent!important;min-height:38px;padding:8px 10px!important;
+ border-radius:8px!important;gap:10px!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:hover:not(:disabled){
+ background:#151d1b!important;color:#f2f6f2!important;border-color:#27342d!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button[aria-current="page"]{
+ background:rgba(198,245,74,.12)!important;color:#d2fb55!important;
+ border-color:rgba(198,245,74,.18)!important;
+ box-shadow:inset 3px 0 #c6f54a!important;font-weight:700!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:disabled{
+ opacity:.42!important;background:transparent!important;color:#839087!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button>span:nth-child(2){
+ flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button>span:nth-child(3){
+ font-size:9px!important;letter-spacing:.04em!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:focus-visible{
+ outline:2px solid #c6f54a!important;outline-offset:2px
+}

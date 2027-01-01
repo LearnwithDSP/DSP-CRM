@@ -333,6 +333,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                         key={item.key}
                         disabled={item.status === 'Coming soon'}
                         aria-disabled={item.status === 'Coming soon'}
+                        aria-current={isActive ? 'page' : undefined}
                         title={item.status === 'Coming soon' ? 'This module is not available yet.' : undefined}
                         onClick={() => {
                           if (item.status === 'Coming soon') return;
