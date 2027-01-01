@@ -880,3 +880,35 @@ main textarea:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+
+/* Emergency layout correction: all shell grid children span the workspace. */
+.dsp-signature-enterprise .dsp-workspace-grid > * { grid-column: 1 / -1 !important; width: 100%; min-width: 0; }
+.dsp-signature-enterprise .dsp-workspace-content { width: 100%; max-width: none; min-width: 0; }
+.dsp-signature-enterprise > main { flex: 1 1 0%; min-width: 0; }
+.dsp-signature-enterprise.sidebar-collapsed > aside { width: 72px !important; padding-inline: 8px !important; }
+.dsp-signature-enterprise.sidebar-collapsed > main { margin-left: 72px !important; }
+.dsp-signature-enterprise .dsp-sidebar-toggle { display:flex; width:100%; height:32px; margin:8px 0; align-items:center; justify-content:center; border:1px solid #293235; border-radius:6px; color:#c6f54a; background:#14191c; cursor:pointer; }
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed > div:first-of-type { justify-content:center; padding-inline:0; }
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed > div:first-of-type > div:last-child,
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed > div:nth-of-type(2),
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed nav > div > div:first-child,
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed nav button > span:not(:first-child),
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed > div:last-child > div:first-child,
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed > div:last-child strong,
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed > div:last-child div div { display:none !important; }
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed nav button { justify-content:center; padding-inline:4px !important; }
+.dsp-signature-enterprise .dsp-sidebar.is-collapsed nav button > span:first-child { margin:0; }
+.dsp-signature-enterprise[data-theme="light"] { --dsp-canvas:#F6F8F7; --dsp-surface:#FFFFFF; --dsp-border:#DCE3DF; --dsp-ink:#090B0D; --dsp-accent:#C6F54A; background:#F6F8F7!important; color:#090B0D!important; }
+.dsp-signature-enterprise[data-theme="light"] > main { background:#F6F8F7!important; color:#090B0D!important; }
+.dsp-signature-enterprise[data-theme="light"] > main > header { background:#fff!important; border-color:#DCE3DF!important; color:#090B0D!important; }
+.dsp-signature-enterprise[data-theme="light"] > main > header button { background:#fff!important; color:#202820!important; border-color:#DCE3DF!important; }
+.dsp-signature-enterprise[data-theme="light"] > main > header input { background:#F6F8F7!important; color:#090B0D!important; border-color:#DCE3DF!important; }
+.dsp-signature-enterprise[data-theme="light"] main h1,.dsp-signature-enterprise[data-theme="light"] main h2,.dsp-signature-enterprise[data-theme="light"] main h3,.dsp-signature-enterprise[data-theme="light"] main h4,.dsp-signature-enterprise[data-theme="light"] main strong { color:#090B0D!important; }
+.dsp-signature-enterprise[data-theme="light"] main p,.dsp-signature-enterprise[data-theme="light"] main span,.dsp-signature-enterprise[data-theme="light"] main small,.dsp-signature-enterprise[data-theme="light"] main label { color:#525C62; }
+.dsp-signature-enterprise[data-theme="light"] main [class*="bg-white"],.dsp-signature-enterprise[data-theme="light"] main [class*="bg-[#fffefa]"],.dsp-signature-enterprise[data-theme="light"] main [class*="bg-[#fafcfb]"] { background:#fff!important; }
+.dsp-signature-enterprise[data-theme="light"] main input,.dsp-signature-enterprise[data-theme="light"] main select,.dsp-signature-enterprise[data-theme="light"] main textarea { background:#fff!important; color:#090B0D!important; border-color:#DCE3DF!important; }
+.dsp-signature-enterprise[data-theme="light"] main table td { color:#202820!important; border-color:#DCE3DF!important; }
+.dsp-signature-enterprise[data-theme="light"] main table th { color:#525C62!important; }
+.dsp-signature-enterprise[data-theme="light"] main [class*="text-[#16834b]"],.dsp-signature-enterprise[data-theme="light"] main [class*="text-[#17683c]"] { color:#5A7D00!important; }
+@media(max-width:767px){ .dsp-signature-enterprise>main { width:100%; } .dsp-signature-enterprise.sidebar-collapsed>aside { width:min(286px,86vw)!important; } }
