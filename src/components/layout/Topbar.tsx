@@ -114,7 +114,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             {activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Workspace'}
           </span>
           <span className="hidden sm:inline mx-1.5">/</span>
-          <b className="text-[#15221b] text-[14px]">{SECTION_LABELS[currentSection]}</b>
+          <b className="text-[var(--dsp-ink)] text-[14px]">{SECTION_LABELS[currentSection]}</b>
         </div>
       </div>
 
@@ -135,7 +135,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           currentSection !== 'upgrade' && (
             <button
               onClick={() => setCurrentSection('upgrade')}
-              className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-[8px] bg-[#16834b] hover:bg-[#116d3e] text-white text-[11px] font-bold cursor-pointer"
+              className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-[8px] bg-[var(--dsp-accent)] hover:brightness-105 text-[#090B0D] text-[11px] font-bold cursor-pointer"
             >
               {billingSummary.isReadOnly ? 'Restore Access' : 'Upgrade Plan'}
             </button>
@@ -161,7 +161,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           onClick={onToggleGuide}
           aria-expanded={guideOpen}
           aria-label={guideOpen ? 'Close section guide' : 'Open section guide'}
-          className={`h-9 rounded-lg border px-3 flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer ${guideOpen ? 'border-[#a9d5b7] bg-[#eef8f1] text-[#17683c]' : 'border-[#e6ece8] bg-white text-[#52635a] hover:bg-[#f5f8f6]'}`}
+          className={`h-9 rounded-lg border px-3 flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer ${guideOpen ? 'border-[#a9d5b7] bg-[#eef8f1] text-[#17683c]' : 'border-[var(--dsp-border)] bg-[var(--dsp-surface)] text-[var(--dsp-ink)] hover:bg-[#f5f8f6]'}`}
         >
           <BookOpen className="w-4 h-4"/>
           <span className="hidden sm:inline">Guide</span>
