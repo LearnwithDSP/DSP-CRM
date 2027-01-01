@@ -34,6 +34,7 @@ import { HelpTip } from '../ui/HelpTip';
 
 interface SidebarProps {
   isOpen: boolean;
+  collapsed: boolean;
   onCloseMobile: () => void;
 }
 
@@ -68,7 +69,7 @@ export const SECTION_LABELS: Partial<Record<NavSectionKey, string>> = {
   platform_admin: 'Platform Control Centre',
 };
 
-export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ isOpen, collapsed, onCloseMobile }) => {
   const {
     user,
     isPlatformAdmin,
@@ -272,7 +273,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
       )}
 
       <aside
-        className={`w-[240px] bg-[#090b0d] text-white p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
+        className={`dsp-sidebar w-[240px] bg-[#090b0d] text-white p-[20px_14px] flex flex-col fixed inset-y-0 left-0 z-40 overflow-y-auto transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
