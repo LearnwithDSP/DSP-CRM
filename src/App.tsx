@@ -13,7 +13,7 @@ import { PublicSalesPage } from './modules/marketing/PublicSalesPage';
 import { SalesThankYouPage } from './modules/marketing/SalesThankYouPage';
 import { HelpCenter } from './modules/marketing/HelpCenter';
 import { LegalPage } from './modules/marketing/LegalPage';
-import { Sidebar } from './components/layout/Sidebar';
+import { Sidebar, SECTION_LABELS } from './components/layout/Sidebar';
 import { isComingSoonSection } from './utils/sectionAvailability';
 import { canonicalPlatformAdminPortalPath, isPlatformAdminPortalPath } from './utils/platformAdminRouting';
 import { Topbar } from './components/layout/Topbar';
@@ -95,12 +95,25 @@ const DspSmartShell: React.FC = () => {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickActionOpen, setQuickActionOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [publicView, setPublicView] = useState<PublicView>(resolveInitialPublicView);
   const [isStaffInviteRoute, setIsStaffInviteRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/staff-invite')
   );
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandPaletteOpen(true);
+      }
+      if (event.key === 'Escape') setCommandPaletteOpen(false);
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
 
   const sectionPermissions: Record<string, string[]> = {
     dashboard: ['reports.read','org.manage','dashboard.read'], clients: ['org.manage','clients.read'],
@@ -464,19 +477,15 @@ const DspSmartShell: React.FC = () => {
     <div className="dsp-signature-shell dsp-signature-enterprise min-h-screen flex">
       <Sidebar isOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
 
-      <main className="flex-1 md:ml-[272px] min-w-0 flex flex-col">
+      <main className="flex-1 md:ml-[240px] min-w-0 flex flex-col">
         <Topbar
           onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)}
           globalSearch={globalSearch}
-          onGlobalSearchChange={(q) => {
-            setGlobalSearch(q);
-            if (q.trim() && currentSection === 'dashboard') {
-              setCurrentSection('crm');
-            }
-          }}
+          onGlobalSearchChange={setGlobalSearch}
           onOpenQuickAction={() => setQuickActionOpen(true)}
           onToggleGuide={() => setGuideOpen((open) => !open)}
           guideOpen={guideOpen}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         />
 
         <div className="dsp-workspace-content p-4 md:p-[30px_34px_54px] max-w-[1600px] w-full mx-auto">
@@ -493,6 +502,69 @@ const DspSmartShell: React.FC = () => {
         </div>
       )}
       <UpgradePromptModal />
+
+
+      <ModalShell
+        isOpen={commandPaletteOpen}
+        title="Search DSP SMART"
+        subtitle="Jump to a workspace module or find a record in your current workspace."
+        onClose={() => { setCommandPaletteOpen(false); setGlobalSearch(''); }}
+      >
+        <div className="space-y-3">
+          <input
+            autoFocus
+            value={globalSearch}
+            onChange={(event) => setGlobalSearch(event.target.value)}
+            placeholder="Search modules, contacts, opportunities or campaigns…"
+            aria-label="Search modules and workspace records"
+            className="w-full rounded-md border border-[var(--dsp-border)] bg-[var(--dsp-canvas)] px-3 py-2.5 text-sm text-[var(--dsp-ink)] outline-none focus:border-[var(--dsp-accent)]"
+          />
+          <div className="max-h-[min(55vh,460px)] overflow-y-auto space-y-1">
+            {(() => {
+              const q = globalSearch.trim().toLowerCase();
+              const routes = (Object.entries(SECTION_LABELS) as [NavSectionKey, string][])
+                .filter(([key, label]) => sectionAllowed(key) && (!q || label.toLowerCase().includes(q)))
+                .map(([key, label]) => ({ kind: 'Module', label, detail: 'Open workspace module', section: key }));
+              const contacts = (workspace?.contacts || [])
+                .filter((item) => !q || [item.firstName, item.lastName, item.email, item.company].join(' ').toLowerCase().includes(q))
+                .slice(0, 6)
+                .map((item) => ({ kind: 'Contact', label: [item.firstName, item.lastName].filter(Boolean).join(' '), detail: [item.company, item.email].filter(Boolean).join(' · '), section: 'crm' as NavSectionKey }));
+              const opportunities = (workspace?.opportunities || [])
+                .filter((item) => !q || [item.title, item.contactName, item.stageName].join(' ').toLowerCase().includes(q))
+                .slice(0, 5)
+                .map((item) => ({ kind: 'Opportunity', label: item.title, detail: [item.contactName, item.stageName].filter(Boolean).join(' · '), section: 'crm' as NavSectionKey }));
+              const campaigns = (workspace?.campaigns || [])
+                .filter((item) => !q || item.name.toLowerCase().includes(q))
+                .slice(0, 5)
+                .map((item) => ({ kind: 'Campaign', label: item.name, detail: 'Marketing campaign', section: 'marketing' as NavSectionKey }));
+              const results = [...routes.slice(0, 8), ...contacts, ...opportunities, ...campaigns].slice(0, 18);
+              if (!results.length) return <p className="px-3 py-8 text-center text-sm text-[var(--dsp-ink)]/60">No matching modules or workspace records.</p>;
+              return results.map((item, index) => (
+                <button
+                  key={item.kind + item.label + index}
+                  type="button"
+                  onClick={() => {
+                    setCurrentSection(item.section);
+                    setCommandPaletteOpen(false);
+                    setGlobalSearch('');
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-md border border-transparent px-3 py-2.5 text-left transition hover:border-[var(--dsp-border)] hover:bg-[var(--dsp-surface)]"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-[var(--dsp-ink)]">{item.label}</span>
+                    <span className="mt-0.5 block truncate text-xs text-[var(--dsp-ink)]/60">{item.detail}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] uppercase tracking-wide text-[var(--dsp-ink)]/50">{item.kind}</span>
+                </button>
+              ));
+            })()}
+          </div>
+          <div className="flex items-center justify-between border-t border-[var(--dsp-border)] pt-2 text-[11px] text-[var(--dsp-ink)]/55">
+            <span>Searches records already loaded for this workspace.</span>
+            <span>ESC to close</span>
+          </div>
+        </div>
+      </ModalShell>
 
       <ModalShell
         isOpen={quickActionOpen}
