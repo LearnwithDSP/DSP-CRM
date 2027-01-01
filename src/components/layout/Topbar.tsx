@@ -12,7 +12,11 @@ interface TopbarProps {
   onOpenQuickAction: () => void;
   onToggleGuide: () => void;
   guideOpen: boolean;
-  onOpenCommandPalette: () => void;\n  theme: "dark" | "light";\n  onToggleTheme: () => void;\n  sidebarCollapsed: boolean;\n  onToggleSidebar: () => void;
+  onOpenCommandPalette: () => void;
+  theme: "dark" | "light";
+  onToggleTheme: () => void;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -23,6 +27,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onToggleGuide,
   guideOpen,
   onOpenCommandPalette,
+  theme, onToggleTheme, sidebarCollapsed, onToggleSidebar,
 }) => {
   const {
     user,
@@ -98,7 +103,8 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   return (
     <header className="h-[56px] min-h-[56px] bg-[var(--dsp-surface)] border-b border-[var(--dsp-border)] flex items-center justify-between px-4 md:px-6 sticky top-0 z-20 gap-4">
-      <div className="flex items-center gap-3 min-w-0">\n        <button type="button" onClick={onToggleSidebar} className="hidden md:flex h-9 w-9 items-center justify-center rounded-md border border-[var(--dsp-border)]" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>{sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4"/> : <PanelLeftClose className="h-4 w-4"/>}</button>
+      <div className="flex items-center gap-3 min-w-0">
+        <button type="button" onClick={onToggleSidebar} className="hidden md:flex h-9 w-9 items-center justify-center rounded-md border border-[var(--dsp-border)]" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>{sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4"/> : <PanelLeftClose className="h-4 w-4"/>}</button>
         <button
           onClick={onToggleMobileMenu}
           className="md:hidden w-9 h-9 border border-[var(--dsp-border)] rounded-md bg-[var(--dsp-canvas)] text-[var(--dsp-ink)] flex items-center justify-center cursor-pointer"
