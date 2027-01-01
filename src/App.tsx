@@ -94,6 +94,8 @@ const DspSmartShell: React.FC = () => {
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('dsp-sidebar-collapsed') === 'true');
+  const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => typeof window !== 'undefined' && window.localStorage.getItem('dsp-theme-mode') === 'light' ? 'light' : 'dark');
   const [globalSearch, setGlobalSearch] = useState('');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickActionOpen, setQuickActionOpen] = useState(false);
@@ -102,6 +104,14 @@ const DspSmartShell: React.FC = () => {
   const [isStaffInviteRoute, setIsStaffInviteRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/staff-invite')
   );
+
+  useEffect(() => {
+    window.localStorage.setItem('dsp-sidebar-collapsed', String(sidebarCollapsed));
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    window.localStorage.setItem('dsp-theme-mode', themeMode);
+  }, [themeMode]);
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
@@ -474,12 +484,16 @@ const DspSmartShell: React.FC = () => {
   };
 
   return (
-    <div className="dsp-signature-shell dsp-signature-enterprise min-h-screen flex">
-      <Sidebar isOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
+    <div className={`dsp-signature-shell dsp-signature-enterprise min-h-screen flex ${sidebarCollapsed ? "dsp-sidebar-collapsed" : ""} ${themeMode === "light" ? "dsp-theme-light" : "dsp-theme-dark"}`}>
+      <Sidebar isOpen={mobileMenuOpen} collapsed={sidebarCollapsed} onCloseMobile={() => setMobileMenuOpen(false)} />
 
-      <main className="flex-1 md:ml-[240px] min-w-0 flex flex-col">
+      <main className="flex-1 min-w-0 flex flex-col">
         <Topbar
           onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
+          themeMode={themeMode}
+          onToggleTheme={() => setThemeMode((prev) => prev === "dark" ? "light" : "dark")}
           globalSearch={globalSearch}
           onGlobalSearchChange={setGlobalSearch}
           onOpenQuickAction={() => setQuickActionOpen(true)}
