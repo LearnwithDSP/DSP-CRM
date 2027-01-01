@@ -320,3 +320,102 @@ main textarea:focus-visible {
 .dsp-signature-dashboard button:focus-visible,.dsp-signature-shell.dsp-signature-dashboard-active button:focus-visible,.dsp-signature-shell.dsp-signature-dashboard-active input:focus-visible,.dsp-signature-shell.dsp-signature-dashboard-active select:focus-visible{outline:2px solid #c6f54a!important;outline-offset:3px}
 @media(max-width:767px){.dsp-signature-shell.dsp-signature-dashboard-active>aside{width:min(286px,86vw)!important}.dsp-signature-shell.dsp-signature-dashboard-active>main>header{height:62px!important}.dsp-signature-shell.dsp-signature-dashboard-active>main>.dsp-workspace-content{padding:18px 14px 38px!important}}
 @media(prefers-reduced-motion:reduce){.dsp-signature-shell.dsp-signature-dashboard-active *,.dsp-signature-shell.dsp-signature-dashboard-active *:before,.dsp-signature-shell.dsp-signature-dashboard-active *:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+/* DSP SMART Signature Enterprise — shared authenticated workspace system.
+   Applied to every authenticated workspace module, not only Command Centre. */
+.dsp-signature-shell.dsp-signature-dashboard-active{background:#090b0d!important;color:#edf2ee!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>main{background:radial-gradient(ellipse at 78% 0%,rgba(198,245,74,.045),transparent 34%),#090b0d!important;color:#edf2ee!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>main>.dsp-workspace-content{max-width:1680px;width:100%;padding-top:24px}
+.dsp-signature-shell.dsp-signature-dashboard-active>main>header{background:rgba(11,14,16,.96)!important;border-color:#252d2f!important;color:#edf2ee!important;backdrop-filter:blur(16px)}
+.dsp-signature-shell.dsp-signature-dashboard-active>main>header button{color:#dce4de!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>main>header input{background:#111719!important;color:#f3f6f2!important;border-color:#303a3d!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>main>header input::placeholder{color:#87938b!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside{background:#0b0e10!important;border-right:1px solid #252d2f!important;color:#dce4de!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside strong{color:#f5f8f4!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button{color:#aeb9b1!important;border-radius:9px!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button:hover{background:#171e1b!important;color:#f8faf7!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside nav button[class*="bg-[#254b34]"]{background:rgba(198,245,74,.12)!important;color:#d5ff45!important;box-shadow:inset 3px 0 #c6f54a!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside select{background:#111719!important;color:#f4f7f3!important;border-color:#30383b!important}
+.dsp-signature-shell.dsp-signature-dashboard-active>aside [class*="border-"]{border-color:#293235!important}
+
+/* Shared module headings, breadcrumbs and explanatory copy */
+.dsp-signature-shell.dsp-signature-dashboard-active main h1,
+.dsp-signature-shell.dsp-signature-dashboard-active main h2,
+.dsp-signature-shell.dsp-signature-dashboard-active main h3,
+.dsp-signature-shell.dsp-signature-dashboard-active main h4,
+.dsp-signature-shell.dsp-signature-dashboard-active main strong{color:#f2f6f2}
+.dsp-signature-shell.dsp-signature-dashboard-active main p,
+.dsp-signature-shell.dsp-signature-dashboard-active main small{color:#a2aea6}
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#15221b]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#10120e]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#33453a]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#52635a]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#69776e]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#718078]"]{color:#aab6ae!important}
+
+/* Card, panel and table surfaces used throughout CRM, content, automation and analytics */
+.dsp-signature-shell.dsp-signature-dashboard-active main :is(div,section,article,aside)[class*="bg-white"][class*="border"][class*="rounded-"],
+.dsp-signature-shell.dsp-signature-dashboard-active main :is(div,section,article)[class*="bg-[#fafcfb]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main :is(div,section,article)[class*="bg-[#fffefa]"]{
+  background:#111719!important;border-color:#293235!important;
+  box-shadow:0 10px 28px rgba(0,0,0,.16)!important;
+}
+.dsp-signature-shell.dsp-signature-dashboard-active main :is(div,section,article)[class*="bg-white"][class*="border"][class*="rounded-"]:hover{
+  border-color:#3b4940!important;box-shadow:0 14px 34px rgba(0,0,0,.22)!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="border-[#e6ece8]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="border-[#eff3f0]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="border-[#dce5df]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="divide-[#eff3f0]"]>*+*{border-color:#293235!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main table thead,
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="bg-[#f5f8f6]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="bg-[#fafcfb]"]{background:#151c1e!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main table th{color:#9eaaa2!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main table td{color:#d8e0da!important;border-color:#293235!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main table tbody tr:hover{background:rgba(198,245,74,.045)!important}
+
+/* Controls and actions */
+.dsp-signature-shell.dsp-signature-dashboard-active main input:not([type="checkbox"]):not([type="radio"]),
+.dsp-signature-shell.dsp-signature-dashboard-active main select,
+.dsp-signature-shell.dsp-signature-dashboard-active main textarea{
+  background:#0d1214!important;color:#f1f5f1!important;border-color:#303a3d!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active main input::placeholder,
+.dsp-signature-shell.dsp-signature-dashboard-active main textarea::placeholder{color:#78857d!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main button[class*="bg-[#16834b]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main button[class*="bg-[#116d3e]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main button[class*="bg-[#eaf5ee]"]{
+  background:#c6f54a!important;color:#10140a!important;border-color:#c6f54a!important
+}
+.dsp-signature-shell.dsp-signature-dashboard-active main button[class*="bg-[#16834b]"]:hover,
+.dsp-signature-shell.dsp-signature-dashboard-active main button[class*="bg-[#eaf5ee]"]:hover{background:#d7ff60!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#16834b]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#17683c]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#239400]"]{color:#c6f54a!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="bg-[#eaf5ee]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="bg-[#edf6f0]"]{background:rgba(198,245,74,.10)!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main button:focus-visible,
+.dsp-signature-shell.dsp-signature-dashboard-active main a:focus-visible,
+.dsp-signature-shell.dsp-signature-dashboard-active main input:focus-visible,
+.dsp-signature-shell.dsp-signature-dashboard-active main select:focus-visible,
+.dsp-signature-shell.dsp-signature-dashboard-active main textarea:focus-visible{outline:2px solid #c6f54a!important;outline-offset:3px}
+
+/* Keep alert and status meaning distinct while adapting to dark surfaces */
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="bg-[#fff0f0]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="bg-[#fff7e6]"]{background:#241719!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#b34848]"],
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#c14b4b]"]{color:#ff9696!important}
+.dsp-signature-shell.dsp-signature-dashboard-active main [class*="text-[#a96a12]"]{color:#f3c36c!important}
+
+/* Workspace responsive behaviour */
+@media(max-width:767px){
+ .dsp-signature-shell.dsp-signature-dashboard-active>main{margin-left:0!important}
+ .dsp-signature-shell.dsp-signature-dashboard-active>main>.dsp-workspace-content{padding:18px 14px 38px!important}
+ .dsp-signature-shell.dsp-signature-dashboard-active>aside{width:min(286px,86vw)!important}
+ .dsp-signature-shell.dsp-signature-dashboard-active>main>header{height:62px!important;padding-inline:12px!important}
+}
+@media(prefers-reduced-motion:reduce){
+ .dsp-signature-shell.dsp-signature-dashboard-active *,
+ .dsp-signature-shell.dsp-signature-dashboard-active *:before,
+ .dsp-signature-shell.dsp-signature-dashboard-active *:after{transition-duration:.01ms!important;animation-duration:.01ms!important}
+}
