@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Plus, Menu, Search, CheckCheck, UserRound, BookOpen } from 'lucide-react';
+import { Bell, Plus, Menu, Search, CheckCheck, UserRound, BookOpen, Sun, Moon, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiRequest } from '../../services/apiClient';
 import type { InAppNotification } from '../../types/dspSmart';
@@ -7,6 +7,10 @@ import { SECTION_LABELS } from './Sidebar';
 
 interface TopbarProps {
   onToggleMobileMenu: () => void;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
+  themeMode: 'dark' | 'light';
+  onToggleTheme: () => void;
   globalSearch: string;
   onGlobalSearchChange: (q: string) => void;
   onOpenQuickAction: () => void;
@@ -17,6 +21,10 @@ interface TopbarProps {
 
 export const Topbar: React.FC<TopbarProps> = ({
   onToggleMobileMenu,
+  sidebarCollapsed,
+  onToggleSidebar,
+  themeMode,
+  onToggleTheme,
   globalSearch,
   onGlobalSearchChange,
   onOpenQuickAction,
@@ -100,6 +108,15 @@ export const Topbar: React.FC<TopbarProps> = ({
     <header className="h-[56px] min-h-[56px] bg-[var(--dsp-surface)] border-b border-[var(--dsp-border)] flex items-center justify-between px-4 md:px-6 sticky top-0 z-20 gap-4">
       <div className="flex items-center gap-3 min-w-0">
         <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="hidden md:flex w-9 h-9 items-center justify-center rounded-lg border border-[var(--dsp-border)] bg-[var(--dsp-surface)] text-[var(--dsp-ink)] hover:border-[var(--dsp-accent)] cursor-pointer"
+        >
+          {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
+        <button
           onClick={onToggleMobileMenu}
           className="md:hidden w-9 h-9 border border-[var(--dsp-border)] rounded-md bg-[var(--dsp-canvas)] text-[var(--dsp-ink)] flex items-center justify-center cursor-pointer"
           aria-label="Open navigation menu"
@@ -156,6 +173,15 @@ export const Topbar: React.FC<TopbarProps> = ({
           </div>
         )}
 
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          aria-label={themeMode === 'dark' ? 'Switch to day mode' : 'Switch to night mode'}
+          title={themeMode === 'dark' ? 'Switch to day mode' : 'Switch to night mode'}
+          className="h-9 w-9 rounded-lg border border-[var(--dsp-border)] bg-[var(--dsp-surface)] text-[var(--dsp-ink)] flex items-center justify-center hover:border-[var(--dsp-accent)] cursor-pointer"
+        >
+          {themeMode === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
         <button
           type="button"
           onClick={onToggleGuide}
