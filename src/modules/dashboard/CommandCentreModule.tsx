@@ -202,7 +202,6 @@ export const CommandCentreModule: React.FC = () => {
         </div>
         <div className="dsp-dashboard-recommendations">
           {[
-            [
             { title: 'Re-engage dormant pipeline leads', detail: `${opportunities.filter((o) => o.stageName === 'New Lead' || o.stageName === 'Contacted').length} leads are currently in early pipeline stages.`, action: 'Review CRM', section: 'crm' as const },
             { title: 'Resolve pending campaign and ad approvals', detail: `${tasksAndApprovals.filter((t) => t.itemKind === 'approval' && t.status === 'pending').length} approval items are awaiting a decision.`, action: 'Review approvals', section: 'team' as const },
             { title: 'Check channel consent and deliverability', detail: 'Review audience consent and connected-channel health before launching outreach.', action: 'Open integrations', section: 'integrations' as const },
