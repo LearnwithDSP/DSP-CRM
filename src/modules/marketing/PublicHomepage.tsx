@@ -65,8 +65,8 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onLogin, onStart
               Bring customer relationships, marketing, advertising, AI and business operations into one connected workspace. DSP SMART gives teams a clearer way to plan, execute and measure growth.
             </p>
             <div className="mb-8 flex flex-col gap-3 sm:flex-row">
-              <button type="button" onClick={onStartTrial} className="group inline-flex items-center justify-center gap-2 rounded-xl bg-[#a4f53b] px-7 py-4 text-sm font-extrabold text-[#06160a] shadow-lg shadow-[#a4f53b]/15 transition hover:-translate-y-0.5 hover:bg-[#b5ff52]">
-                Get Started <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
+              <button type="button" onClick={onStartTrial} className="group inline-flex items-center justify-center gap-2 rounded-md bg-[#C6F54A] px-6 py-3.5 text-sm font-bold text-[#090B0D] transition hover:bg-[#d4ff68]">
+                Start your workspace <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
               </button>
               <button type="button" onClick={() => setOverviewOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/5 px-6 py-4 text-sm font-semibold text-white transition hover:bg-white/10">
                 <Play className="h-4 w-4 fill-current" /> Explore the platform
