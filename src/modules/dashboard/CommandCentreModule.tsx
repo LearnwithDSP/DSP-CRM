@@ -71,7 +71,7 @@ export const CommandCentreModule: React.FC = () => {
     activeOrgId === 'all' ? 'All Workspaces' : activeOrganization?.name || 'Active Workspace';
 
   return (
-    <div>
+    <div className="dsp-signature-dashboard">
       <PageHeader
         eyebrow={`DSP SMART / ${scopeLabel}`}
         title={`Good day, ${firstName}`}
