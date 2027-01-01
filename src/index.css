@@ -2,10 +2,10 @@
 
 :root {
   /* Five locked product colour roles. */
-  --dsp-canvas: #090B0D;
-  --dsp-surface: #14191C;
-  --dsp-border: #293235;
-  --dsp-ink: #FFFFFF;
+  --dsp-canvas: #F8FAFC;
+  --dsp-surface: #FFFFFF;
+  --dsp-border: #E2E8F0;
+  --dsp-ink: #0F172A;
   --dsp-accent: #C6F54A;
 
   /* Four-pixel spacing scale. */
@@ -28,7 +28,7 @@
   --dsp-type-2xl: 24px;
   --dsp-type-3xl: 32px;
   --dsp-type-display: clamp(40px, 5.4vw, 68px);
-  color-scheme: dark;
+  color-scheme: light;
 }
 @theme {
   --color-dsp-canvas: var(--dsp-canvas);
@@ -46,7 +46,7 @@
   --spacing-dsp-10: var(--dsp-space-10);
   --spacing-dsp-12: var(--dsp-space-12);
 }
-[data-theme="light"] {
+[data-theme="dark"] {
   --dsp-canvas: #F8FAFC;
   --dsp-surface: #FFFFFF;
   --dsp-border: #E2E8F0;
@@ -832,10 +832,10 @@ main textarea:focus-visible {
 
 /* DSP SMART editorial enterprise shell */
 .dsp-signature-enterprise{min-height:100vh;background:var(--dsp-canvas);color:var(--dsp-ink)}
-.dsp-signature-enterprise>aside{width:240px!important;padding:18px 12px!important;background:var(--dsp-surface)!important;border-right:1px solid var(--dsp-border)!important;box-shadow:none!important}
-.dsp-signature-enterprise>aside nav button{min-height:36px;border-radius:6px!important;color:color-mix(in srgb,var(--dsp-ink) 68%,transparent)!important;background:transparent!important;box-shadow:none!important}
-.dsp-signature-enterprise>aside nav button:hover:not(:disabled){background:color-mix(in srgb,var(--dsp-ink) 6%,transparent)!important;color:var(--dsp-ink)!important}
-.dsp-signature-enterprise>aside nav button[aria-current="page"]{background:color-mix(in srgb,var(--dsp-ink) 7%,transparent)!important;color:var(--dsp-ink)!important;box-shadow:inset 3px 0 var(--dsp-accent)!important}
+.dsp-signature-enterprise>aside{width:240px!important;padding:18px 12px!important;background:#101214!important;color:#FFFFFF!important;border-right:1px solid #293235!important;box-shadow:none!important}
+.dsp-signature-enterprise>aside nav button{min-height:36px;border-radius:6px!important;color:rgba(255,255,255,.72)!important;background:transparent!important;box-shadow:none!important}
+.dsp-signature-enterprise>aside nav button:hover:not(:disabled){background:rgba(255,255,255,.06)!important;color:#FFFFFF!important}
+.dsp-signature-enterprise>aside nav button[aria-current="page"]{background:rgba(255,255,255,.07)!important;color:#FFFFFF!important;box-shadow:inset 3px 0 var(--dsp-accent)!important}
 .dsp-signature-enterprise>aside nav button:disabled{opacity:.38!important}
 .dsp-signature-enterprise>main{min-width:0;background:var(--dsp-canvas)!important;color:var(--dsp-ink)!important}
 .dsp-signature-enterprise>main>header{height:56px!important;min-height:56px!important;background:var(--dsp-surface)!important;border-color:var(--dsp-border)!important;box-shadow:none!important}
