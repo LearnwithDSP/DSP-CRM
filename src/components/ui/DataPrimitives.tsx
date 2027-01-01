@@ -35,7 +35,7 @@ export const StatCard: React.FC<{
   const detailColor = tone === 'danger' ? 'text-rose-700' : tone === 'warning' ? 'text-amber-700' : 'text-[var(--dsp-ink)]/60';
   const valueSizeClass = getKpiValueSizeClass(value);
   return (
-    <section className="dsp-kpi-card flex h-full min-w-0 max-w-full w-full flex-col justify-between border border-[var(--dsp-border)] bg-[var(--dsp-surface)] p-4 md:p-5">
+    <section className="dsp-kpi-card box-border flex h-full min-w-0 max-w-full w-full flex-col justify-between border border-[var(--dsp-border)] bg-[var(--dsp-surface)] p-4 md:p-5">
       <div className="flex min-w-0 max-w-full items-start justify-between gap-2 text-[12px] font-semibold text-[var(--dsp-ink)]/60">
         <span className="min-w-0 flex-1 break-words leading-snug">{label}</span>
         {icon && <span className="mt-0.5 shrink-0 text-[var(--dsp-ink)]/55">{icon}</span>}
